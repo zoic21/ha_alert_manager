@@ -5,6 +5,20 @@ Development, beta and release-candidate entries summarize user-facing changes. I
 implementation details, cosmetic adjustments, temporary experiments and changes reverted
 before a stable release are intentionally omitted.
 
+## 2.8.1 — November 29, 2026
+
+- **More room on your phone.** Rules, settings and entity history now open
+  across the full width of the screen. Drag the handle at the top to change
+  the height, or tap the × in the top left to close.
+- **Device exclusions carry over in Home Assistant 2026.12.** When Home Assistant
+  lists parts of a device separately, Alert Manager keeps your monitoring
+  settings for those parts.
+  For example, excluding a power strip also excludes its individual outlets.
+- Alert Manager is now listed under monitoring in the Home Assistant Marketplace.
+
+**To update**, install the update in the Home Assistant Marketplace or HACS,
+restart Home Assistant, then refresh your browser or reopen the Companion App.
+
 ## 2.8.0 — November 23, 2026
 
 - **Ignore an entity directly from a Coherence report.** Use the crossed-out eye
