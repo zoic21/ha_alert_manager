@@ -6,7 +6,9 @@ import asyncio
 import json
 import threading
 from datetime import UTC, datetime
+from pathlib import Path
 from types import MappingProxyType, SimpleNamespace
+from uuid import UUID
 
 import pytest
 from homeassistant.helpers.entity import entity_sources
@@ -260,13 +262,49 @@ def test_export_endpoint_requires_admin_and_loaded_manager(hass):
     assert websocket_entities_export in hass.commands
 
 
-def test_export_does_not_silently_drop_unserializable_private_attributes(hass):
+def test_export_handles_native_values_and_nonfinite_numbers(hass):
+    class Source:
+        def as_dict(self):
+            return {"password": "do-not-export", "label": "ok"}
+
+    uid = UUID(int=1)
+    attributes = {
+        "nested": [float("nan"), float("inf"), float("-inf"), 0.0, uid],
+        "path": Path("local/example"),
+        "modes": frozenset({"auto"}),
+        "source": Source(),
+    }
+    hass.states.set("sensor.source", "1", attributes)
+    payload = asyncio.run(async_export_entities(hass))
+    exported = json.loads(payload["content"])["entities_without_device"][0]
+    assert exported["attributes"] == {
+        "nested": [None, None, None, 0.0, str(uid)],
+        "path": "local/example",
+        "modes": ["auto"],
+        "source": {"password": REDACTED, "label": "ok"},
+    }
+    assert "do-not-export" not in payload["content"]
+
+
+def test_export_does_not_silently_drop_unserializable_private_attributes(hass, caplog):
     hass.data[DATA_MANAGER] = object()
-    hass.states.set("sensor.bad", "1", {"private_token": object()})
+
+    class Private:
+        def __repr__(self):
+            return "sensitive-value"
+
+        def as_dict(self):
+            raise ValueError("sensitive-value")
+
+    hass.states.set("sensor.bad", "1", {"private_token": {"nested": [Private()]}})
     connection = Connection(admin=True)
     asyncio.run(websocket_entities_export(hass, connection, {"id": 1}))
     assert connection.results == []
-    assert connection.errors == [(1, "entity_export_failed", "entity_export_failed")]
+    assert connection.errors == [
+        (1, "entity_export_failed", "sensor.bad → private_token")
+    ]
+    assert "sensor.bad → private_token" in caplog.text
+    assert "sensitive-value" not in caplog.text
 
 
 @pytest.mark.parametrize("domain", ["person", "device_tracker", "sensor"])

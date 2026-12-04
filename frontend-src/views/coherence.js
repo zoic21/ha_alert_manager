@@ -604,8 +604,12 @@ export async function handleCoherenceAction(action, button) {
     try {
       const payload = await this._api.exportEntities();
       if (!downloadTextPayload(payload)) throw new Error("entity_export_failed");
-    } catch (_error) {
-      this._pageNotice = { kind: "error", text: this._t("coherence.export.error") };
+    } catch (error) {
+      const detail = error?.code === "entity_export_failed" ? error.message : null;
+      const text = detail && detail !== "entity_export_failed"
+        ? this._t("coherence.export.attribute_error", { attribute: detail })
+        : this._t("coherence.export.error");
+      this._pageNotice = { kind: "error", text };
     } finally {
       this._entityExportLoading = false;
       this._refreshCoherenceData();

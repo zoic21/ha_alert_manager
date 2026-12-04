@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Mapping
+from datetime import date, time
 from itertools import chain
 from typing import Any
 
@@ -14,7 +16,7 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import label_registry as lr
 from homeassistant.helpers.entity import entity_sources
-from homeassistant.helpers.json import JSONEncoder
+from homeassistant.helpers.json import JSONEncoder, json_dumps
 from homeassistant.util import dt as dt_util
 
 from .const import INTEGRATION_VERSION
@@ -51,22 +53,46 @@ _SENSITIVE_ATTRIBUTES = frozenset(
 )
 
 
-def _redact_attributes(data: Any) -> Any:
-    """Copy known sensitive fields without requiring an optional HA component."""
-    if isinstance(data, Mapping):
-        return {
-            key: (
-                _REDACTED
-                if key in _SENSITIVE_ATTRIBUTES
-                and value is not None
-                and not (isinstance(value, str) and not value)
-                else _redact_attributes(value)
-            )
-            for key, value in data.items()
-        }
-    if isinstance(data, list | tuple):
-        return [_redact_attributes(value) for value in data]
-    return data
+class EntityExportAttributeError(ValueError):
+    """Identify the entity and attribute without disclosing its value."""
+
+
+def _export_value(value: Any, key: str | None = None) -> Any:
+    """Mask sensitive fields and keep the JSON representation Home Assistant uses."""
+    if (
+        key in _SENSITIVE_ATTRIBUTES
+        and value is not None
+        and not (isinstance(value, str) and not value)
+    ):
+        return _REDACTED
+    if isinstance(value, Mapping):
+        result = {}
+        for child_key, child_value in value.items():
+            if not isinstance(child_key, str):
+                # Apply HA's JSON key conversion (e.g. a date in a forecast).
+                (child_key,) = json.loads(json_dumps({child_key: None}))
+            result[child_key] = _export_value(child_value, child_key)
+        return result
+    if isinstance(value, list | tuple | set | frozenset):
+        return [_export_value(item) for item in value]
+    if value is None or isinstance(value, str | int):
+        return value
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, date | time):
+        return value.isoformat()
+    # Native types can expand to objects. Mask their fields before exporting them.
+    return _export_value(json.loads(json_dumps(value)))
+
+
+def _export_attributes(entity_id: str, attributes: Mapping[str, Any]) -> dict[str, Any]:
+    result = {}
+    for key, value in attributes.items():
+        try:
+            result[key] = _export_value(value, key)
+        except TypeError, ValueError, RecursionError:
+            raise EntityExportAttributeError(f"{entity_id} → {key}") from None
+    return result
 
 
 async def async_export_entities(hass: HomeAssistant) -> dict[str, str]:
@@ -219,7 +245,9 @@ def _serialize_inventory(
             "hidden": hidden_by is not None if entry is not None else None,
             "hidden_by": hidden_by,
             "state": state["state"] if state is not None else None,
-            "attributes": _redact_attributes(attributes),
+            "attributes": _export_attributes(entity_id, attributes)
+            if attributes is not None
+            else None,
             "last_changed": state["last_changed"] if state is not None else None,
             "last_updated": state["last_updated"] if state is not None else None,
             "last_reported": state["last_reported"] if state is not None else None,

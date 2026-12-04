@@ -12,6 +12,7 @@ from datetime import UTC, date, datetime, time
 from enum import Enum, StrEnum
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
+from uuid import UUID
 
 import pytest
 
@@ -84,7 +85,14 @@ class JSONEncoder(json.JSONEncoder):
         return super().default(value)
 
 
+def _ha_json_default(value):
+    if isinstance(value, Path | UUID):
+        return str(value)
+    return JSONEncoder().default(value)
+
+
 json_helper.JSONEncoder = JSONEncoder
+json_helper.json_dumps = lambda value: json.dumps(value, default=_ha_json_default)
 file_util = _module("homeassistant.util.file")
 
 

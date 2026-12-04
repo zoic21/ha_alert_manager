@@ -194,6 +194,12 @@ test("entity export downloads JSON once and releases busy state on success or fa
     assert.equal(blob.type, "application/json;charset=utf-8");
     assert.equal(await blob.text(), content);
     assert.equal(revoked, "blob:export");
+    const attribute = "sensor.test → sample";
+    context._api = { exportEntities: async () => { throw { code: "entity_export_failed", message: attribute }; } };
+    context._t = (key, params) => [key, params?.attribute].filter(Boolean).join(" ");
+    await handleCoherenceAction.call(context, "export-entities");
+    await handleCoherenceAction.call(context, "download-entities");
+    assert.deepEqual(context._pageNotice, { kind: "error", text: `coherence.export.attribute_error ${attribute}` });
     context._api = { exportEntities: async () => { throw new Error("offline"); } };
     await handleCoherenceAction.call(context, "export-entities");
     await handleCoherenceAction.call(context, "download-entities");

@@ -228,6 +228,7 @@
         "download": "Télécharger",
         "warning": "Les attributs sensibles connus (jetons, identifiants d’accès, URLs des images, coordonnées GPS, adresses MAC et IP) sont masqués. Les noms, identifiants, états et autres attributs restent présents : vérifiez le fichier avant de le partager publiquement.",
         "loading": "Export en cours…",
+        "attribute_error": "L’export a échoué. Cet attribut ne peut pas être converti en JSON : {attribute}.",
         "error": "Impossible d’exporter les entités. Vérifiez la connexion à Home Assistant et que leurs attributs peuvent être représentés en JSON."
       },
       "deleted_entities": {
