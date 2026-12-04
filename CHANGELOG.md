@@ -5,6 +5,59 @@ Development, beta and release-candidate entries summarize user-facing changes. I
 implementation details, cosmetic adjustments, temporary experiments and changes reverted
 before a stable release are intentionally omitted.
 
+## 2.9.0-beta.1 — December 4, 2026
+
+First beta of Alert Manager 2.9.
+
+- **Easier to read.** Active, upcoming and acknowledged alerts have higher
+  contrast.
+- **Clearer confirmations.** Home Assistant dialogs show what will happen
+  before you delete items, discard changes or import settings.
+- **Better keyboard and screen reader support.** Selectors announce their
+  labels, and closing an editor returns focus to the control that opened it.
+  Escape, clicks outside the editor and swipes protect unsaved changes.
+
+**To try this beta**, select `2.9.0-beta.1` in HACS, restart Home Assistant,
+then refresh your browser or reopen the Companion App.
+
+## 2.8.2 — December 4, 2026
+
+- **More reliable entity exports.** The JSON download on the Coherence page now
+  handles more types of entity attributes. Missing numeric results such as
+  `NaN` and infinite values appear as `null` in the file.
+- If an attribute still prevents the download, the error message and the Home
+  Assistant log show which entity and attribute caused it. Its value stays private.
+
+**To update**, install Alert Manager 2.8.2 in the Home Assistant Marketplace or
+HACS, restart Home Assistant, then refresh your browser or reopen the Companion App.
+
+## 2.8.1 — November 29, 2026
+
+- **More room on your phone.** Rules, settings and entity history now open
+  across the full width of the screen. Drag the handle at the top to change
+  the height, or tap the × in the top left to close.
+- **Device exclusions carry over in Home Assistant 2026.12.** When Home Assistant
+  lists parts of a device separately, Alert Manager keeps your monitoring
+  settings for those parts.
+  For example, excluding a power strip also excludes its individual outlets.
+- Alert Manager is now listed under monitoring in the Home Assistant Marketplace.
+
+**To update**, install the update in the Home Assistant Marketplace or HACS,
+restart Home Assistant, then refresh your browser or reopen the Companion App.
+
+## 2.8.0 — November 23, 2026
+
+- **Ignore an entity directly from a Coherence report.** Use the crossed-out eye
+  next to an entity to hide warnings for it and refresh the report. This is
+  handy for equipment you switch off for the season. To check the entity again,
+  remove it from the ignored list in **Configuration → Coherence analysis**,
+  save, and run a new scan.
+- **Fewer false warnings.** Coherence no longer flags the target field in event
+  templates as a missing entity.
+
+**To update**, install Alert Manager 2.8.0 from HACS, restart Home Assistant,
+then refresh your browser or reopen the Companion App.
+
 ## 2.7.1-dev.1 — November 20, 2026
 
 Development prerelease.
