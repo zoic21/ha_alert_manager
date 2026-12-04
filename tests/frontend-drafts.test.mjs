@@ -13,7 +13,7 @@ globalThis.HTMLElement = class {
   attachShadow() { return this.shadowRoot = new Root(); }
 };
 globalThis.customElements = { define() {}, get() { return true; } };
-globalThis.window = { localStorage: { getItem() { return null; } }, confirm: () => false };
+globalThis.window = { localStorage: { getItem() { return null; } } };
 globalThis.document = { createElement: () => ({ style: {}, setAttribute() {}, append() {} }) };
 const { AlertManagerPanel } = await import("../frontend-src/alert-manager-panel.js");
 const { updateDrawerLayout } = await import("../frontend-src/components/configuration-drawer.js");
@@ -22,6 +22,7 @@ const { handleRulesAction } = await import("../frontend-src/views/rules.js");
 
 function panel() {
   const p = new AlertManagerPanel();
+  p._confirmAction = async () => false;
   p._hass = { user: { is_admin: true } };
   p._config = { automatic: { battery: { enabled: true, delay: 60, threshold: 15, device_overrides: { dev: { threshold: 20 } }, entity_overrides: {}, label_ids: [] } }, entity_delays: { "sensor.a": 60 } };
   p._packs = automaticPacks().filter((pack) => pack.id === "battery");
@@ -228,6 +229,50 @@ test("form validation includes the detached configuration drawer", () => {
 const { handleAutomaticAction } = await import("../frontend-src/views/automatic.js");
 const { handleSettingsAction } = await import("../frontend-src/views/settings.js");
 const { handleBottomSheetClosed } = await import("../frontend-src/components/configuration-drawer.js");
+const { dismissDrawerOnEscape, handleDrawerPointerDown, prepareDrawerClick, syncSideDrawer } = await import("../frontend-src/components/configuration-drawer.js");
+
+test("a drawer focuses its close button, protects edits and restores focus when closed", async () => {
+  let openedFocus = 0;
+  let returnedFocus = 0;
+  let closeCount = 0;
+  const close = { isConnected: true, focus() { openedFocus += 1; }, click() { closeCount += 1; } };
+  const opener = { dataset: { action: "new-rule" }, isConnected: true, focus() { returnedFocus += 1; } };
+  const sheet = { localName: "ha-snap-bottom-sheet", classList: { contains: () => true } };
+  const drawer = { classList: { contains: () => true }, querySelector: () => close, closest: () => sheet };
+  let visible = drawer;
+  const p = {
+    _activeTab: "rules",
+    _ruleDirty: true,
+    _startRuleEditorResize() {},
+    shadowRoot: { querySelector: () => visible },
+  };
+  const escape = {
+    key: "Escape",
+    composedPath: () => [close, drawer],
+    preventDefault() {},
+    stopPropagation() {},
+  };
+  const swipe = { composedPath: () => [drawer, sheet] };
+  const backdrop = { dataset: { action: "cancel-rule" }, classList: { contains: () => true } };
+
+  prepareDrawerClick.call(p, opener);
+  syncSideDrawer.call(p);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(openedFocus, 1);
+  assert.equal(dismissDrawerOnEscape.call(p, escape), true);
+  assert.equal(closeCount, 0);
+  assert.equal(prepareDrawerClick.call(p, backdrop), false);
+  handleDrawerPointerDown.call(p, swipe);
+  assert.equal(sheet.dismissable, false, "dragging cannot close a dirty editor");
+  p._ruleDirty = false;
+  handleDrawerPointerDown.call(p, swipe);
+  assert.equal(sheet.dismissable, true, "dragging may close an unchanged editor");
+  assert.equal(dismissDrawerOnEscape.call(p, escape), true);
+  assert.equal(closeCount, 1);
+  visible = null;
+  syncSideDrawer.call(p);
+  assert.equal(returnedFocus, 1);
+});
 
 for (const kind of ["automatic", "entity_delays", "excluded_entities"]) {
   test(`${kind} drawer confirms changes and discards only its own edits`, async () => {
@@ -243,7 +288,7 @@ for (const kind of ["automatic", "entity_delays", "excluded_entities"]) {
     const value = () => kind === "automatic" ? p._automaticMapDraft.battery.device_overrides
       : kind === "entity_delays" ? p._entityDelayDraft : p._settingsDraft.excluded_entities;
     let prompts = 0;
-    window.confirm = () => { prompts++; return false; };
+    p._confirmAction = () => { prompts++; return false; };
     try {
       await open();
       await handler.call(p, "close-configuration-drawer", {});
@@ -257,14 +302,14 @@ for (const kind of ["automatic", "entity_delays", "excluded_entities"]) {
       assert.equal(prompts, 1);
       assert.ok(p._configurationDrawer, "declining preserves the drawer");
       assert.notEqual(JSON.stringify(value()), original);
-      window.confirm = () => true;
+      p._confirmAction = () => true;
       await handler.call(p, "close-configuration-drawer", {});
       assert.equal(p._configurationDrawer, null);
       assert.equal(JSON.stringify(value()), original);
       assert.equal(p._automaticMapDraft.battery.threshold, 15);
       assert.equal(p._settingsDirty, true, "pre-existing unsaved edits stay dirty");
       assert.equal(p._automaticDirty, true);
-    } finally { window.confirm = () => false; }
+    } finally { p._confirmAction = () => false; }
   });
 }
 
@@ -399,7 +444,7 @@ for (const drawerEdited of [false, true]) {
     control(p, "#history-limit", { value: "123" }, "#settings-form").dispatchEvent(new Event("input"));
     if (drawerEdited) p._automaticMapDraft.battery.device_overrides[0].threshold = 99;
     let prompts = 0;
-    window.confirm = () => { prompts++; return true; };
+    p._confirmAction = () => { prompts++; return true; };
     try {
       await handleAutomaticAction.call(p, "close-configuration-drawer", {});
       assert.equal(prompts, drawerEdited ? 1 : 0);
@@ -407,6 +452,6 @@ for (const drawerEdited of [false, true]) {
       assert.equal(p._settingsDirty, true);
       assert.equal(p._automaticMapDraft.battery.enabled, false);
       assert.equal(p._automaticMapDraft.battery.device_overrides[0].threshold, 20);
-    } finally { window.confirm = () => false; }
+    } finally { p._confirmAction = () => false; }
   });
 }

@@ -161,20 +161,17 @@ export const tableStyles = `
     margin-bottom: var(--ha-space-4, 16px);
     padding: 8px var(--ha-space-4, 16px);
     border-radius: var(--ha-border-radius-lg, 12px);
-    background: color-mix(in srgb, var(--error-color, #db4437) 10%, var(--card-background-color, #fff));
-    color: var(--error-color, #db4437);
+    background: var(--ha-color-fill-danger-quiet-resting, var(--secondary-background-color));
+    color: var(--primary-text-color);
   }
   .alert-details-status-pending {
-    background: color-mix(in srgb, var(--warning-color, #f5a623) 12%, var(--card-background-color, #fff));
-    color: var(--warning-color, #9a6b00);
+    background: var(--ha-color-fill-warning-quiet-resting, var(--secondary-background-color));
   }
   .alert-details-status-acknowledged {
-    background: color-mix(in srgb, var(--blue-color, var(--primary-color, #03a9f4)) 10%, var(--card-background-color, #fff));
-    color: var(--blue-color, var(--primary-color, #03a9f4));
+    background: var(--ha-color-fill-primary-quiet-resting, var(--secondary-background-color));
   }
   .alert-details-status-resolved {
-    background: var(--secondary-background-color, #f5f5f5);
-    color: var(--secondary-text-color, #727272);
+    background: var(--secondary-background-color);
   }
   .alert-details-status-icon {
     display: inline-flex;

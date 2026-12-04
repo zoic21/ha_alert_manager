@@ -96,15 +96,15 @@ for (const kind of ["settings", "automatic"]) {
   });
 }
 
-test("closing asks about raw YAML edits even if the visual draft is unchanged", () => {
+test("closing asks about raw YAML edits even if the visual draft is unchanged", async () => {
   const p = panel();
   p._configurationDrawer = { mode: "yaml", yaml: "broken: [", yamlOriginal: "valid: []" };
   let prompts = 0;
-  globalThis.window = { confirm: () => { prompts++; return false; } };
-  assert.equal(confirmConfigurationDiscard(p, [], "[]"), false);
+  p._confirmAction = async () => { prompts++; return false; };
+  assert.equal(await confirmConfigurationDiscard(p, [], "[]"), false);
   assert.equal(prompts, 1);
   p._configurationDrawer.yaml = "valid: []";
-  assert.equal(confirmConfigurationDiscard(p, [], "[]"), true);
+  assert.equal(await confirmConfigurationDiscard(p, [], "[]"), true);
   assert.equal(prompts, 1);
 });
 

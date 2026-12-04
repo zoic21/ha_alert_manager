@@ -18,6 +18,7 @@ const sourceNames = [
   "components/duration-field.js",
   "components/alert-table.js",
   "components/config-backups.js",
+  "components/confirmation-dialog.js",
   "components/configuration-drawer.js",
   "components/configuration-yaml.js",
   "components/notification-profiles.js",

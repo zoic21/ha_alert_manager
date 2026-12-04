@@ -73,12 +73,15 @@ export const baseStyles = `
     text-overflow: ellipsis;
   }
   .danger {
-    color: var(--error-color, #db4437);
+    color: var(--ha-color-on-danger-normal, var(--primary-text-color));
   }
   .acknowledged {
-    color: var(--blue-color, var(--primary-color, #03a9f4));
+    color: var(--ha-color-on-primary-normal, var(--primary-text-color));
   }
   .pending {
-    color: var(--warning-color, #f5a623);
+    color: var(--ha-color-on-warning-normal, var(--primary-text-color));
+  }
+  .action-confirmation-description {
+    white-space: pre-line;
   }
 `;

@@ -414,28 +414,23 @@ test("new profiles default to a small valid policy but require an entity", () =>
 });
 
 test("single-alert query opens the existing details UI and stale ids do nothing", () => {
-  const originalWindow = globalThis.window;
-  let opened;
+    let opened;
   const panel = {
     _handledAlertDeepLink: null,
     _activeTab: "settings",
     _tableRows: () => [{ id: "battery:sensor.test", status: "active" }],
     _openAlertDetails: (kind, row) => { opened = { kind, row }; },
   };
-  try {
-    globalThis.window = { location: { search: "?alert=battery%3Asensor.test" } };
-    openAlertDeepLink.call(panel);
-    assert.equal(panel._activeTab, "overview");
-    assert.equal(opened.kind, "overview");
-    assert.equal(opened.row.id, "battery:sensor.test");
+  globalThis.window = { location: { search: "?alert=battery%3Asensor.test" } };
+  openAlertDeepLink.call(panel);
+  assert.equal(panel._activeTab, "overview");
+  assert.equal(opened.kind, "overview");
+  assert.equal(opened.row.id, "battery:sensor.test");
 
-    globalThis.window.location.search = "?alert=missing";
-    opened = undefined;
-    openAlertDeepLink.call(panel);
-    assert.equal(opened, undefined);
-  } finally {
-    globalThis.window = originalWindow;
-  }
+  globalThis.window.location.search = "?alert=missing";
+  opened = undefined;
+  openAlertDeepLink.call(panel);
+  assert.equal(opened, undefined);
 });
 
 test("notification exceptions have no type or pack dropdown", () => {
@@ -525,16 +520,11 @@ test("moving exceptions preserves edited values and saves their new priority ord
   assert.deepEqual(draft.exceptions.map((item) => item.selector_ids[0]), ["second", "third", "first"]);
   assert.equal(draft.exceptions[2].reminder_interval, 600);
   assert.equal(draft.name, "Edited name");
-  const oldWindow = globalThis.window;
   let prompts = 0;
-  globalThis.window = { confirm: () => { prompts += 1; return false; } };
-  try {
-    await handleNotificationProfileAction.call(panel, "close-configuration-drawer", {});
-    assert.equal(prompts, 1);
-    assert.equal(panel._notificationProfileDraft, draft);
-  } finally {
-    globalThis.window = oldWindow;
-  }
+  panel._confirmAction = async () => { prompts += 1; return false; };
+  await handleNotificationProfileAction.call(panel, "close-configuration-drawer", {});
+  assert.equal(prompts, 1);
+  assert.equal(panel._notificationProfileDraft, draft);
   await handleNotificationProfileAction.call(panel, "save-notification-profile", {});
   assert.deepEqual(saved.notification_profiles[0].exceptions, draft.exceptions);
 });
@@ -658,17 +648,12 @@ test("closing changed YAML asks for confirmation and cancellation preserves it",
   const panel = yamlPanel();
   await switchNotificationEditor(panel);
   panel._notificationYaml += "# unsaved comment\n";
-  const originalWindow = globalThis.window;
   let confirmations = 0;
-  globalThis.window = { confirm: () => { confirmations++; return false; } };
-  try {
-    await handleNotificationProfileAction.call(panel, "close-configuration-drawer", {});
-    assert.equal(confirmations, 1);
-    assert.ok(panel._notificationProfileDraft);
-    assert.match(panel._notificationYaml, /unsaved comment/);
-  } finally {
-    globalThis.window = originalWindow;
-  }
+  panel._confirmAction = async () => { confirmations++; return false; };
+  await handleNotificationProfileAction.call(panel, "close-configuration-drawer", {});
+  assert.equal(confirmations, 1);
+  assert.ok(panel._notificationProfileDraft);
+  assert.match(panel._notificationYaml, /unsaved comment/);
 });
 
 test("late validation never overwrites a newer YAML draft", async () => {
@@ -787,17 +772,12 @@ test("duplicate cancellation prompts and leaves saved profiles unchanged without
   const original = structuredClone(panel._settingsDraft.notification_profiles);
   panel._api.call = () => assert.fail("Cancellation must not call the backend");
   await handleNotificationProfileMenuSelection(panel, profileMenuEvent("duplicate-notification-profile"));
-  const previousWindow = globalThis.window;
   let prompts = 0;
-  globalThis.window = { confirm: () => { prompts++; return true; } };
-  try {
-    await handleNotificationProfileAction.call(panel, "close-configuration-drawer", {});
-    assert.equal(prompts, 1);
-    assert.equal(panel._notificationProfileDraft, null);
-    assert.deepEqual(panel._settingsDraft.notification_profiles, original);
-  } finally {
-    globalThis.window = previousWindow;
-  }
+  panel._confirmAction = async () => { prompts++; return true; };
+  await handleNotificationProfileAction.call(panel, "close-configuration-drawer", {});
+  assert.equal(prompts, 1);
+  assert.equal(panel._notificationProfileDraft, null);
+  assert.deepEqual(panel._settingsDraft.notification_profiles, original);
 });
 
 test("duplicate names avoid existing copies and stay within the backend Unicode length limit", async () => {
@@ -851,11 +831,10 @@ for (const mode of ["visual", "yaml"]) {
     panel._notificationEditorMode = mode;
     panel._ensureSettingsDraft = () => {};
     panel._render = () => {};
-    const previousWindow = globalThis.window;
     let confirmed = false;
     let fail = false;
     let calls = 0;
-    globalThis.window = { confirm: () => confirmed };
+    panel._confirmAction = async () => confirmed;
     panel._api.call = async (message) => {
       calls++;
       assert.deepEqual(message, {
@@ -864,23 +843,19 @@ for (const mode of ["visual", "yaml"]) {
       if (fail) throw new Error("Save failed");
       return message.config;
     };
-    try {
-      await handleNotificationProfileMenuSelection(panel, profileMenuEvent("delete-notification-profile"));
-      assert.equal(calls, 0);
-      confirmed = true;
-      fail = true;
-      await handleNotificationProfileMenuSelection(panel, profileMenuEvent("delete-notification-profile"));
-      assert.equal(panel._notificationProfileId, profile.id);
-      assert.equal(panel._settingsDraft.notification_profiles.length, 1);
-      assert.equal(panel._notificationProfileValidationError, "Save failed");
-      fail = false;
-      await handleNotificationProfileMenuSelection(panel, profileMenuEvent("delete-notification-profile"));
-      assert.deepEqual(panel._settingsDraft.notification_profiles, []);
-      assert.equal(panel._notificationProfileDraft, null);
-      assert.equal(panel._configurationDrawer, null);
-    } finally {
-      globalThis.window = previousWindow;
-    }
+    await handleNotificationProfileMenuSelection(panel, profileMenuEvent("delete-notification-profile"));
+    assert.equal(calls, 0);
+    confirmed = true;
+    fail = true;
+    await handleNotificationProfileMenuSelection(panel, profileMenuEvent("delete-notification-profile"));
+    assert.equal(panel._notificationProfileId, profile.id);
+    assert.equal(panel._settingsDraft.notification_profiles.length, 1);
+    assert.equal(panel._notificationProfileValidationError, "Save failed");
+    fail = false;
+    await handleNotificationProfileMenuSelection(panel, profileMenuEvent("delete-notification-profile"));
+    assert.deepEqual(panel._settingsDraft.notification_profiles, []);
+    assert.equal(panel._notificationProfileDraft, null);
+    assert.equal(panel._configurationDrawer, null);
   });
 }
 

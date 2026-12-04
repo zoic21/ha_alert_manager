@@ -1,11 +1,115 @@
 import { esc } from "../utils/escaping.js";
 import { MDI_CLOSE } from "../utils/constants.js";
+import { confirmDiscard } from "./confirmation-dialog.js";
 
-export function confirmConfigurationDiscard(panel, value, original) {
+function configurationHasChanges(panel, value, original) {
   const drawer = panel._configurationDrawer;
   const yamlDirty = drawer?.mode === "yaml" && drawer.yaml !== drawer.yamlOriginal;
-  return (!yamlDirty && (original === undefined || JSON.stringify(value) === original))
-    || window.confirm(panel._t("settings.discard_confirm"));
+  return yamlDirty || (original !== undefined && JSON.stringify(value) !== original);
+}
+
+export function confirmConfigurationDiscard(panel, value, original) {
+  return !configurationHasChanges(panel, value, original)
+    || confirmDiscard(panel, "settings.discard_confirm");
+}
+
+export function notificationProfileHasChanges(panel) {
+  return Boolean(panel._notificationProfileDraft && (
+    JSON.stringify(panel._notificationProfileDraft) !== panel._notificationProfileOriginal
+    || (panel._notificationEditorMode === "yaml"
+      && panel._notificationYaml !== panel._notificationYamlOriginal)
+  ));
+}
+
+export function automaticDrawerOriginal(panel, drawer) {
+  const original = JSON.parse(drawer.original);
+  original.enabled = panel.shadowRoot.querySelector(`#auto-${drawer.id}-enabled`)?.checked ?? original.enabled;
+  return original;
+}
+
+function guardDrawerDismissal(panel) {
+  if (panel._busy) return true;
+  if (panel._drawerFocus?.element.classList.contains("rule-editor-drawer")) return panel._ruleDirty;
+  const drawer = panel._configurationDrawer;
+  if (drawer?.kind === "notification") {
+    panel._captureNotificationProfileDraft();
+    return notificationProfileHasChanges(panel);
+  }
+  if (drawer?.kind === "automatic") {
+    panel._captureAutomaticConfigurationValues();
+    return configurationHasChanges(panel, panel._automaticMapDraft[drawer.id],
+      JSON.stringify(automaticDrawerOriginal(panel, drawer)));
+  }
+  if (drawer?.kind !== "settings") return false;
+  panel._captureEntityDelayValues();
+  const value = drawer.id === "entity_delays" ? panel._entityDelayDraft : panel._settingsDraft[drawer.id];
+  return configurationHasChanges(panel, value, drawer.original);
+}
+
+function restoreDrawerFocus(panel, opener) {
+  if (!opener || opener.tab !== panel._activeTab) return;
+  const { button } = opener;
+  if (button.isConnected) {
+    button.focus();
+    return;
+  }
+  const replacement = [...panel.shadowRoot.querySelectorAll("[data-action]")].find((candidate) =>
+    (candidate.id && candidate.id === button.id)
+    || (button.dataset?.action && Object.entries(button.dataset)
+      .every(([key, value]) => candidate.dataset[key] === value)));
+  replacement?.focus();
+}
+
+export function syncSideDrawer() {
+  const element = this.shadowRoot?.querySelector?.("ha-card.side-drawer");
+  if (element === this._drawerFocus?.element) return;
+  const previous = this._drawerFocus;
+  if (!element) {
+    this._drawerFocus = null;
+    this._drawerOpener = null;
+    restoreDrawerFocus(this, previous?.opener);
+    return;
+  }
+  const active = this.shadowRoot.activeElement;
+  let focused = active;
+  while (focused?.shadowRoot?.activeElement) focused = focused.shadowRoot.activeElement;
+  const opener = previous?.opener ?? this._drawerOpener
+    ?? (focused?.focus ? { button: focused, tab: this._activeTab } : null);
+  this._drawerOpener = null;
+  this._drawerFocus = { element, opener };
+  if (previous && active?.isConnected && !previous.element.contains(active)) return;
+  const close = element.querySelector('ha-icon-button[slot="navigationIcon"][data-action]');
+  void Promise.resolve(element.closest(".side-drawer-bottom-sheet")?.updateComplete)
+    .then(() => close?.updateComplete)
+    .then(() => {
+      if (this._drawerFocus?.element === element && close?.isConnected && !this._dismissConfirmation) close.focus();
+    });
+}
+
+export function handleDrawerPointerDown(event) {
+  const sheet = event.composedPath?.().find((node) => node?.localName === SNAP_BOTTOM_SHEET
+    && node.classList.contains("side-drawer-bottom-sheet"));
+  if (sheet) sheet.dismissable = !guardDrawerDismissal(this);
+  this._startRuleEditorResize(event);
+}
+
+export function dismissDrawerOnEscape(event) {
+  if (event.key !== "Escape" || event.defaultPrevented || this._dismissConfirmation) return false;
+  const drawer = this._drawerFocus?.element;
+  if (!drawer || !event.composedPath?.().includes(drawer)) return false;
+  // Let an open picker or menu handle its own Escape first.
+  if (event.composedPath().some((node) => node?.matches?.("ha-dropdown[open], ha-select[open], [role='combobox'][aria-expanded='true']"))) return false;
+  event.preventDefault();
+  event.stopPropagation();
+  if (!guardDrawerDismissal(this)) drawer.querySelector('ha-icon-button[slot="navigationIcon"][data-action]')?.click();
+  return true;
+}
+
+export function prepareDrawerClick(button) {
+  if (!this._drawerFocus && button.focus && SIDE_DRAWER_OPEN_ACTIONS.has(button.dataset.action)) {
+    this._drawerOpener = { button, tab: this._activeTab };
+  }
+  return !button.classList?.contains("side-drawer-backdrop") || !guardDrawerDismissal(this);
 }
 
 export function renderConfigurationRemove(label, action, attributes = {}) {
@@ -127,7 +231,7 @@ export function renderConfigurationDrawer({
   busy,
   bottomSheetTag,
 }) {
-  const drawer = `<ha-card outlined class="side-drawer configuration-drawer" role="dialog" aria-modal="false" aria-label="${esc(ariaLabel)}">
+  const drawer = `<ha-card outlined class="side-drawer configuration-drawer" role="dialog" aria-modal="false" aria-label="${esc(title)}">
       ${renderDrawerResizeHandle(resizeLabel)}
       <ha-dialog-header show-border>
         <ha-icon-button slot="navigationIcon" path="${MDI_CLOSE}" data-action="close-configuration-drawer" aria-label="${esc(ariaLabel)}"></ha-icon-button>

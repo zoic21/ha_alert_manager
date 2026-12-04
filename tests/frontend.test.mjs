@@ -82,6 +82,7 @@ globalThis.customElements = {
       constructor() {
         super();
         this._hass ??= { user: { is_admin: true } };
+        this._confirmAction = async () => true;
         this._language = "fr";
         this._translations = TRANSLATIONS.fr;
         this._englishTranslations = TRANSLATIONS.en;
@@ -91,7 +92,6 @@ globalThis.customElements = {
   get(name) { return this._items.get(name); },
 };
 globalThis.window = {
-  confirm: () => true,
   localStorage: {
     values: new Map(),
     getItem(key) { return this.values.get(key) ?? null; },
@@ -99,6 +99,52 @@ globalThis.window = {
     clear() { this.values.clear(); },
   },
 };
+
+test("native confirmation starts on Cancel, escapes its description and accepts an explicit choice", async () => {
+  const { confirmPanelAction } = await import("../frontend-src/components/confirmation-dialog.js");
+  let dialog;
+  let focusRestores = 0;
+  const panel = {
+    _t: () => "Annuler",
+    shadowRoot: {
+      activeElement: { isConnected: true, focus() { focusRestores += 1; } },
+      append(element) {
+        dialog = element;
+        dialog.remove = () => { dialog.removed = true; };
+      },
+    },
+  };
+  const open = () => confirmPanelAction.call(panel, {
+    title: "Supprimer la règle ?",
+    message: "<test>\nCe choix est définitif.",
+    action: "Supprimer",
+  });
+  const choice = (confirmChoice) => dialog.listeners.click({
+    target: { closest: () => ({ dataset: { confirmChoice } }) },
+  });
+
+  const canceled = open();
+  assert.equal(dialog.tagName, "HA-DIALOG");
+  assert.equal(dialog.open, true);
+  assert.equal(dialog.preventScrimClose, true);
+  assert.equal(dialog.headerTitle, "Supprimer la règle ?");
+  assert.equal(dialog.attributes["aria-describedby"], "action-confirmation-description");
+  assert.match(dialog.innerHTML, /data-confirm-choice="cancel" autofocus/);
+  assert.match(dialog.innerHTML, /data-confirm-choice="confirm">Supprimer/);
+  assert.match(dialog.innerHTML, /&lt;test&gt;/);
+  assert.equal(await open(), false, "only one confirmation can be open");
+  choice("cancel");
+  assert.equal(await canceled, false);
+  assert.equal(focusRestores, 1);
+  assert.equal(dialog.removed, true);
+
+  const confirmed = open();
+  choice("confirm");
+  assert.equal(await confirmed, true);
+  const interrupted = open();
+  panel._dismissConfirmation();
+  assert.equal(await interrupted, false, "rerendering never confirms an action");
+});
 Object.defineProperty(globalThis, "navigator", {
   configurable: true,
   value: {
@@ -2702,7 +2748,7 @@ test("forms use native Home Assistant inputs, switches and buttons", () => {
   assert.ok(settings.indexOf('id="excluded-labels"') < settings.indexOf('id="automatic-form"'));
   assert.match(settings, /<h2>Général<\/h2>/);
   assert.match(settings, /<h2>Analyse de cohérence<\/h2>/);
-  assert.match(settings, /<span class="field-label">Exclusions de la surveillance automatique<\/span>/);
+  assert.match(settings, /<ha-selector id="excluded-labels" label="Exclusions de la surveillance automatique"/);
   assert.doesNotMatch(settings, /<h2>Historique<\/h2>|<h2>Affichage des alertes<\/h2>/);
   assert.match(settings, /<ha-chip-set class="ignored-reference-chips">[\s\S]*<ha-input-chip[^>]+data-ignored-reference="toto\.plop"/);
   assert.match(settings, /<ha-input id="ignored-reference-input"[^>]+placeholder="Exemple : toto\.plop"/);
@@ -2714,7 +2760,7 @@ test("forms use native Home Assistant inputs, switches and buttons", () => {
   assert.doesNotMatch(settings, /<section class="panel history-settings"/);
   assert.doesNotMatch(settings, /data-action="save-history-settings"|<h3>Historique<\/h3>|Les alertes actives résolues sont conservées séparément/);
   assert.match(settings, /<ha-selector id="excluded-labels"/);
-  assert.match(settings, /<div class="field settings-wide"><span class="field-label">Exclusions de la surveillance automatique<\/span><ha-selector id="excluded-labels"/);
+  assert.match(settings, /<div class="field settings-wide"><ha-selector id="excluded-labels"/);
   assert.doesNotMatch(settings, /id="excluded-entities"|id="excluded-devices"|data-action="add-entity-delay"/);
   assert.equal((settings.match(/data-action="save-configuration"/g) ?? []).length, 1);
   assert.match(settings, /slot="fab" size="l" class=""[^>]*data-action="save-configuration"/);
@@ -2873,7 +2919,7 @@ test("rule rows and editor use native Home Assistant components", () => {
   assert.doesNotMatch(editor, /slot="subtitle"/);
   assert.match(editor, /class="rule-editor-resize" role="separator"/);
   assert.match(editor, /class="field full"[\s\S]*data-field="name"/);
-  assert.match(editor, /class="field full rule-message-field"[\s\S]*<ha-selector id="rule-message-template"><\/ha-selector>/);
+  assert.match(editor, /class="field full rule-message-field"[\s\S]*<ha-selector id="rule-message-template" label="[^"\n]+" helper="[^"\n]+"><\/ha-selector>/);
   assert.match(editor, /Condition Jinja supplémentaire/);
   assert.match(editor, /Jinja Home Assistant ; variables : entity_id, state, value/);
   assert.match(editor, /le message reste figé à l’activation/);
@@ -2978,7 +3024,7 @@ test("overview status summaries filter the table directly", async () => {
   panel._alerts.pending = [currentAlert({ id: "pending:test", entity_id: "sensor.pending" })];
   assert.deepEqual(panel._filteredTableRows("overview", panel._tableRows("overview")).map((row) => row.status), ["pending"]);
   const styles = compactCss(panel._styles());
-  assert.match(styles, /\.acknowledged\{color:var\(--blue-color/);
+  assert.match(styles, /\.acknowledged\{color:var\(--ha-color-on-primary-normal/);
   assert.match(styles, /\.summary\{display:grid;grid-template-columns:repeat\(4,minmax\(0,1fr\)\)/);
   assert.match(styles, /@media\(max-width:1000px\)\{\.summary\{grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);
 });
@@ -3989,7 +4035,7 @@ test("Jinja-only rule editor hides comparison fields and requires its template",
   const editor = panel._renderRuleEditor();
   assert.doesNotMatch(editor, /id="rule-operator"/);
   assert.doesNotMatch(editor, /data-rule-value-index|data-field="value"/);
-  assert.match(editor, /<span class="field-label">Condition Jinja<\/span><ha-selector id="rule-condition-template" required aria-required="true">/);
+  assert.match(editor, /<ha-selector id="rule-condition-template" label="Condition Jinja" required aria-required="true" helper=/);
   assert.match(editor, /Obligatoire : true déclenche l’alerte/);
   assert.match(editor, /id="rule-update-message-when-active"[^>]+checked/);
 
@@ -4043,9 +4089,9 @@ test("variation with an optional attribute requires its starting Jinja condition
 
   const editor = panel._renderRuleEditor();
   assert.match(editor, /Condition Jinja de début/);
-  assert.match(editor, /rule-condition-template" required aria-required="true"/);
+  assert.match(editor, /rule-condition-template"[^>]* required aria-required="true"/);
   assert.match(editor, /Capture la référence au passage à true/);
-  assert.match(editor, /<ha-selector id="rule-attribute" data-field="attribute"><\/ha-selector>/);
+  assert.match(editor, /<ha-selector id="rule-attribute" data-field="attribute" label="[^"\n]+" helper="[^"\n]+"><\/ha-selector>/);
   assert.match(editor, /sans joker/);
 
   const calls = [];
@@ -4121,7 +4167,7 @@ test("unchanged rule hides comparison fields and keeps Jinja optional", async ()
   assert.doesNotMatch(editor, /data-rule-value-index|data-field="value"/);
   assert.match(editor, /Condition Jinja supplémentaire/);
   assert.match(editor, /absence de changement d’état et d’attributs/);
-  assert.doesNotMatch(editor, /rule-condition-template" required/);
+  assert.doesNotMatch(editor, /rule-condition-template"[^>]* required/);
 
   const calls = [];
   panel._hass = {
@@ -4358,18 +4404,20 @@ test("clearing history requires confirmation and sends the explicit marker", asy
     calls.push(message);
     return { events: [], count: 0, retention_limit: 100, enabled: true };
   };
-  const previousConfirm = window.confirm;
-  window.confirm = () => false;
+  const previousConfirm = panel._confirmAction;
+  panel._confirmAction = () => false;
   await panel._handleClick(actionEvent("clear-history"));
   assert.deepEqual(calls, []);
-  window.confirm = (message) => {
-    assert.match(message, /irréversible/);
+  panel._confirmAction = ({ title, message, action }) => {
+    assert.equal(title, "Effacer tout l’historique des alertes ?");
+    assert.match(message, /définitivement/);
+    assert.equal(action, "Effacer l’historique");
     return true;
   };
   try {
     await panel._handleClick(actionEvent("clear-history"));
   } finally {
-    window.confirm = previousConfirm;
+    panel._confirmAction = previousConfirm;
   }
   assert.deepEqual(calls, [{ type: "alert_manager/history/clear", confirmed: true }]);
   assert.deepEqual(panel._history.events, []);
@@ -4930,8 +4978,8 @@ test("clearing history waits for an older request and its trailing refresh", asy
   const responses = [];
   panel._hass = { callWS: () => new Promise((resolve) => responses.push(resolve)) };
   panel._call = async () => ({ events: [], count: 0 });
-  const previousConfirm = window.confirm;
-  window.confirm = () => true;
+  const previousConfirm = panel._confirmAction;
+  panel._confirmAction = () => true;
   try {
     const loading = panel._refreshHistory();
     await refreshTurn();
@@ -4947,7 +4995,7 @@ test("clearing history waits for an older request and its trailing refresh", asy
     await loading;
     assert.deepEqual(panel._history.events, []);
   } finally {
-    window.confirm = previousConfirm;
+    panel._confirmAction = previousConfirm;
   }
 });
 
@@ -4982,12 +5030,12 @@ test("history deletion confirms exact occurrences and retains selection on failu
   const calls = [];
   let result = null;
   panel._call = async (message) => { calls.push(message); return result; };
-  const previousConfirm = window.confirm;
+  const previousConfirm = panel._confirmAction;
   try {
-    window.confirm = () => false;
+    panel._confirmAction = () => false;
     await panel._handleClick(actionEvent("delete-history"));
     assert.equal(calls.length, 0);
-    window.confirm = () => true;
+    panel._confirmAction = () => true;
     panel._busy = true;
     await panel._handleClick(actionEvent("delete-history"));
     assert.equal(calls.length, 0);
@@ -5004,7 +5052,7 @@ test("history deletion confirms exact occurrences and retains selection on failu
     assert.equal(panel._selectedHistoryIds.size, 0);
     assert.deepEqual([...panel._selectedAlertIds], ["live-alert"]);
   } finally {
-    window.confirm = previousConfirm;
+    panel._confirmAction = previousConfirm;
   }
 });
 
@@ -5298,10 +5346,10 @@ for (const mode of ["visual", "yaml"]) {
     panel._ruleEditorMode = mode;
     panel._refreshRuleEditor = () => {};
     panel._hass.callWS = async () => { throw new Error("Delete failed"); };
-    const previousConfirm = window.confirm;
-    window.confirm = () => true;
+    const previousConfirm = panel._confirmAction;
+    panel._confirmAction = () => true;
     try { await panel._deleteRule(rule.id); }
-    finally { window.confirm = previousConfirm; }
+    finally { panel._confirmAction = previousConfirm; }
     assert.equal(panel._editingRule, rule);
     assert.equal(mode === "yaml" ? panel._ruleYamlError : panel._ruleEditorError, panel._t("errors.unknown"));
     assert.equal(panel._notice, null);
@@ -5388,12 +5436,12 @@ test("history details delete only their occurrence and close only on success", a
     assert.equal(successText, "");
     return result;
   };
-  const previousConfirm = window.confirm;
+  const previousConfirm = panel._confirmAction;
   try {
-    window.confirm = () => false;
+    panel._confirmAction = () => false;
     await panel._handleAlertDetailsSelection(event);
     assert.equal(calls.length, 0);
-    window.confirm = () => true;
+    panel._confirmAction = () => true;
     await panel._handleAlertDetailsSelection(event);
     assert.equal(closed, 0);
     assert.equal(panel._alertDetailsDialog, dialog);
@@ -5408,7 +5456,7 @@ test("history details delete only their occurrence and close only on success", a
     assert.equal(panel._pageNotice.kind, "success");
     assert.match(panel._renderPageMessages(), /alert-type="success"/);
   } finally {
-    window.confirm = previousConfirm;
+    panel._confirmAction = previousConfirm;
   }
 });
 

@@ -242,7 +242,7 @@ test("attribute mode uses a Home Assistant selector instead of a plain text inpu
 
   const markup = panel._renderRuleEditor();
 
-  assert.match(markup, /<ha-selector id="rule-attribute" data-field="attribute"><\/ha-selector>/);
+  assert.match(markup, /<ha-selector id="rule-attribute" data-field="attribute" label="[^"\n]+" helper="[^"\n]+"><\/ha-selector>/);
   assert.doesNotMatch(markup, /<ha-input name="attribute"/);
 });
 

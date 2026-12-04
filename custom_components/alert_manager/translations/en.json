@@ -171,9 +171,16 @@
       "configuration": "Configuration ({count})",
       "configuration_named": "{name} ({count})",
       "delete": "Delete",
+      "discard": "Discard changes",
       "remove": "Remove",
       "save": "Save",
       "test": "Test"
+    },
+    "confirmations": {
+      "clear_history_title": "Clear all alert history?",
+      "delete_detail": "This action cannot be undone.",
+      "discard_detail": "Your unsaved changes will be lost.",
+      "import_title": "Replace the current configuration?"
     },
     "conditions": {
       "automatic": {
@@ -851,7 +858,7 @@
       "global_delay": "Global delay",
       "global_delay_help": "This delay is used when no entity-specific or pack delay is defined.",
       "history_clear": "Clear history",
-      "history_clear_confirm": "Permanently clear the complete alert history?\n\nThis operation is irreversible. Current active, upcoming and acknowledged alerts will not be changed.",
+      "history_clear_confirm": "Past alerts will be permanently deleted. Current active, upcoming and acknowledged alerts will be kept.",
       "history_limit": "Number of historical events retained",
       "history_limit_help": "From 0 to 1000 events. The default is 100; 0 disables storage of future history.",
       "history_limit_validation": "The number of historical events must be an integer from 0 to 1000.",
@@ -866,7 +873,7 @@
       "transfer_title": "Configuration export and import",
       "export": "Export YAML",
       "import": "Import YAML",
-      "import_confirm": "The current configuration will be completely replaced.\n\nRules: {rules}\nEnabled packs: {packs}\nPack exceptions: {exceptions}\n\nContinue?",
+      "import_confirm": "The YAML file will replace the current configuration.\n\nRules: {rules}\nEnabled packs: {packs}\nPack exceptions: {exceptions}",
       "import_read_error": "Unable to read the selected file.",
       "yaml_help": "Only this panel’s settings are edited. Durations are in seconds. Changes are saved with Save.",
       "yaml_invalid": "Invalid configuration: {error}",

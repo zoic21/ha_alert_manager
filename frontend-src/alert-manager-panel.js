@@ -17,10 +17,8 @@ import {
   tableSortStateColumn, tableStateGroupColumn, updateSelectionToolbar,
 } from "./components/alert-table.js";
 import { applyCompleteConfiguration, handleConfigBackupAction, hydrateConfigBackups, renderBackupRestoreDialogPanel, renderConfigBackups } from "./components/config-backups.js";
-import {
-  activeNoticeTarget, refreshActiveNotice, handleBottomSheetClosed, isCompanionApp, loadNativeBottomSheet, mountConfigurationDrawer, SIDE_DRAWER_OPEN_ACTIONS,
-  updateDrawerLayout, nativeBottomSheetTag,
-} from "./components/configuration-drawer.js";
+import { confirmPanelAction } from "./components/confirmation-dialog.js";
+import { activeNoticeTarget, prepareDrawerClick, refreshActiveNotice, handleBottomSheetClosed, handleDrawerPointerDown, isCompanionApp, loadNativeBottomSheet, mountConfigurationDrawer, SIDE_DRAWER_OPEN_ACTIONS, syncSideDrawer, updateDrawerLayout, nativeBottomSheetTag, dismissDrawerOnEscape } from "./components/configuration-drawer.js";
 import { captureNotificationProfileDraft, handleNotificationProfileAction } from "./components/notification-profiles.js";
 import {
   cancelRuleEditor, captureRuleDraft, clearRuleEditorError, clearRuleTestResult,
@@ -84,7 +82,7 @@ class AlertManagerPanel extends HTMLElement {
   _rememberPanelState = rememberPanelState;
   _restorePanelState = restorePanelState;
   _applyCompleteConfiguration = applyCompleteConfiguration;
-  _hydrateConfigBackups = hydrateConfigBackups;
+  _hydrateConfigBackups = hydrateConfigBackups; _confirmAction = confirmPanelAction;
   _renderConfigBackups = renderConfigBackups;
   _nativeBottomSheetTag = nativeBottomSheetTag;
   _loadNativeBottomSheet = loadNativeBottomSheet;
@@ -303,7 +301,7 @@ class AlertManagerPanel extends HTMLElement {
     this._configuredControls = new WeakSet();
     this.shadowRoot.addEventListener("click", (event) => this._handleClick(event));
     this.shadowRoot.addEventListener("keydown", (event) => this._handleKeydown(event));
-    this.shadowRoot.addEventListener("pointerdown", (event) => this._startRuleEditorResize(event));
+    this.shadowRoot.addEventListener("pointerdown", (event) => handleDrawerPointerDown.call(this, event), true);
     this.shadowRoot.addEventListener("dblclick", (event) => this._resetRuleEditorWidth(event));
     this.shadowRoot.addEventListener("submit", (event) => this._handleSubmit(event));
     this.shadowRoot.addEventListener("input", (event) => this._handleInput(event));
@@ -394,7 +392,7 @@ class AlertManagerPanel extends HTMLElement {
     this._handledDashboardDeepLink = null;
     this._stopRuleEditorResize();
     this._cancelMoreInfoScrollRestore();
-    this._closeAlertDetailsDialog();
+    this._closeAlertDetailsDialog(); this._dismissConfirmation?.();
   }
   _tabs = panelTabs;
 
@@ -402,7 +400,7 @@ class AlertManagerPanel extends HTMLElement {
   _render() {
     if (!this.shadowRoot) return;
     disconnectMobileTableLayout.call(this);
-    this._closeAlertDetailsDialog();
+    this._closeAlertDetailsDialog(); this._dismissConfirmation?.();
     if (showTranslationBootstrap.call(this)) return;
     const currentTablePage = this.shadowRoot.querySelector?.("[data-alert-table-page]");
     if (currentTablePage) {
@@ -563,7 +561,7 @@ class AlertManagerPanel extends HTMLElement {
   }
 
   _hydrateSelectors() {
-    hydrateDurationFields(this.shadowRoot, this);
+    syncSideDrawer.call(this); hydrateDurationFields(this.shadowRoot, this);
     this.shadowRoot.querySelectorAll("ha-icon-button[aria-label]").forEach((button) => {
       button.label = button.getAttribute("aria-label");
     });
@@ -651,7 +649,7 @@ class AlertManagerPanel extends HTMLElement {
     const button = event.target.closest("[data-action]");
     if (!button) return;
     const action = button.dataset.action;
-    if (!canUsePanelAction(this._readOnly, action, button.dataset.tab)) return;
+    if (!canUsePanelAction(this._readOnly, action, button.dataset.tab) || !prepareDrawerClick.call(this, button)) return;
     if (SIDE_DRAWER_OPEN_ACTIONS.has(action)
       && ["settings", "automatic"].includes(this._configurationDrawer?.kind)
       && this._configurationDrawer.mode === "yaml") {
@@ -700,6 +698,7 @@ class AlertManagerPanel extends HTMLElement {
   }
 
   _handleKeydown(event) {
+    if (dismissDrawerOnEscape.call(this, event)) return;
     if (event.target?.id === "ignored-reference-input" && ["Enter", ","].includes(event.key)) {
       event.preventDefault();
       if (this._commitIgnoredReferenceInput()) {
