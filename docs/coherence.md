@@ -148,8 +148,9 @@ run off the event loop. Nothing is polled or saved on the server. The filename a
 export timestamp use UTC (`Z` or `+00:00`). No historical values, integration
 credentials/configuration or import/restore mechanism are included. Published state
 attributes themselves can contain locations, URLs or tokens: keep the file private.
-If an attribute cannot be encoded as JSON, the export fails visibly rather than
-silently dropping data or downloading an incomplete inventory.
+Non-finite numbers (`NaN` and positive or negative infinity) appear as `null`.
+If an attribute still cannot be encoded, the download stops. The panel and the
+Home Assistant log identify the entity and attribute without including its value.
 
 ## Replace an entity reference
 

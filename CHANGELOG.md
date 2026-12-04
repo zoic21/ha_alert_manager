@@ -5,6 +5,17 @@ Development, beta and release-candidate entries summarize user-facing changes. I
 implementation details, cosmetic adjustments, temporary experiments and changes reverted
 before a stable release are intentionally omitted.
 
+## 2.8.2 — December 4, 2026
+
+- **More reliable entity exports.** The JSON download on the Coherence page now
+  handles more types of entity attributes. Missing numeric results such as
+  `NaN` and infinite values appear as `null` in the file.
+- If an attribute still prevents the download, the error message and the Home
+  Assistant log show which entity and attribute caused it. Its value stays private.
+
+**To update**, install Alert Manager 2.8.2 in the Home Assistant Marketplace or
+HACS, restart Home Assistant, then refresh your browser or reopen the Companion App.
+
 ## 2.8.1 — November 29, 2026
 
 - **More room on your phone.** Rules, settings and entity history now open

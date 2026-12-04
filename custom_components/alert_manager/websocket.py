@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 import voluptuous as vol
@@ -11,8 +12,10 @@ from homeassistant.core import HomeAssistant
 
 from .coherence import async_run_coherence_scan
 from .const import DATA_COHERENCE_RESULT, DATA_MANAGER
-from .entity_export import async_export_entities
+from .entity_export import EntityExportAttributeError, async_export_entities
 from .manager import AlertManager
+
+_LOGGER = logging.getLogger(__name__)
 
 ERR_NOT_LOADED = "not_loaded"
 ERR_VALIDATION = "invalid_format"
@@ -353,9 +356,13 @@ async def websocket_entities_export(
         return
     try:
         result = await async_export_entities(hass)
-    except TypeError, ValueError:
-        # Do not echo private attributes in errors if an integration publishes
-        # a value which cannot be represented in JSON.
+    except EntityExportAttributeError as err:
+        _LOGGER.error("Cannot export entity attribute as JSON: %s", err)
+        connection.send_error(msg["id"], "entity_export_failed", str(err))
+        return
+    except (TypeError, ValueError) as err:
+        # Exception messages can contain private attribute values.
+        _LOGGER.error("Cannot build entity inventory (%s)", type(err).__name__)
         connection.send_error(msg["id"], "entity_export_failed", "entity_export_failed")
         return
     connection.send_result(msg["id"], result)
