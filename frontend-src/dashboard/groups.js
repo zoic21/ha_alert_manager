@@ -1,17 +1,6 @@
 import { alertLabelIds } from "../utils/alert-labels.js";
 import { entityDisplayName } from "../utils/formatting.js";
 
-export const DASHBOARD_ICONS = Object.freeze({
-  unavailable: "mdi:help-network-outline",
-  connectivity: "mdi:lan-disconnect",
-  battery: "mdi:battery-low",
-  unifi: "mdi:router-wireless",
-  execution_errors: "mdi:script-text-outline",
-  flapping: "mdi:pulse",
-  coherence: "mdi:check-network-outline",
-  rule: "mdi:format-list-checks",
-});
-
 // Accept the original single-label argument as well as the card's current options.
 export function dashboardLabels(config = {}) {
   if (typeof config === "string") return { include: config ? [config] : [], exclude: [] };
@@ -27,9 +16,11 @@ export function dashboardName(alert, t = (key) => key, hass) {
 export function dashboardGroups(alerts, config = {}, hass, t) {
   const { include, exclude } = dashboardLabels(config);
   const included = new Set(include), excluded = new Set(exclude);
+  const excludedPacks = new Set(config.exclude_packs);
   const groups = new Map();
   for (const alert of alerts) {
     if (alert.acknowledged || !alert.active_since || alert.resolved_at) continue;
+    if (excludedPacks.has(alert.type)) continue;
     if (included.size || excluded.size) {
       const labels = alertLabelIds(alert, hass);
       if (labels.some((label) => excluded.has(label))
@@ -72,6 +63,7 @@ export function dashboardTarget(group, config = {}) {
     const { include, exclude } = dashboardLabels(config);
     include.forEach((label) => params.append("label", label));
     exclude.forEach((label) => params.append("exclude_label", label));
+    config.exclude_packs?.forEach((pack) => params.append("exclude_pack", pack));
   }
   return `/alert-manager/overview?${params}`;
 }

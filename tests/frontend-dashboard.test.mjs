@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { connectDashboard } from "../frontend-src/api/dashboard.js";
 import { dashboardGroups, dashboardTarget } from "../frontend-src/dashboard/groups.js";
-import { openAlertDeepLink, filteredTableRows, filterValues, historyFacetOptions, renderFilterPane, renderFacetFilter } from "../frontend-src/components/alert-table.js";
+import { openAlertDeepLink, filteredTableRows, filterCount, filterValues, historyFacetOptions, renderFilterPane, renderFacetFilter } from "../frontend-src/components/alert-table.js";
 
 const alert = (id, extra = {}) => ({ id, entity_id: `sensor.${id}`, type: "battery",
   name: id, active_since: "2026-09-01T12:00:00Z", acknowledged: false, ...extra });
@@ -420,7 +420,7 @@ test("device deep links replace stale filters, retain the label and allow anothe
   };
   window.location = { search: "?device=one&label=home" };
   openAlertDeepLink.call(panel);
-  assert.deepEqual(panel._tableState.overview.filters, { status: ["active"], device: ["id:one"], labels: ["home"], exclude_labels: [] });
+  assert.deepEqual(panel._tableState.overview.filters, { status: ["active"], device: ["id:one"], labels: ["home"], exclude_labels: [], exclude_packs: [] });
   assert.equal(panel._tableState.overview.search, "");
   window.location.search = "";
   openAlertDeepLink.call(panel);
@@ -906,6 +906,64 @@ test("multi-label inclusion is OR and exclusions precede grouping and age", () =
   assert.equal(dashboardGroups(items, { exclude_labels: ["home", "outside"] }, hass).length, 1);
 });
 
+test("the native editor saves and clears automatic rule exclusions", () => {
+  const editor = new AlertManagerCardEditor();
+  editor.hass = { locale: { language: "fr" } };
+  editor.setConfig({ exclude_packs: ["update_available", "update_available"] });
+  assert.deepEqual(editor._form.data.exclude_packs, ["update_available"]);
+  const field = editor._form.schema.find(({ name }) => name === "exclude_packs");
+  assert.equal(editor._form.computeLabel(field), "Règles automatiques à masquer");
+  assert.equal(field.selector.select.multiple, true);
+  assert.deepEqual(field.selector.select.options.find(({ value }) => value === "update_available"),
+    { value: "update_available", label: "Mises à jour disponibles" });
+  let emitted;
+  editor.addEventListener("config-changed", (event) => { emitted = event.detail.config; });
+  editor._form.dispatchEvent(new CustomEvent("value-changed", { detail: { value: { exclude_packs: [] } } }));
+  assert.deepEqual(emitted.exclude_packs, []);
+  for (const exclude_packs of ["battery", null, ["rule"], ["coherence"], ["constructor"], [17]]) {
+    assert.throws(() => validateDashboardConfig({ exclude_packs }));
+  }
+});
+
+test("automatic rule exclusions affect groups, age, overflow and card visibility", () => {
+  const updates = [alert("update-shared", { type: "update_available", device_id: "device", active_since: "2026-08-01T00:00:00Z" }),
+    alert("update-other", { type: "update_available", device_id: "other" })];
+  const custom = alert("custom", { type: "rule", device_id: "device", rule_name: "Mises à jour disponibles" });
+  const card = new AlertManagerCard();
+  card._value = { status: "ready", snapshot: { alerts: [...updates, custom] } };
+  card.setConfig({ max_tiles: 1, show_age: true, exclude_packs: ["update_available"] });
+  assert.match(card.shadowRoot.innerHTML, /data-grouped="false".*href="\/alert-manager\/overview\?alert=custom"/);
+  assert.match(card.shadowRoot.innerHTML, /data-age="2026-09-01T12:00:00.000Z"/);
+  assert.doesNotMatch(card.shadowRoot.innerHTML, /mdi:update|data-key="overflow"|class="alert-count"/);
+  card._value.snapshot.alerts = updates;
+  card._render();
+  assert.equal(card.hidden, true);
+  card.setConfig({ exclude_packs: [] });
+  assert.equal(card.hidden, false);
+});
+
+test("automatic types use theme colors and individual icons in single and mixed tiles", () => {
+  const card = new AlertManagerCard();
+  card.hass = { locale: { language: "fr" } };
+  card._value = { status: "ready", snapshot: { alerts: [
+    alert("update-single", { type: "update_available" }),
+    alert("update-grouped", { type: "update_available", device_id: "shared" }),
+    alert("battery", { device_id: "shared" }),
+  ] } };
+  card.setConfig({});
+  const markup = card.shadowRoot.innerHTML;
+  assert.match(markup, /data-automatic-colors>/);
+  assert.match(markup, /\[data-alert-type="update_available"\] \{ --alert-icon-color: var\(--blue-color/);
+  assert.match(markup, /\[data-alert-type="battery"\] \{ --alert-icon-color: var\(--amber-color/);
+  assert.match(markup, /data-grouped="false" data-alert-type="update_available"/);
+  assert.match(markup, /data-grouped="true"><a[^>]+data-key="device:shared"/);
+  assert.equal((markup.match(/icon="mdi:update" data-alert-type="update_available" role="img" aria-label="Mises à jour disponibles"/g) ?? []).length, 2);
+  assert.match(markup, /icon="mdi:battery-low" data-alert-type="battery"/);
+  card.setConfig({ icon_color: "green" });
+  assert.match(card.shadowRoot.innerHTML, /style="--alert-icon-color: var\(--green-color\)">/);
+  assert.doesNotMatch(card.shadowRoot.innerHTML, /data-automatic-colors>/);
+});
+
 test("all sort orders use retained activations or displayed names with stable ties", () => {
   const items = [alert("a", { device_id: "d", device_name: "Zulu", active_since: "2026-09-01T00:00:00Z" }),
     alert("b", { device_id: "d", device_name: "Zulu", active_since: "2026-09-05T00:00:00Z" }),
@@ -999,15 +1057,16 @@ test("age uses native relative time with the oldest eligible activation, indepen
   assert.match(card.shadowRoot.innerHTML, /View more alerts: 2/);
 });
 
-test("group and overflow links preserve OR inclusion and priority exclusions in Overview", () => {
+test("group and overflow links preserve label and automatic rule filters in Overview", () => {
   const items = [alert("a", { device_id: "d", labels: ["home"] }),
     alert("b", { device_id: "d", labels: ["outside"] })];
-  const config = { labels: ["home", "outside"], exclude_labels: ["maintenance&test"] };
+  const config = { labels: ["home", "outside"], exclude_labels: ["maintenance&test"], exclude_packs: ["update_available"] };
   const group = dashboardGroups(items, config)[0];
   const panel = { _tableState: { overview: { search: "stale", filters: {} } },
     _resetTableFilters() { this._tableState.overview.filters = {}; }, _render() {},
     _filterValues: filterValues, _dateMatches: () => true, _compareTableRows: () => 0 };
   const rows = [...items, alert("excluded", { device_id: "d", labels: ["home", "maintenance&test"] }),
+    alert("update", { device_id: "d", type: "update_available", labels: ["home"] }),
     alert("other", { device_id: "another", labels: ["home"] }), alert("unrelated", { device_id: "d" }),
     alert("ack", { device_id: "d", labels: ["home"], acknowledged: true })]
     .map((source) => ({ id: source.id, source, status: source.acknowledged ? "acknowledged" : "active",
@@ -1019,6 +1078,12 @@ test("group and overflow links preserve OR inclusion and priority exclusions in 
   openAlertDeepLink.call(panel);
   assert.deepEqual(filteredTableRows.call(panel, "overview", rows).map((row) => row.id), ["a", "b", "other"]);
   assert.deepEqual(panel._tableState.overview.filters.exclude_labels, ["maintenance&test"]);
+  assert.deepEqual(panel._tableState.overview.filters.exclude_packs, ["update_available"]);
+  assert.equal(filterCount.call(panel, "overview"), 4);
+  window.location.search = "?dashboard=1&exclude_pack=rule";
+  openAlertDeepLink.call(panel);
+  assert.deepEqual(panel._tableState.overview.filters.exclude_packs, []);
+  assert.ok(filteredTableRows.call(panel, "overview", rows).some((row) => row.id === "update"));
 });
 
 

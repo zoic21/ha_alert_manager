@@ -65,6 +65,7 @@ alignment: left
 # max_tiles_mobile: 2
 # labels: [home, outdoors]
 # exclude_labels: [maintenance]
+# exclude_packs: [update_available]
 # sort: oldest
 # show_age: true
 # group_by_device: false
@@ -77,22 +78,25 @@ alignment: left
 | `sort` | `newest` (default), `oldest` or `alphabetical`, by the displayed name. |
 | `labels` | Include alerts matching any selected label ID; an empty list includes all labels. |
 | `exclude_labels` | Exclude alerts matching any selected label ID; exclusion takes precedence. |
+| `exclude_packs` | Hide alerts from the selected automatic rules before grouping. Use **Automatic rules to hide** in the visual editor. The YAML values are `unavailable`, `connectivity`, `unifi`, `battery`, `execution_errors`, `flapping` and `update_available`. |
 | `show_age` | Show localized relative activation time next to the message; default `false`. |
 | `group_by_device` | Group matching alerts by device; default `true`. Without a device, each alert remains separate. |
 | `alignment` | `left`, `center` or `right`; default `left`. |
 | `alert_styles` | Optional CSS string applied after the default styles, inside this card only. Available as **Custom CSS** in the editor; see the selectors and Bubble example below. |
-| `icon_color` | Optional color from Home Assistant's native palette; the theme applies when omitted. Available in custom CSS as `var(--alert-icon-color)`. |
+| `icon_color` | Optional color from Home Assistant's native palette. If set, it overrides the automatic rules' default colors. Available in custom CSS as `var(--alert-icon-color)`. |
 | `label` | Legacy single label ID, normalized to `labels` when read. An explicit `labels` list takes precedence. |
 
 <img src="assets/screenshots/card%20configuration.png" alt="Native visual editor for card tile limits, sorting, labels and grouping">
 
-These settings belong to each card and are also available in the native visual editor. They do not change monitoring, notifications, global counters or History. Label filtering uses the existing alert-label resolution and runs before grouping. A filtered-out alert never contributes to a group, its count, age or sorting.
+These settings belong to each card and are also available in the native visual editor. They do not change monitoring, notifications, global counters or History. Label and automatic rule filters run before grouping. A filtered-out alert never contributes to a group, its count, age or sorting.
+
+Automatic alerts have an icon and theme color for each category, including a blue update icon. A tile containing one automatic category also has a lightly tinted background. Mixed tiles keep the theme background and show the color of each automatic category on its icon.
 
 Sorting runs before the tile limit. Grouped cards use the newest or oldest retained activation time for date sorting; equal values are ordered by stable identifiers. Updating an alert message does not change its activation date. Alphabetical sorting follows the Home Assistant language and the displayed name.
 
 When enabled, age uses the oldest active, unacknowledged alert retained in the tile, regardless of sort order. Invalid or missing dates do not produce an age. Home Assistant's native relative-time component updates the display without backend polling.
 
-A single-alert tile opens its details; a grouped tile opens the device-filtered list. The **+N** bubble counts remaining **tiles** after filtering and grouping: devices in grouped mode (with separate tiles for alerts without a device), or alerts in individual mode. Group and overflow links preserve label inclusions and exclusions; these filters can be cleared in Overview.
+A single-alert tile opens its details; a grouped tile opens the device-filtered list. The **+N** bubble counts remaining **tiles** after filtering and grouping: devices in grouped mode (with separate tiles for alerts without a device), or alerts in individual mode. Group and overflow links preserve label filters and automatic rule exclusions. These filters can be cleared in Overview.
 
 The mobile limit uses the same **600 px viewport breakpoint** as the layout and responds to width/orientation changes. A limit of two does not force two tiles side by side: mobile keeps one tile per row. Tiles are capped at 300 px on wider screens. The overflow bubble and hourglass do not consume a tile slot.
 

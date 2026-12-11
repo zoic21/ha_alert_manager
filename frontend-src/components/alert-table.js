@@ -4,7 +4,7 @@ export { navigate };
 import { alertLabelIds } from "../utils/alert-labels.js";
 import { handleAutomaticAction } from "../views/automatic.js";
 import { handleHistoryAction } from "../views/history.js";
-import { MAX_DURATION_SECONDS, MDI_ALERT_CIRCLE_OUTLINE, MDI_CHECK_CIRCLE_OUTLINE, MDI_CLOCK_OUTLINE, MDI_DOTS_VERTICAL, MDI_FILTER_VARIANT_REMOVE, TABS, TRANSITION_RULE_SOURCES } from "../utils/constants.js";
+import { AUTOMATIC_ALERT_APPEARANCE, MAX_DURATION_SECONDS, MDI_ALERT_CIRCLE_OUTLINE, MDI_CHECK_CIRCLE_OUTLINE, MDI_CLOCK_OUTLINE, MDI_DOTS_VERTICAL, MDI_FILTER_VARIANT_REMOVE, TABS, TRANSITION_RULE_SOURCES } from "../utils/constants.js";
 import { durationFieldValue, hydrateDurationFields, renderDurationControl } from "./duration-field.js";
 import { esc } from "../utils/escaping.js";
 import { DEFAULT_TABLE_STATE, REQUIRED_COLUMNS } from "../utils/table-preferences.js";
@@ -486,9 +486,14 @@ export function tableRows(kind, historyEvents = []) {
     ];
 }
 
+const alertTableFacets = [
+  "status", "device", "area", "rule", "integration", "labels", "exclude_labels", "exclude_packs",
+  "domain", "entity", "alert", "profile",
+];
+
 export function filterCount(kind) {
     const filters = this._tableState[kind].filters;
-    const facets = ["status", "device", "area", "rule", "integration", "labels", "exclude_labels", "domain", "entity", "alert", "profile"]
+    const facets = alertTableFacets
       .filter((key) => this._filterValues(filters[key]).length > 0).length;
     const detected = filters.detectedFrom || filters.detectedTo ? 1 : 0;
     const resolved = kind === "history" && (filters.resolvedFrom || filters.resolvedTo) ? 1 : 0;
@@ -514,8 +519,7 @@ export function filteredTableRows(kind, rows, includeSearch = true) {
     const query = includeSearch ? state.search.trim().toLocaleLowerCase(this._language) : "";
     const filters = state.filters;
     const selected = Object.fromEntries(
-      ["status", "device", "area", "rule", "integration", "labels", "exclude_labels", "domain", "entity", "alert", "profile"]
-        .map((key) => [key, new Set(this._filterValues(filters[key]))]),
+      alertTableFacets.map((key) => [key, new Set(this._filterValues(filters[key]))]),
     );
     const filtered = rows.filter((row) => {
       if (kind === "history" && !activePeriodMatches(row.activated, row.resolved, filters.activeFrom, filters.activeTo)) return false;
@@ -533,6 +537,7 @@ export function filteredTableRows(kind, rows, includeSearch = true) {
         && !(kind === "history" && selected.integration.has(historyFacetValue(row, "integration")))) return false;
       if (selected.labels.size && !row.labelIds.some((label) => selected.labels.has(label))) return false;
       if (selected.exclude_labels.size && row.labelIds.some((label) => selected.exclude_labels.has(label))) return false;
+      if (selected.exclude_packs.has(row.source?.type)) return false;
       if (selected.domain.size && !selected.domain.has(row.domain)) return false;
       if (selected.entity.size && !selected.entity.has(row.entityId)
         && !(kind === "history" && selected.entity.has(historyFacetValue(row, "entity")))) return false;
@@ -722,6 +727,8 @@ export function renderFilterPane(kind, rows) {
       ${this._renderFacetFilter(kind, "labels", this._t("table.filters.labels"), [...new Map(rows.flatMap((row) => row.labels).map((label) => [label.id, { value: label.id, label: label.name }])).values()])}
       ${kind === "overview" && this._filterValues(this._tableState[kind].filters.exclude_labels).length
         ? this._renderFacetFilter(kind, "exclude_labels", this._t("dashboard.exclude_labels"), [...new Map(rows.flatMap((row) => row.labels).map((label) => [label.id, { value: label.id, label: label.name }])).values()]) : ""}
+      ${kind === "overview" && this._filterValues(this._tableState[kind].filters.exclude_packs).length
+        ? this._renderFacetFilter(kind, "exclude_packs", this._t("dashboard.exclude_packs"), Object.keys(AUTOMATIC_ALERT_APPEARANCE).map((value) => ({ value, label: this._t(`packs.${value}.name`) }))) : ""}
       ${this._renderFacetFilter(kind, "domain", this._t("table.filters.domain"), this._facetOptions(rows, "domain"))}
       ${this._renderFacetFilter(kind, "area", this._t("table.columns.area"), this._facetOptions(rows, "area"))}
       ${this._renderFacetFilter(kind, "entity", this._t("table.columns.entity"), kind === "history" ? historyFacetOptions(rows, "entity", (key) => this._t(key)) : this._facetOptions(rows, "entityId").map((entityId) => ({ value: entityId, label: rows.find((row) => row.entityId === entityId)?.entityName || entityId })))}
@@ -1420,6 +1427,8 @@ export function openAlertDeepLink() {
       this._tableState.overview.filters.status = ["active"];
       this._tableState.overview.filters.labels = params.getAll("label").filter(Boolean);
       this._tableState.overview.filters.exclude_labels = params.getAll("exclude_label").filter(Boolean);
+      this._tableState.overview.filters.exclude_packs = [...new Set(params.getAll("exclude_pack")
+        .filter((pack) => Object.hasOwn(AUTOMATIC_ALERT_APPEARANCE, pack)))];
       this._activeTab = "overview";
       this._render();
     }

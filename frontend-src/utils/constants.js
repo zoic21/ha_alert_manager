@@ -80,6 +80,16 @@ const CUSTOM_RULE_EXCLUDED_ENTITY_IDS = ALERT_MANAGER_ENTITY_IDS.filter(
   (entityId) => entityId !== "sensor.alert_manager_coherence_issue",
 );
 
+export const AUTOMATIC_ALERT_APPEARANCE = Object.freeze({
+  unavailable: { icon: "mdi:help-network-outline", color: "red" },
+  connectivity: { icon: "mdi:lan-disconnect", color: "orange" },
+  unifi: { icon: "mdi:router-wireless", color: "teal" },
+  battery: { icon: "mdi:battery-low", color: "amber" },
+  execution_errors: { icon: "mdi:script-text-outline", color: "purple" },
+  flapping: { icon: "mdi:pulse", color: "pink" },
+  update_available: { icon: "mdi:update", color: "blue" },
+});
+
 const ACTION_ICONS = Object.freeze({
   "save-automatic": "mdi:content-save",
   "save-rule": "mdi:content-save",
