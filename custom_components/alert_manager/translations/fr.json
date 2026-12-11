@@ -1039,7 +1039,7 @@
       "description": "Alertes actives regroupées par équipement.",
       "max_tiles": "Nombre maximal de tuiles",
       "label": "Étiquette (facultatif)",
-      "invalid_config": "Utilisez des limites entières de 1 à 100, des listes de labels, un ordre de tri valide et des options d’affichage booléennes.",
+      "invalid_config": "Utilisez des limites entières de 1 à 100, des listes de labels et d’identifiants de règles automatiques valides, un ordre de tri valide et des options d’affichage booléennes.",
       "custom_rules": "Règles personnalisées",
       "alert": "Alerte",
       "count": "{count} alertes",
@@ -1075,6 +1075,7 @@
       "sort_alphabetical": "Alphabétique",
       "labels": "Labels à afficher",
       "exclude_labels": "Labels à masquer",
+      "exclude_packs": "Règles automatiques à masquer",
       "show_age": "Afficher l’ancienneté de l’alerte",
       "group_by_device": "Regrouper par appareil",
       "more_devices": "Voir plus d’appareils : {count} supplémentaires"

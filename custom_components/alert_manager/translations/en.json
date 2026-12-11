@@ -1039,7 +1039,7 @@
       "description": "Active alerts grouped by device.",
       "max_tiles": "Maximum number of tiles",
       "label": "Label (optional)",
-      "invalid_config": "Use integer tile limits from 1 to 100, label lists, a valid sort order and boolean display options.",
+      "invalid_config": "Use integer tile limits from 1 to 100, lists of labels and valid automatic rule IDs, a valid sort order and boolean display options.",
       "custom_rules": "Custom rules",
       "alert": "Alert",
       "count": "{count} alerts",
@@ -1075,6 +1075,7 @@
       "sort_alphabetical": "Alphabetical",
       "labels": "Labels to show",
       "exclude_labels": "Labels to hide",
+      "exclude_packs": "Automatic rules to hide",
       "show_age": "Show alert age",
       "group_by_device": "Group by device",
       "more_devices": "Show more devices: {count} remaining"
