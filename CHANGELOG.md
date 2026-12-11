@@ -5,6 +5,20 @@ Development, beta and release-candidate entries summarize user-facing changes. I
 implementation details, cosmetic adjustments, temporary experiments and changes reverted
 before a stable release are intentionally omitted.
 
+## 2.9.0-beta.2 — December 11, 2026
+
+Second beta of Alert Manager 2.9.
+
+- **Choose which automatic alerts appear on each dashboard card.** Open the
+  card editor and use **Automatic rules to hide** to hide available updates or
+  other categories. Monitoring and notifications continue as usual.
+- **Recognize automatic alerts at a glance.** Each category has its own icon
+  and default color. Available updates have a blue update icon and a lightly
+  tinted tile. The card's optional icon color still takes precedence.
+
+**To try this beta**, select `2.9.0-beta.2` in HACS, restart Home Assistant,
+then refresh your browser or reopen the Companion App.
+
 ## 2.9.0-beta.1 — December 4, 2026
 
 First beta of Alert Manager 2.9.
