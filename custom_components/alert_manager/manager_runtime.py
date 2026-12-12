@@ -572,6 +572,7 @@ class _RuntimeMixin:
     @callback
     def _clear_queued_evaluations(self) -> None:
         """Discard every deferred runtime mutation at a lifecycle boundary."""
+        self._interrupted_pending.clear()
         self._queued_evaluation_entities.clear()
         self._queued_evaluation_collect_occurrences = False
         self._queued_expired_alert_ids.clear()
@@ -617,6 +618,8 @@ class _RuntimeMixin:
         if not entity_id or not self._is_allowed_rule_source(entity_id):
             return
 
+        if entity_id in self._record_ids_by_entity and "new_state" in event.data:
+            self._observe_pending_values(entity_id, event.data["new_state"])
         self._observe_transitions(
             entity_id, event.data.get("old_state"), event.data.get("new_state")
         )
@@ -641,6 +644,29 @@ class _RuntimeMixin:
         if self._state_event_affects_source(event, entity_id):
             affected_entities.add(entity_id)
         self._queue_entity_evaluations(affected_entities, collect_occurrences=True)
+
+    def _observe_pending_values(self, entity_id: str, state: State | None) -> None:
+        """Remember broken comparisons even if the batch ends on a matching value."""
+        if self._runtime_phase is not RuntimePhase.RUNNING:
+            return
+        for rule in self._rules_by_entity.get(entity_id, ()):
+            if not rule.enabled or rule.source != "value" or not rule.duration:
+                continue
+            alert_id = f"rule:{rule.id}:{entity_id}"
+            record = self.records.get(alert_id)
+            if record is None or record.status is not AlertStatus.PENDING:
+                continue
+            if state is None or state.state in (STATE_UNKNOWN, STATE_UNAVAILABLE):
+                self._interrupted_pending.add(alert_id)
+                continue
+            found, current = rule_current_value(rule, state)
+            matches = (
+                current == record.details.value
+                if rule.operator == "unchanged"
+                else rule.matches(current)
+            )
+            if not found or not matches:
+                self._interrupted_pending.add(alert_id)
 
     def _state_event_affects_source(self, event: Event, entity_id: str) -> bool:
         """Return whether this state transition can change source-owned output."""
@@ -1500,12 +1526,25 @@ class _RuntimeMixin:
             )
             persisted_changed |= inactivity_changed
             immediate_changed |= inactivity_changed
+        elif self._variation_baselines and self._is_base_eligible(entity_id):
+            for rule in self._rules_by_entity.get(entity_id, ()):
+                if rule.enabled and rule.source in VARIATION_SOURCES:
+                    self._check_variation_gate_during_gap(rule, entity_id, state)
         transition_changed = self._evaluate_transitions(
             entity_id, now, emit_events=emit_events, new_occurrences=_new_occurrences
         )
         persisted_changed |= transition_changed
         immediate_changed |= transition_changed
         existing_ids = set(self._record_ids_by_entity.get(entity_id, ()))
+        # Apply interruptions under the mutation lock, before reusing prior details.
+        if self._interrupted_pending:
+            for alert_id in existing_ids & self._interrupted_pending:
+                self._interrupted_pending.discard(alert_id)
+                if self.records[alert_id].status is AlertStatus.PENDING:
+                    self._pop_record(alert_id)
+                    self._cancel_timer(alert_id)
+                    existing_ids.remove(alert_id)
+                    persisted_changed = immediate_changed = True
         candidates, indeterminate_candidate_ids = (
             self._build_candidates(state, reconciliation=reconciliation)
             if state is not None
@@ -1910,6 +1949,18 @@ class _RuntimeMixin:
         self._variation_baselines_dirty = True
         return True
 
+    def _check_variation_gate_during_gap(
+        self, rule: Rule, entity_id: str, state: State | None
+    ) -> None:
+        """A missing measurement cannot start a window, but its gate can close it."""
+        if self._variation_key(rule, entity_id) not in self._variation_baselines:
+            return
+        condition, _ = self._evaluate_rule_condition_template(
+            rule, state or State(entity_id, STATE_UNAVAILABLE), None, track=True
+        )
+        if condition is False:
+            self._clear_variation_baseline(rule, entity_id)
+
     def _clear_variation_baselines(self) -> bool:
         """Drop all references when monitoring can no longer observe a window."""
         if not self._variation_baselines:
@@ -1972,7 +2023,12 @@ class _RuntimeMixin:
             self.statistics.record_evaluation(perf_counter_ns() - started_ns)
         if not dry_run and variation:
             # An indeterminate render neither starts nor resets a variation window.
-            if evaluation.jinja_result is False:
+            if evaluation.error_code in (
+                "attribute_not_found",
+                "numeric_source_required",
+            ):
+                self._check_variation_gate_during_gap(rule, state.entity_id, state)
+            elif evaluation.jinja_result is False:
                 self._clear_variation_baseline(rule, state.entity_id)
             elif baseline is None and evaluation.baseline is not None:
                 self._variation_value(rule, state, evaluation.raw_value)

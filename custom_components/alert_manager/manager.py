@@ -163,6 +163,7 @@ class AlertManager(
         self._template_rate_limit_until: dict[DependencyKey, datetime] = {}
         self._template_rate_limit_timers: dict[DependencyKey, Callable[[], None]] = {}
         self._queued_evaluation_entities: set[str] = set()
+        self._interrupted_pending: set[str] = set()
         self._queued_evaluation_collect_occurrences = False
         self._queued_expired_alert_ids: set[str] = set()
         self._queued_public_refresh = False

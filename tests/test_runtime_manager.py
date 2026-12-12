@@ -1350,3 +1350,122 @@ def test_delete_rule_while_paused_does_not_resolve_on_resume(hass, entry):
     assert key not in manager.records
     assert not manager.history
     assert not any(name == EVENT_ALERT_RESOLVED for name, _ in hass.bus.fired)
+
+
+@pytest.mark.parametrize("attribute", [None, "data.power"])
+@pytest.mark.parametrize("intermediate", ["0", "21", "unavailable", "unknown"])
+def test_batched_values_only_restart_interrupted_delays(
+    hass, entry, set_now, attribute, intermediate
+):
+    def reading(value):
+        if attribute and value not in ("unknown", "unavailable"):
+            return hass.states.set("sensor.source", "on", {"data": {"power": value}})
+        return hass.states.set("sensor.source", value)
+
+    async def scenario():
+        old = reading("20")
+        manager = AlertManager(hass, entry)
+        await manager.async_setup()
+
+        async def threshold(limit):
+            rule = await manager.async_create_rule(
+                _rule(
+                    source="value",
+                    attribute=attribute,
+                    duration=60,
+                    operator="above",
+                    value=limit,
+                )
+            )
+            return f"rule:{rule['id']}:sensor.source"
+
+        key = await threshold(10)
+        other = await threshold(-1)
+        original = manager.records[key]
+        start = original.detected_at
+        before = hass.store_save_count
+        set_now(start + timedelta(seconds=59))
+        for value in (intermediate, "22"):
+            new = reading(value)
+            manager._state_changed(_state_event("sensor.source", old, new))
+            old = new
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        record = manager.records[key]
+        uninterrupted = intermediate == "21"
+        assert (record is original) == uninterrupted
+        assert record.due_at == start + timedelta(seconds=60 if uninterrupted else 119)
+        assert hass.store_save_count <= before + 1
+        assert not manager.history
+        assert not manager._interrupted_pending
+        set_now(original.due_at)
+        await manager.async_evaluate_entity("sensor.source")
+        assert (record.status is AlertStatus.ACTIVE) == uninterrupted
+        assert (manager.records[other].status is AlertStatus.ACTIVE) == (
+            intermediate in ("0", "21")
+        )
+        set_now(record.due_at)
+        await manager.async_evaluate_entity("sensor.source")
+        assert record.status is AlertStatus.ACTIVE
+        assert not manager.history
+
+    run(scenario())
+
+
+@pytest.mark.parametrize(
+    "gap", ["unknown", "unavailable", "removed", "missing_attribute", "invalid"]
+)
+@pytest.mark.parametrize("new_cycle", [True, False])
+def test_variation_window_during_measurement_gap(hass, entry, gap, new_cycle):
+    async def scenario():
+        source = "sensor.source"
+        guard = "binary_sensor.guard"
+        hass.states.set(source, "on", {"data": {"power": "10"}})
+        hass.states.set(guard, "on")
+        manager = AlertManager(hass, entry)
+        await manager.async_setup()
+        rule = await manager.async_create_rule(
+            _rule(
+                source="value_variation",
+                attribute="data.power",
+                operator="above",
+                value=5,
+                duration=0,
+                condition_template="{{ is_state('binary_sensor.guard', 'on') }}",
+            )
+        )
+        key = f"{rule['id']}:{source}"
+
+        async def change(entity_id, value, attrs=None):
+            old = hass.states.get(entity_id)
+            if value is None:
+                hass.states.data.pop(entity_id)
+                new = None
+            else:
+                new = hass.states.set(entity_id, value, attrs)
+            manager._state_changed(_state_event(entity_id, old, new))
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+
+        if gap == "removed":
+            await change(source, None)
+        elif gap == "missing_attribute":
+            await change(source, "on")
+        elif gap == "invalid":
+            await change(source, "on", {"data": {"power": "invalid"}})
+        else:
+            await change(source, gap, {"data": {"power": "10"}})
+        assert manager._variation_baselines[key] == 10
+        if new_cycle:
+            await change(guard, "off")
+            assert key not in manager._variation_baselines
+            assert key not in hass.stores["alert_manager"].get(
+                "variation_baselines", {}
+            )
+            await change(guard, "on")
+            assert key not in manager._variation_baselines
+        await change(source, "on", {"data": {"power": "20"}})
+        assert manager._variation_baselines[key] == (20 if new_cycle else 10)
+        assert (f"rule:{key}" in manager.records) == (not new_cycle)
+
+    run(scenario())

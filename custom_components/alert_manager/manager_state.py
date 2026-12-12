@@ -144,6 +144,7 @@ class _StateMixin:
 
     def _pop_record(self, alert_id: str) -> AlertRecord | None:
         """Remove one authoritative record and its entity lookup entry."""
+        self._interrupted_pending.discard(alert_id)
         record = self.records.pop(alert_id, None)
         if record is not None:
             self._public_snapshot_dirty = True
@@ -161,6 +162,7 @@ class _StateMixin:
         """Replace authoritative records and rebuild the derived lookup cache."""
         self.records = records
         self._public_snapshot_dirty = True
+        self._interrupted_pending.intersection_update(records)
         self._unverified_restored_alert_ids.intersection_update(records)
         self._rebuild_record_index()
 
