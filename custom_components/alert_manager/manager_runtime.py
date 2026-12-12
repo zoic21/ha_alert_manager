@@ -2289,16 +2289,21 @@ class _RuntimeMixin:
     def _pack_settings(
         self, pack_id: str, entity_id: str, *, source_id: str | None = None
     ) -> dict[str, Any]:
-        """Resolve the current registry membership using constant-time lookups."""
-        entry = self._entity_registry.async_get(entity_id)
-        device_id = entry.device_id if entry else None
+        """Return read-only pack settings, resolving only matching exceptions."""
         config = self.config["automatic"][pack_id]
-        source = config.get("source_packs", {}).get(source_id, {})
-        parent_id = (
-            device_parent_id(self._device_registry, device_id)
-            if config.get("device_overrides") or source.get("device_overrides")
-            else None
-        )
+        devices = config.get("device_overrides")
+        source = config.get("source_packs", {}).get(source_id) if source_id else None
+        device_id = parent_id = None
+        if devices or (source and source.get("device_overrides")):
+            entry = self._entity_registry.async_get(entity_id)
+            device_id = entry.device_id if entry else None
+            parent_id = device_parent_id(self._device_registry, device_id)
+        if (
+            source_id is None
+            and entity_id not in config.get("entity_overrides", {})
+            and (not devices or (device_id not in devices and parent_id not in devices))
+        ):
+            return config
         return resolve_settings(
             config,
             entity_id,

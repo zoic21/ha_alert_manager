@@ -1469,3 +1469,52 @@ def test_variation_window_during_measurement_gap(hass, entry, gap, new_cycle):
         assert (f"rule:{key}" in manager.records) == (not new_cycle)
 
     run(scenario())
+
+
+def test_unrelated_overrides_skip_resolution_on_events_and_full_scans(
+    hass, entry, registry_entry, device_entry, monkeypatch
+):
+    """No inheritance work is needed for sensors without matching overrides."""
+    source = "sensor.power"
+    registry_entry(hass, source, device_id=device_entry(hass).id)
+    old = hass.states.set(source, "409")
+    manager = make_manager(hass, entry)
+    resolve = Mock(wraps=manager_runtime.resolve_settings)
+    monkeypatch.setattr(manager_runtime, "resolve_settings", resolve)
+    manager._state_changed(_state_event(source, old, hass.states.set(source, "410")))
+    resolve.assert_not_called()
+    pack = {
+        "device_overrides": {"b" * 32: {"delay": 120}},
+        "entity_overrides": {"sensor.other": {"enabled": False}},
+    }
+    run(manager.async_update_config({"automatic": {"unavailable": pack}}))
+    old = hass.states.get(source)
+    manager._state_changed(_state_event(source, old, hass.states.set(source, "411")))
+    run(manager.async_evaluate_all())
+    resolve.assert_not_called()
+    assert not manager._queued_evaluation_entities
+
+
+def test_pack_settings_follow_current_parent_and_entity_exceptions(
+    hass, entry, registry_entry, device_entry
+):
+    """A device reassignment must not reuse settings from its previous parent."""
+    source = "sensor.power"
+    child = device_entry(hass)
+    parent = device_entry(hass, device_id="b" * 32)
+    registry_entry(hass, source, device_id=child.id)
+    manager = make_manager(hass, entry)
+    pack = {"delay": 900, "device_overrides": {parent.id: {"delay": 300}}}
+    run(manager.async_update_config({"automatic": {"unavailable": pack}}))
+    assert manager._pack_settings("unavailable", source)["delay"] == 900
+    child.parent_device_id = parent.id
+    assert manager._pack_settings("unavailable", source)["delay"] == 300
+    run(
+        manager.async_update_config(
+            {"automatic": {"unavailable": {"entity_overrides": {source: {"delay": 0}}}}}
+        )
+    )
+    assert manager._pack_settings("unavailable", source)["delay"] == 0
+    assert not manager._pack_settings("flapping", source, source_id="missing")[
+        "enabled"
+    ]
