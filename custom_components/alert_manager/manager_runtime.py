@@ -651,7 +651,7 @@ class _RuntimeMixin:
         if self._runtime_phase is not RuntimePhase.RUNNING:
             return
         for rule in self._rules_by_entity.get(entity_id, ()):
-            if not rule.enabled or rule.source != "value" or not rule.duration:
+            if rule.source != "value" or not rule.duration:
                 continue
             alert_id = f"rule:{rule.id}:{entity_id}"
             record = self.records.get(alert_id)
@@ -1353,11 +1353,7 @@ class _RuntimeMixin:
                     return
                 # Real events retain their occurrence semantics and take precedence.
                 await self._async_process_queued_evaluations()
-                entity_ids = sorted(
-                    self._automatic_tracked_entities
-                    | self._rules_by_entity.keys()
-                    | self._record_ids_by_entity.keys()
-                )
+                entity_ids = sorted(self._evaluation_entity_ids())
             recovered = 0
             for offset in range(0, len(entity_ids), _EVALUATION_BATCH_SIZE):
                 async with self._config_mutation_lock:
@@ -1449,24 +1445,18 @@ class _RuntimeMixin:
             return False
         self._refresh_custom_tracking()
         self._automatic_tracked_entities.clear()
-        entity_ids = set()
         for index, state in enumerate(self.hass.states.async_all(), 1):
             # Read the current state after each yield, including removals.
             self._update_automatic_tracking_for_entity(
                 state.entity_id, self.hass.states.get(state.entity_id)
             )
-            if self._is_relevant_entity_id(state.entity_id):
-                entity_ids.add(state.entity_id)
             if index % _EVALUATION_BATCH_SIZE == 0:
                 await asyncio.sleep(0)
                 if self._unloading or not self._runtime_phase.can_evaluate:
                     return False
+        entity_ids = self._evaluation_entity_ids()
         if self.config.get("coherence_alert_enabled"):
             entity_ids.add(COHERENCE_ENTITY_ID)
-        entity_ids.update(self._record_ids_by_entity)
-        entity_ids.update(
-            entity_id for rule in self.rules for entity_id in rule.entity_ids
-        )
         if self._startup_reconciliation_transaction is not None:
             entity_ids.update(self._startup_reconciliation_transaction.entity_ids)
         persisted_changed = False
@@ -1533,7 +1523,7 @@ class _RuntimeMixin:
             immediate_changed |= inactivity_changed
         elif self._variation_baselines and self._is_base_eligible(entity_id):
             for rule in self._rules_by_entity.get(entity_id, ()):
-                if rule.enabled and rule.source in VARIATION_SOURCES:
+                if rule.source in VARIATION_SOURCES:
                     self._check_variation_gate_during_gap(rule, entity_id, state)
         transition_changed = self._evaluate_transitions(
             entity_id, now, emit_events=emit_events, new_occurrences=_new_occurrences
@@ -1886,9 +1876,7 @@ class _RuntimeMixin:
         updated_at = state.last_updated.astimezone(UTC)
         changed = False
         for rule in self._rules_by_entity.get(state.entity_id, ()):
-            if not rule.enabled or (
-                rule.source != "unchanged" and rule.operator != "unchanged"
-            ):
+            if rule.source != "unchanged" and rule.operator != "unchanged":
                 continue
             alert_id = f"rule:{rule.id}:{state.entity_id}"
             record = self.records.get(alert_id)
@@ -2071,7 +2059,7 @@ class _RuntimeMixin:
             return result, indeterminate_ids
 
         for rule in self._rules_by_entity.get(entity_id, ()):
-            if not rule.enabled or rule.source in TRANSITION_SOURCES:
+            if rule.source in TRANSITION_SOURCES:
                 continue
             evaluation = self._evaluate_custom_rule(rule, state)
             alert_id = f"rule:{rule.id}:{entity_id}"
@@ -2335,7 +2323,7 @@ class _RuntimeMixin:
             (
                 rule
                 for rule in self._rules_by_entity.get(entity_id, ())
-                if rule.id == rule_id and rule.enabled
+                if rule.id == rule_id
             ),
             None,
         )
@@ -2490,6 +2478,12 @@ class _RuntimeMixin:
         state = self.hass.states.get(entity_id)
         return state is not None and self._is_automatically_tracked(state)
 
+    def _evaluation_entity_ids(self) -> set[str]:
+        """Include active sources and records that may still need resolving."""
+        return self._automatic_tracked_entities.union(
+            self._rules_by_entity, self._record_ids_by_entity
+        )
+
     def _tracked_count(self) -> int:
         """Count enabled custom instances and unique automatic sources."""
         return self._custom_tracked_count + len(self._automatic_tracked_entities)
@@ -2506,10 +2500,8 @@ class _RuntimeMixin:
     def _refresh_custom_tracking(self) -> None:
         """Refresh enabled custom rule/entity pairs after config changes."""
         self._custom_tracked_count = sum(
-            1
-            for rule in self._rules
-            if rule.enabled
-            for entity_id in rule.entity_ids
+            len(rules)
+            for entity_id, rules in self._rules_by_entity.items()
             if self._is_base_eligible(entity_id)
         )
 

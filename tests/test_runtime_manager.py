@@ -1518,3 +1518,72 @@ def test_pack_settings_follow_current_parent_and_entity_exceptions(
     assert not manager._pack_settings("flapping", source, source_id="missing")[
         "enabled"
     ]
+
+
+def test_disabled_rule_skips_events_and_scans_but_retains_edits_and_renames(
+    hass, entry, monkeypatch
+):
+    """Inactive custom sources stay editable without participating in detection."""
+
+    async def scenario():
+        old = hass.states.set("sensor.source", "10")
+        manager = AlertManager(hass, entry)
+        await manager.async_setup()
+        await manager.async_update_config(
+            {"automatic": {"unavailable": {"enabled": False}}}
+        )
+        rule = await manager.async_create_rule(
+            _rule(enabled=False, operator="above", value=5, duration=0)
+        )
+        await manager.async_update_rule(rule["id"], {"label_ids": ["power"]})
+        assert manager._tracked_count() == 0
+        new = hass.states.set("sensor.source", "11")
+        with monkeypatch.context() as patch:
+            evaluate = Mock(wraps=manager.async_evaluate_entity)
+            patch.setattr(manager, "async_evaluate_entity", evaluate)
+            manager._state_changed(_state_event("sensor.source", old, new))
+            assert not manager._queued_evaluation_entities
+            await manager._async_periodic_check(new.last_updated)
+            await manager.async_evaluate_all()
+            evaluate.assert_not_called()
+        hass.states.data.pop("sensor.source")
+        hass.states.set("sensor.renamed", "11")
+        manager._pending_entity_renames["sensor.source"] = "sensor.renamed"
+        assert manager._apply_pending_entity_renames()
+        [stored] = manager.get_config()["rules"]
+        assert stored["entity_ids"] == ["sensor.renamed"]
+        assert not stored["enabled"]
+        await manager.async_update_rule(rule["id"], {"enabled": True})
+        assert manager._tracked_count() == 1
+        key = f"rule:{rule['id']}:sensor.renamed"
+        assert manager.records[key].details.labels == ["power"]
+        await manager.async_update_rule(rule["id"], {"enabled": False})
+        assert key not in manager.records
+        assert manager._tracked_count() == 0
+
+    run(scenario())
+
+
+def test_disabled_rule_does_not_hide_enabled_rule_or_automatic_pack(hass, entry):
+    async def scenario():
+        old = hass.states.set("sensor.source", "off")
+        manager = AlertManager(hass, entry)
+        await manager.async_setup()
+        disabled = await manager.async_create_rule(_rule(enabled=False))
+        enabled = await manager.async_create_rule(_rule(duration=0))
+        assert manager._tracked_count() == 2
+        on = hass.states.set("sensor.source", "on")
+        manager._state_changed(_state_event("sensor.source", old, on))
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        assert f"rule:{enabled['id']}:sensor.source" in manager.records
+        assert f"rule:{disabled['id']}:sensor.source" not in manager.records
+        await manager.async_update_rule(enabled["id"], {"enabled": False})
+        assert manager._tracked_count() == 1
+        unavailable = hass.states.set("sensor.source", "unavailable")
+        manager._state_changed(_state_event("sensor.source", on, unavailable))
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        assert "unavailable:sensor.source" in manager.records
+
+    run(scenario())
