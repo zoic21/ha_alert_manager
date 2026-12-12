@@ -1335,3 +1335,18 @@ def test_registry_entity_targets_and_broad_fallback(
         assert "unavailable:sensor.target" in manager.records
 
     run(scenario())
+
+
+def test_delete_rule_while_paused_does_not_resolve_on_resume(hass, entry):
+    hass.states.set("sensor.source", "on")
+    manager = make_manager(hass, entry)
+    rule = run(manager.async_create_rule(_rule(duration=0)))
+    key = f"rule:{rule['id']}:sensor.source"
+    assert manager.records[key].status is AlertStatus.ACTIVE
+    run(manager.async_set_monitoring(False))
+    run(manager.async_delete_rule(rule["id"]))
+    assert key not in hass.stores["alert_manager"]["alerts"]
+    run(manager.async_set_monitoring(True))
+    assert key not in manager.records
+    assert not manager.history
+    assert not any(name == EVENT_ALERT_RESOLVED for name, _ in hass.bus.fired)

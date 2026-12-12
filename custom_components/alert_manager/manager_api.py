@@ -1430,8 +1430,7 @@ class _ApiMixin:
         try:
             del self.config["rules"][index]
             self._rebuild_rule_index()
-            if self.monitoring_enabled:
-                self._remove_rule_instances(rule_id, set(rule.entity_ids))
+            self._prepare_rule_update(rule, None)
             for entity_id in rule.entity_ids:
                 await self.async_evaluate_entity(entity_id, save=False, publish=False)
             await self._async_save_state()

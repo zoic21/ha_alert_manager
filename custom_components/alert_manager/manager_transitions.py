@@ -416,7 +416,7 @@ class _TransitionsMixin:
                 if (
                     value is None
                     or normalize_scalar(value) != normalize_scalar(rule.to_value)
-                    or (rule.condition_template is not None and condition is not True)
+                    or condition is False
                 ):
                     self._transition_observations.pop(alert_id, None)
                     continue

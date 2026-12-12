@@ -1452,7 +1452,9 @@ class _RuntimeMixin:
                 if self._unloading or not self._runtime_phase.can_evaluate:
                     return persisted_changed
         for record in self.records.values():
-            if record.expires_at is not None and record.details.id not in self._timers:
+            if record.details.id not in self._timers and (
+                record.expires_at is not None or record.acknowledged_until is not None
+            ):
                 self._schedule_timer(record)
         immediate_save_required = self._immediate_state_save_required
         if save and immediate_save_required:
