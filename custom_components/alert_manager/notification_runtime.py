@@ -124,6 +124,7 @@ class NotificationRuntime:
         delivery: NotificationManager,
         record_notification: Callable[..., Awaitable[None]] | None = None,
         *,
+        event_data: Callable[[AlertRecord], dict[str, Any]] | None = None,
         statistics: RuntimeStatistics | None = None,
         reminders_ready: Callable[[], bool] | None = None,
     ) -> None:
@@ -133,6 +134,7 @@ class NotificationRuntime:
         self._config_getter = config_getter
         self._records_getter = records_getter
         self._delivery = delivery
+        self._event_data = event_data or AlertRecord.as_public_dict
         self._record_notification = record_notification
         self._reminders_ready = reminders_ready or (lambda: True)
         self._store = Store[dict[str, Any]](
@@ -714,7 +716,7 @@ class NotificationRuntime:
                     runtime.next_reminder = None
                     changed = True
                     continue
-                item = _NotificationItem.from_event(record.as_public_dict())
+                item = _NotificationItem.from_event(self._event_data(record))
                 if item is not None:
                     due_items.append(replace(item, presentation=policy.presentation))
                 runtime.next_reminder = now + timedelta(

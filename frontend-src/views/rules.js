@@ -1,5 +1,6 @@
 import { newSequenceStep } from "../components/rule-editor.js";
 import { revealAddedRow } from "../components/configuration-drawer.js";
+import { confirmDiscard } from "../components/confirmation-dialog.js";
 import { filterValues, labelMetadata, nativeLabelBadges } from "../components/alert-table.js";
 import { MDI_PLUS } from "../utils/constants.js";
 import { esc } from "../utils/escaping.js";
@@ -456,7 +457,7 @@ export async function openRuleEditor(ruleId, { navigate = false } = {}) {
       (item) => String(item.id) === String(ruleId),
     );
     if (!rule) return false;
-    if (this._ruleDirty && !window.confirm(this._t("rules.discard_confirm"))) return false;
+    if (this._ruleDirty && !await confirmDiscard(this, "rules.discard_confirm")) return false;
     if (navigate) {
       this._navigate("/alert-manager/rules");
       this._activeTab = "rules";
@@ -495,7 +496,11 @@ export async function handleSelected(event) {
 export async function deleteRule(ruleId) {
     const rule = (this._config?.rules ?? []).find((item) => item.id === ruleId);
     if (!rule) return;
-    if (!window.confirm(this._t("rules.delete_confirm", { name: rule.name }))) return;
+    if (!await this._confirmAction({
+      title: this._t("rules.delete_confirm", { name: rule.name }),
+      message: this._t("confirmations.delete_detail"),
+      action: this._t("buttons.delete"),
+    })) return;
     const result = await this._call(
       { type: "alert_manager/rules/delete", rule_id: rule.id },
       this._t("success.rule_deleted"),
@@ -538,7 +543,7 @@ export function replaceRule(rule) {
 
 export async function handleRulesAction(action, button) {
   if (action === "new-rule") {
-    if (this._ruleDirty && !window.confirm(this._t("rules.discard_confirm"))) return true;
+    if (this._ruleDirty && !await confirmDiscard(this, "rules.discard_confirm")) return true;
     this._clearRuleTestResult();
     this._configurationDrawer = null;
     this._editingRule = {};
@@ -550,7 +555,7 @@ export async function handleRulesAction(action, button) {
     return true;
   }
   if (action === "cancel-rule") {
-    this._cancelRuleEditor();
+    await this._cancelRuleEditor();
     return true;
   }
   if (action === "switch-rule-editor") {

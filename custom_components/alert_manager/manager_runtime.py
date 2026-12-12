@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from time import perf_counter_ns
@@ -53,11 +53,13 @@ from .packs import (
     PackOccurrence,
     PackRecheck,
 )
+from .packs.base import AutomaticPack
 from .packs.execution_errors import PACK_ID as EXECUTION_ERRORS_PACK_ID
 from .packs.flapping import _settings as flapping_settings
 from .registry_metadata import device_area_id, device_parent_id, entity_display_name
 from .rule_evaluation import RuleEvaluation, evaluate_rule, rule_current_value
 from .runtime_phase import RuntimePhase
+from .storage import StorageWriteError
 from .transactions import (
     StartupReconciliationTransaction,
     async_finish_non_interruptible,
@@ -572,6 +574,7 @@ class _RuntimeMixin:
     @callback
     def _clear_queued_evaluations(self) -> None:
         """Discard every deferred runtime mutation at a lifecycle boundary."""
+        self._interrupted_pending.clear()
         self._queued_evaluation_entities.clear()
         self._queued_evaluation_collect_occurrences = False
         self._queued_expired_alert_ids.clear()
@@ -617,11 +620,11 @@ class _RuntimeMixin:
         if not entity_id or not self._is_allowed_rule_source(entity_id):
             return
 
+        if entity_id in self._record_ids_by_entity and "new_state" in event.data:
+            self._observe_pending_values(entity_id, event.data["new_state"])
         self._observe_transitions(
             entity_id, event.data.get("old_state"), event.data.get("new_state")
         )
-        if self._update_tracking_for_state_event(entity_id, event):
-            self._queued_public_refresh = True
 
         affected_entities = {
             dependency_key[2]
@@ -642,8 +645,31 @@ class _RuntimeMixin:
             affected_entities.add(entity_id)
         self._queue_entity_evaluations(affected_entities, collect_occurrences=True)
 
+    def _observe_pending_values(self, entity_id: str, state: State | None) -> None:
+        """Remember broken comparisons even if the batch ends on a matching value."""
+        if self._runtime_phase is not RuntimePhase.RUNNING:
+            return
+        for rule in self._rules_by_entity.get(entity_id, ()):
+            if rule.source != "value" or not rule.duration:
+                continue
+            alert_id = f"rule:{rule.id}:{entity_id}"
+            record = self.records.get(alert_id)
+            if record is None or record.status is not AlertStatus.PENDING:
+                continue
+            if state is None or state.state in (STATE_UNKNOWN, STATE_UNAVAILABLE):
+                self._interrupted_pending.add(alert_id)
+                continue
+            found, current = rule_current_value(rule, state)
+            matches = (
+                current == record.details.value
+                if rule.operator == "unchanged"
+                else rule.matches(current)
+            )
+            if not found or not matches:
+                self._interrupted_pending.add(alert_id)
+
     def _state_event_affects_source(self, event: Event, entity_id: str) -> bool:
-        """Return whether this state transition can change source-owned output."""
+        """Update source membership and filter the event in a single pack pass."""
         if "old_state" not in event.data or "new_state" not in event.data:
             return self._is_relevant_entity_id(entity_id)
         old_state = event.data.get("old_state")
@@ -652,72 +678,42 @@ class _RuntimeMixin:
             new_state is not None and not isinstance(new_state, State)
         ):
             return self._is_relevant_entity_id(entity_id)
+        has_rule_or_record = (
+            entity_id in self._rules_by_entity
+            or entity_id in self._record_ids_by_entity
+        )
         if (
             old_state is not None
             and new_state is not None
             and old_state.state == new_state.state
             and old_state.attributes == new_state.attributes
         ):
-            return (
-                entity_id in self._rules_by_entity
-                or entity_id in self._record_ids_by_entity
-            )
-        pack_relevant = False
-        automatic_eligible = None
-        for pack in PACKS:
-            config = self._pack_settings(pack.id, entity_id)
-            if not config.get("enabled", False):
-                if pack.reset_entity_handler is not None:
-                    pack.reset_entity_handler(self.hass, entity_id)
-                continue
-            if not self._pack_is_available(pack.id):
-                continue
-            if new_state is None or not pack.applies(self.hass, new_state):
-                continue
+            return has_rule_or_record
+
+        was_tracked = entity_id in self._automatic_tracked_entities
+        applicable = relevant = False
+        eligible = None
+        for pack, config in self._applicable_pack_settings(new_state):
+            applicable = True
             # Stateful execution filters must never ingest excluded cycles.
             if pack.reset_entity_handler is not None:
-                automatic_eligible = self._is_eligible_automatic_source(entity_id)
-                if not automatic_eligible:
+                eligible = self._is_eligible_automatic_source(entity_id)
+                if not eligible:
                     pack.reset_entity_handler(self.hass, entity_id)
                     continue
-            if pack.should_evaluate is not None and not pack.should_evaluate(
+            if pack.should_evaluate is None or pack.should_evaluate(
                 self.hass, old_state, new_state, config
             ):
-                continue
-            pack_relevant = True
-        if (
-            entity_id in self._rules_by_entity
-            or entity_id in self._record_ids_by_entity
-        ):
-            return True
-        if not pack_relevant:
-            return False
-        if automatic_eligible is None:
-            automatic_eligible = self._is_eligible_automatic_source(entity_id)
-        return automatic_eligible
+                relevant = True
 
-    def _update_tracking_for_state_event(self, entity_id: str, event: Event) -> bool:
-        """Update automatic tracked membership without evaluating alert candidates."""
-        if "new_state" not in event.data:
-            return False
-        new_state = event.data.get("new_state")
-        if new_state is not None and not isinstance(new_state, State):
-            return False
-        old_state = event.data.get("old_state")
-        if (
-            isinstance(old_state, State)
-            and new_state is not None
-            and self._has_applicable_automatic_pack(old_state)
-            == self._has_applicable_automatic_pack(new_state)
-        ):
-            return False
-        was_tracked = entity_id in self._automatic_tracked_entities
-        is_tracked = new_state is not None and self._is_automatically_tracked(new_state)
-        if is_tracked:
-            self._automatic_tracked_entities.add(entity_id)
-        else:
-            self._automatic_tracked_entities.discard(entity_id)
-        return was_tracked != is_tracked
+        # A tracked sensor with an ordinary value change needs no registry checks.
+        if eligible is None and (relevant or (applicable and not was_tracked)):
+            eligible = self._is_eligible_automatic_source(entity_id)
+        tracked = applicable and eligible is not False
+        if was_tracked != tracked:
+            self._set_automatic_tracking(entity_id, tracked)
+            self._queued_public_refresh = True
+        return has_rule_or_record or (relevant and eligible is True)
 
     @callback
     def _queue_entity_evaluations(
@@ -851,7 +847,11 @@ class _RuntimeMixin:
         self._resolve_expired_alerts(dt_util.now())
         immediate_save_required = self._immediate_state_save_required
         if immediate_save_required:
-            await self._async_save_state()
+            try:
+                await self._async_save_state()
+            except StorageWriteError:
+                _LOGGER.exception("Unable to persist alert state")
+                self._schedule_persistence_retry()
         if (
             immediate_save_required
             or public_refresh
@@ -1322,11 +1322,7 @@ class _RuntimeMixin:
                     return
                 # Real events retain their occurrence semantics and take precedence.
                 await self._async_process_queued_evaluations()
-                entity_ids = sorted(
-                    self._automatic_tracked_entities
-                    | self._rules_by_entity.keys()
-                    | self._record_ids_by_entity.keys()
-                )
+                entity_ids = sorted(self._evaluation_entity_ids())
             recovered = 0
             for offset in range(0, len(entity_ids), _EVALUATION_BATCH_SIZE):
                 async with self._config_mutation_lock:
@@ -1418,24 +1414,18 @@ class _RuntimeMixin:
             return False
         self._refresh_custom_tracking()
         self._automatic_tracked_entities.clear()
-        entity_ids = set()
         for index, state in enumerate(self.hass.states.async_all(), 1):
             # Read the current state after each yield, including removals.
             self._update_automatic_tracking_for_entity(
                 state.entity_id, self.hass.states.get(state.entity_id)
             )
-            if self._is_relevant_entity_id(state.entity_id):
-                entity_ids.add(state.entity_id)
             if index % _EVALUATION_BATCH_SIZE == 0:
                 await asyncio.sleep(0)
                 if self._unloading or not self._runtime_phase.can_evaluate:
                     return False
+        entity_ids = self._evaluation_entity_ids()
         if self.config.get("coherence_alert_enabled"):
             entity_ids.add(COHERENCE_ENTITY_ID)
-        entity_ids.update(self._record_ids_by_entity)
-        entity_ids.update(
-            entity_id for rule in self.rules for entity_id in rule.entity_ids
-        )
         if self._startup_reconciliation_transaction is not None:
             entity_ids.update(self._startup_reconciliation_transaction.entity_ids)
         persisted_changed = False
@@ -1452,7 +1442,9 @@ class _RuntimeMixin:
                 if self._unloading or not self._runtime_phase.can_evaluate:
                     return persisted_changed
         for record in self.records.values():
-            if record.expires_at is not None and record.details.id not in self._timers:
+            if record.details.id not in self._timers and (
+                record.expires_at is not None or record.acknowledged_until is not None
+            ):
                 self._schedule_timer(record)
         immediate_save_required = self._immediate_state_save_required
         if save and immediate_save_required:
@@ -1498,12 +1490,25 @@ class _RuntimeMixin:
             )
             persisted_changed |= inactivity_changed
             immediate_changed |= inactivity_changed
+        elif self._variation_baselines and self._is_base_eligible(entity_id):
+            for rule in self._rules_by_entity.get(entity_id, ()):
+                if rule.source in VARIATION_SOURCES:
+                    self._check_variation_gate_during_gap(rule, entity_id, state)
         transition_changed = self._evaluate_transitions(
             entity_id, now, emit_events=emit_events, new_occurrences=_new_occurrences
         )
         persisted_changed |= transition_changed
         immediate_changed |= transition_changed
         existing_ids = set(self._record_ids_by_entity.get(entity_id, ()))
+        # Apply interruptions under the mutation lock, before reusing prior details.
+        if self._interrupted_pending:
+            for alert_id in existing_ids & self._interrupted_pending:
+                self._interrupted_pending.discard(alert_id)
+                if self.records[alert_id].status is AlertStatus.PENDING:
+                    self._pop_record(alert_id)
+                    self._cancel_timer(alert_id)
+                    existing_ids.remove(alert_id)
+                    persisted_changed = immediate_changed = True
         candidates, indeterminate_candidate_ids = (
             self._build_candidates(state, reconciliation=reconciliation)
             if state is not None
@@ -1840,9 +1845,7 @@ class _RuntimeMixin:
         updated_at = state.last_updated.astimezone(UTC)
         changed = False
         for rule in self._rules_by_entity.get(state.entity_id, ()):
-            if not rule.enabled or (
-                rule.source != "unchanged" and rule.operator != "unchanged"
-            ):
+            if rule.source != "unchanged" and rule.operator != "unchanged":
                 continue
             alert_id = f"rule:{rule.id}:{state.entity_id}"
             record = self.records.get(alert_id)
@@ -1908,6 +1911,18 @@ class _RuntimeMixin:
         self._variation_baselines_dirty = True
         return True
 
+    def _check_variation_gate_during_gap(
+        self, rule: Rule, entity_id: str, state: State | None
+    ) -> None:
+        """A missing measurement cannot start a window, but its gate can close it."""
+        if self._variation_key(rule, entity_id) not in self._variation_baselines:
+            return
+        condition, _ = self._evaluate_rule_condition_template(
+            rule, state or State(entity_id, STATE_UNAVAILABLE), None, track=True
+        )
+        if condition is False:
+            self._clear_variation_baseline(rule, entity_id)
+
     def _clear_variation_baselines(self) -> bool:
         """Drop all references when monitoring can no longer observe a window."""
         if not self._variation_baselines:
@@ -1970,7 +1985,12 @@ class _RuntimeMixin:
             self.statistics.record_evaluation(perf_counter_ns() - started_ns)
         if not dry_run and variation:
             # An indeterminate render neither starts nor resets a variation window.
-            if evaluation.jinja_result is False:
+            if evaluation.error_code in (
+                "attribute_not_found",
+                "numeric_source_required",
+            ):
+                self._check_variation_gate_during_gap(rule, state.entity_id, state)
+            elif evaluation.jinja_result is False:
                 self._clear_variation_baseline(rule, state.entity_id)
             elif baseline is None and evaluation.baseline is not None:
                 self._variation_value(rule, state, evaluation.raw_value)
@@ -2008,7 +2028,7 @@ class _RuntimeMixin:
             return result, indeterminate_ids
 
         for rule in self._rules_by_entity.get(entity_id, ()):
-            if not rule.enabled or rule.source in TRANSITION_SOURCES:
+            if rule.source in TRANSITION_SOURCES:
                 continue
             evaluation = self._evaluate_custom_rule(rule, state)
             alert_id = f"rule:{rule.id}:{entity_id}"
@@ -2226,16 +2246,21 @@ class _RuntimeMixin:
     def _pack_settings(
         self, pack_id: str, entity_id: str, *, source_id: str | None = None
     ) -> dict[str, Any]:
-        """Resolve the current registry membership using constant-time lookups."""
-        entry = self._entity_registry.async_get(entity_id)
-        device_id = entry.device_id if entry else None
+        """Return read-only pack settings, resolving only matching exceptions."""
         config = self.config["automatic"][pack_id]
-        source = config.get("source_packs", {}).get(source_id, {})
-        parent_id = (
-            device_parent_id(self._device_registry, device_id)
-            if config.get("device_overrides") or source.get("device_overrides")
-            else None
-        )
+        devices = config.get("device_overrides")
+        source = config.get("source_packs", {}).get(source_id) if source_id else None
+        device_id = parent_id = None
+        if devices or (source and source.get("device_overrides")):
+            entry = self._entity_registry.async_get(entity_id)
+            device_id = entry.device_id if entry else None
+            parent_id = device_parent_id(self._device_registry, device_id)
+        if (
+            source_id is None
+            and entity_id not in config.get("entity_overrides", {})
+            and (not devices or (device_id not in devices and parent_id not in devices))
+        ):
+            return config
         return resolve_settings(
             config,
             entity_id,
@@ -2267,7 +2292,7 @@ class _RuntimeMixin:
             (
                 rule
                 for rule in self._rules_by_entity.get(entity_id, ())
-                if rule.id == rule_id and rule.enabled
+                if rule.id == rule_id
             ),
             None,
         )
@@ -2422,6 +2447,12 @@ class _RuntimeMixin:
         state = self.hass.states.get(entity_id)
         return state is not None and self._is_automatically_tracked(state)
 
+    def _evaluation_entity_ids(self) -> set[str]:
+        """Include active sources and records that may still need resolving."""
+        return self._automatic_tracked_entities.union(
+            self._rules_by_entity, self._record_ids_by_entity
+        )
+
     def _tracked_count(self) -> int:
         """Count enabled custom instances and unique automatic sources."""
         return self._custom_tracked_count + len(self._automatic_tracked_entities)
@@ -2438,10 +2469,8 @@ class _RuntimeMixin:
     def _refresh_custom_tracking(self) -> None:
         """Refresh enabled custom rule/entity pairs after config changes."""
         self._custom_tracked_count = sum(
-            1
-            for rule in self._rules
-            if rule.enabled
-            for entity_id in rule.entity_ids
+            len(rules)
+            for entity_id, rules in self._rules_by_entity.items()
             if self._is_base_eligible(entity_id)
         )
 
@@ -2449,22 +2478,35 @@ class _RuntimeMixin:
         self, entity_id: str, state: State | None
     ) -> None:
         """Update one automatic tracked-source membership in constant time."""
-        if state is not None and self._is_automatically_tracked(state):
+        self._set_automatic_tracking(
+            entity_id, state is not None and self._is_automatically_tracked(state)
+        )
+
+    def _set_automatic_tracking(self, entity_id: str, tracked: bool) -> None:
+        if tracked:
             self._automatic_tracked_entities.add(entity_id)
         else:
             self._automatic_tracked_entities.discard(entity_id)
 
     def _is_automatically_tracked(self, state: State) -> bool:
         """Return whether at least one enabled automatic pack monitors a state."""
-        return self._is_eligible_automatic_source(
-            state.entity_id
-        ) and self._has_applicable_automatic_pack(state)
-
-    def _has_applicable_automatic_pack(self, state: State) -> bool:
-        """Return whether an enabled and available pack applies to a state."""
-        return any(
-            self.config["automatic"][pack.id]["enabled"]
-            and self._pack_is_available(pack.id)
-            and pack.applies(self.hass, state)
-            for pack in PACKS
+        return self._is_eligible_automatic_source(state.entity_id) and any(
+            self._applicable_pack_settings(state)
         )
+
+    def _applicable_pack_settings(
+        self, state: State | None
+    ) -> Iterator[tuple[AutomaticPack, dict[str, Any]]]:
+        """Apply effective exclusions consistently during scans and live events."""
+        if state is None:
+            return
+        for pack in PACKS:
+            if not self._pack_is_available(pack.id) or not pack.applies(
+                self.hass, state
+            ):
+                continue
+            config = self._pack_settings(pack.id, state.entity_id)
+            if config["enabled"]:
+                yield pack, config
+            elif pack.reset_entity_handler is not None:
+                pack.reset_entity_handler(self.hass, state.entity_id)

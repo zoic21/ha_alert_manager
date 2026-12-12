@@ -181,7 +181,7 @@ test("rule editor rendering is pure and receives all dependencies explicitly", (
   });
 
   assert.deepEqual(draft, before);
-  assert.match(markup, /<ha-selector id="rule-entity-ids">/);
+  assert.match(markup, /<ha-selector id="rule-entity-ids" label="rules\.entities" helper="rules\.entities_help">/);
   assert.match(markup, /data-field="lower-bound"/);
   assert.match(markup, /data-field="upper-bound"/);
   assert.match(markup, /Duplicate/);

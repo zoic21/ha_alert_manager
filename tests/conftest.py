@@ -8,6 +8,7 @@ import re
 import sys
 import unicodedata
 from collections import defaultdict
+from contextlib import suppress
 from datetime import UTC, date, datetime, time
 from enum import Enum, StrEnum
 from pathlib import Path
@@ -218,6 +219,18 @@ class ServiceValidationError(Exception):
 
 class HomeAssistantError(Exception):
     pass
+
+
+class WriteError(HomeAssistantError):
+    pass
+
+
+class SerializationError(HomeAssistantError):
+    pass
+
+
+file_util.WriteError = WriteError
+_module("homeassistant.util.json").SerializationError = SerializationError
 
 
 class TemplateError(Exception):
@@ -568,8 +581,13 @@ class Store:
 
     async def async_save(self, data):
         self.delayed_save = None
+        # Native Store logs these failures and returns normally.
+        with suppress(WriteError, SerializationError):
+            await self._async_write_data({"data": data})
+
+    async def _async_write_data(self, data):
         self.hass.store_save_count += 1
-        self.hass.stores[self.key] = data
+        self.hass.stores[self.key] = data["data"]
 
     def async_delay_save(self, data_func, delay=0):
         self.delayed_save = (data_func, delay)

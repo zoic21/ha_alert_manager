@@ -3,7 +3,7 @@ import { durationFieldValue, renderDurationControl } from "../components/duratio
 import { MAX_DURATION_SECONDS, MDI_PLUS } from "../utils/constants.js";
 import { esc } from "../utils/escaping.js";
 import { entityDisplayName } from "../utils/formatting.js";
-import { confirmConfigurationDiscard, renderConfigurationDrawer, renderConfigurationRemove, replaceConfigurationDrawer, revealAddedRow } from "../components/configuration-drawer.js";
+import { automaticDrawerOriginal, confirmConfigurationDiscard, renderConfigurationDrawer, renderConfigurationRemove, replaceConfigurationDrawer, revealAddedRow } from "../components/configuration-drawer.js";
 
 const EXCEPTION_FIELDS = ["device_overrides", "entity_overrides"];
 const exclusionField = (field) => field.id === "entity_overrides" && field.fields?.length === 1
@@ -386,11 +386,11 @@ export async function handleAutomaticAction(action, button) {
     refreshAutomaticConfigurationDrawer.call(this); return true;
   }
   if (action === "close-configuration-drawer" && this._configurationDrawer?.kind === "automatic") {
-    const { id, original } = this._configurationDrawer;
+    if (this._busy) return true;
+    const { id } = this._configurationDrawer;
     captureAutomaticConfigurationValues.call(this);
-    const restored = JSON.parse(original);
-    restored.enabled = this.shadowRoot.querySelector(`#auto-${id}-enabled`)?.checked ?? restored.enabled;
-    if (!confirmConfigurationDiscard(this, this._automaticMapDraft[id], JSON.stringify(restored))) return true;
+    const restored = automaticDrawerOriginal(this, this._configurationDrawer);
+    if (!await confirmConfigurationDiscard(this, this._automaticMapDraft[id], JSON.stringify(restored))) return true;
     this._automaticMapDraft[id] = restored;
     this._configurationDrawer = null; this._render(); return true;
   }

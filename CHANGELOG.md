@@ -5,6 +5,58 @@ Development, beta and release-candidate entries summarize user-facing changes. I
 implementation details, cosmetic adjustments, temporary experiments and changes reverted
 before a stable release are intentionally omitted.
 
+## 2.9.0 — December 12, 2026
+
+- **Choose what appears on each dashboard card.** In the card editor, open
+  **Automatic rules to hide** and select **Available updates** or any other
+  category. This only changes that card. Monitoring and notifications stay
+  the same.
+- **Spot alerts at a glance.** Automatic alerts have distinct icons and colors.
+  Available updates now appear in blue. Alert lists have better contrast,
+  and dialogs are easier to use with a keyboard or screen reader.
+- **Fewer false alerts.** If a sensor briefly returns to normal, the waiting
+  period starts over. Temporary acknowledgements now expire on time after
+  you resume monitoring or import settings.
+- **A more responsive Home Assistant.** Alert Manager does less work when
+  sensors update frequently, and large alert histories open faster.
+- **More reliable saves.** If Home Assistant can’t save a settings change,
+  Alert Manager reports the problem and keeps your previous settings.
+- **Private error details.** Shared alerts and notifications still tell you
+  which automation or script failed. Administrators can find the full error
+  in its Home Assistant trace.
+
+**To update**, install Alert Manager 2.9.0 in the Home Assistant Marketplace or
+HACS, restart Home Assistant, then refresh your browser or reopen the Companion App.
+
+## 2.9.0-beta.2 — December 11, 2026
+
+Second beta of Alert Manager 2.9.
+
+- **Choose which automatic alerts appear on each dashboard card.** Open the
+  card editor and use **Automatic rules to hide** to hide available updates or
+  other categories. Monitoring and notifications continue as usual.
+- **Recognize automatic alerts at a glance.** Each category has its own icon
+  and default color. Available updates have a blue update icon and a lightly
+  tinted tile. The card's optional icon color still takes precedence.
+
+**To try this beta**, select `2.9.0-beta.2` in HACS, restart Home Assistant,
+then refresh your browser or reopen the Companion App.
+
+## 2.9.0-beta.1 — December 4, 2026
+
+First beta of Alert Manager 2.9.
+
+- **Easier to read.** Active, upcoming and acknowledged alerts have higher
+  contrast.
+- **Clearer confirmations.** Home Assistant dialogs show what will happen
+  before you delete items, discard changes or import settings.
+- **Better keyboard and screen reader support.** Selectors announce their
+  labels, and closing an editor returns focus to the control that opened it.
+  Escape, clicks outside the editor and swipes protect unsaved changes.
+
+**To try this beta**, select `2.9.0-beta.1` in HACS, restart Home Assistant,
+then refresh your browser or reopen the Companion App.
+
 ## 2.8.2 — December 4, 2026
 
 - **More reliable entity exports.** The JSON download on the Coherence page now

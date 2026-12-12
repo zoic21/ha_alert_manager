@@ -171,9 +171,16 @@
       "configuration": "Configuration ({count})",
       "configuration_named": "{name} ({count})",
       "delete": "Supprimer",
+      "discard": "Abandonner les modifications",
       "remove": "Retirer",
       "save": "Enregistrer",
       "test": "Tester"
+    },
+    "confirmations": {
+      "clear_history_title": "Effacer tout l’historique des alertes ?",
+      "delete_detail": "Cette action est irréversible.",
+      "discard_detail": "Les modifications non enregistrées seront perdues.",
+      "import_title": "Remplacer la configuration actuelle ?"
     },
     "conditions": {
       "automatic": {
@@ -851,7 +858,7 @@
       "global_delay": "Délai global",
       "global_delay_help": "Ce délai est utilisé lorsqu’aucun délai particulier d’entité ou de pack n’est défini.",
       "history_clear": "Effacer l’historique",
-      "history_clear_confirm": "Effacer définitivement tout l’historique des alertes ?\n\nCette opération est irréversible. Les alertes actives, à venir et acquittées ne seront pas modifiées.",
+      "history_clear_confirm": "Les alertes de l’historique seront supprimées définitivement. Les alertes actives, à venir et acquittées seront conservées.",
       "history_limit": "Nombre d’événements historiques conservés",
       "history_limit_help": "De 0 à 1000 événements. La valeur par défaut est 100 ; 0 désactive la conservation du nouvel historique.",
       "history_limit_validation": "Le nombre d’événements historiques doit être un entier compris entre 0 et 1000.",
@@ -866,7 +873,7 @@
       "transfer_title": "Export et import de configuration",
       "export": "Exporter en YAML",
       "import": "Importer un YAML",
-      "import_confirm": "La configuration actuelle sera entièrement remplacée.\n\nRègles : {rules}\nPacks activés : {packs}\nExceptions des packs : {exceptions}\n\nContinuer ?",
+      "import_confirm": "Le fichier YAML remplacera la configuration actuelle.\n\nRègles : {rules}\nPacks activés : {packs}\nExceptions des packs : {exceptions}",
       "import_read_error": "Impossible de lire le fichier sélectionné.",
       "yaml_help": "Seuls les réglages de ce volet sont modifiés. Les durées sont en secondes. Utilisez Enregistrer pour appliquer les changements.",
       "yaml_invalid": "Configuration invalide : {error}",
@@ -1032,7 +1039,7 @@
       "description": "Alertes actives regroupées par équipement.",
       "max_tiles": "Nombre maximal de tuiles",
       "label": "Étiquette (facultatif)",
-      "invalid_config": "Utilisez des limites entières de 1 à 100, des listes de labels, un ordre de tri valide et des options d’affichage booléennes.",
+      "invalid_config": "Utilisez des limites entières de 1 à 100, des listes de labels et d’identifiants de règles automatiques valides, un ordre de tri valide et des options d’affichage booléennes.",
       "custom_rules": "Règles personnalisées",
       "alert": "Alerte",
       "count": "{count} alertes",
@@ -1068,6 +1075,7 @@
       "sort_alphabetical": "Alphabétique",
       "labels": "Labels à afficher",
       "exclude_labels": "Labels à masquer",
+      "exclude_packs": "Règles automatiques à masquer",
       "show_age": "Afficher l’ancienneté de l’alerte",
       "group_by_device": "Regrouper par appareil",
       "more_devices": "Voir plus d’appareils : {count} supplémentaires"

@@ -243,3 +243,46 @@ def test_explicit_frozen_message_edit_preserves_last_value_on_error(
         assert "sensor.dependency" not in manager._template_dependents
 
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("recovery", ["true", "false", None])
+def test_transition_hold_survives_indeterminate_condition(
+    hass, entry, render_control, set_now, recovery
+):
+    async def scenario():
+        render_control["error"] = False
+        manager, alert_id = await make_rule(
+            hass,
+            entry,
+            source="transition",
+            from_value="10",
+            to_value="11",
+            auto_resolve=60,
+            duration=60,
+        )
+        old = hass.states.get("sensor.source")
+        new = hass.states.set("sensor.source", "11")
+        manager._state_changed(
+            Event({"entity_id": "sensor.source", "old_state": old, "new_state": new})
+        )
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        record = manager.records[alert_id]
+        set_now(record.due_at - timedelta(seconds=30))
+        render_control["error"] = True
+        await dependency_changed(hass, manager)
+        assert manager.records[alert_id] is record
+        assert record.status is AlertStatus.PENDING
+        if recovery is not None:
+            set_now(record.due_at - timedelta(seconds=20))
+            render_control.update(error=False, result=recovery)
+            await dependency_changed(hass, manager)
+        set_now(record.due_at)
+        await manager.async_evaluate_entity("sensor.source")
+        if recovery == "false":
+            assert alert_id not in manager.records
+        else:
+            assert manager.records[alert_id] is record
+            assert record.status is AlertStatus.ACTIVE
+
+    asyncio.run(scenario())

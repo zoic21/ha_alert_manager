@@ -52,7 +52,7 @@ class _TransitionsMixin:
             return
         now = dt_util.now().astimezone(UTC)
         for rule in self._rules_by_entity.get(entity_id, ()):
-            if not rule.enabled or rule.source not in TRANSITION_SOURCES:
+            if rule.source not in TRANSITION_SOURCES:
                 continue
             alert_id = f"rule:{rule.id}:{entity_id}"
             if rule.source == "value_sequence":
@@ -373,7 +373,7 @@ class _TransitionsMixin:
         now = now.astimezone(UTC)
         changed = False
         for rule in self._rules_by_entity.get(entity_id, ()):
-            if not rule.enabled or rule.source not in TRANSITION_SOURCES:
+            if rule.source not in TRANSITION_SOURCES:
                 continue
             alert_id = f"rule:{rule.id}:{entity_id}"
             if not self._is_base_eligible(entity_id):
@@ -416,7 +416,7 @@ class _TransitionsMixin:
                 if (
                     value is None
                     or normalize_scalar(value) != normalize_scalar(rule.to_value)
-                    or (rule.condition_template is not None and condition is not True)
+                    or condition is False
                 ):
                     self._transition_observations.pop(alert_id, None)
                     continue

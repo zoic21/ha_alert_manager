@@ -134,9 +134,11 @@ export async function handleHistoryAction(action, button) {
         : this._selectedHistoryIds.has(event.event_id))
       .map((event) => event.event_id);
     if (deleting && !eventIds.length) return true;
-    if (!window.confirm(this._t(deleting
-      ? "history.delete_confirm"
-      : "settings.history_clear_confirm", { count: eventIds.length }))) return true;
+    if (!await this._confirmAction({
+      title: this._t(deleting ? "history.delete_confirm" : "confirmations.clear_history_title", { count: eventIds.length }),
+      message: this._t(deleting ? "confirmations.delete_detail" : "settings.history_clear_confirm"),
+      action: this._t(deleting ? "buttons.delete" : "settings.history_clear"),
+    })) return true;
     const result = await this._call(
       {
         type: deleting ? "alert_manager/history/delete" : "alert_manager/history/clear",

@@ -1,4 +1,5 @@
 import "./frontend-ready.js";
+import { AUTOMATIC_ALERT_APPEARANCE } from "../utils/constants.js";
 import { dashboardLabels } from "./groups.js";
 import { dashboardText } from "./translations.js";
 
@@ -25,6 +26,8 @@ export function validateDashboardConfig(config, language) {
   if ((mobile != null && mobile !== "" && (!Number.isInteger(mobile) || mobile < 1 || mobile > 100))
     || ["labels", "exclude_labels"].some((key) => config[key] !== undefined
       && (!Array.isArray(config[key]) || config[key].some((label) => typeof label !== "string" || !label.trim())))
+    || (config.exclude_packs !== undefined && (!Array.isArray(config.exclude_packs)
+      || config.exclude_packs.some((pack) => typeof pack !== "string" || !Object.hasOwn(AUTOMATIC_ALERT_APPEARANCE, pack))))
     || ["group_by_device", "show_age"].some((key) => config[key] !== undefined && typeof config[key] !== "boolean")
     || (config.sort !== undefined && !["newest", "oldest", "alphabetical"].includes(config.sort))) {
     throw new Error(dashboardText(language, "dashboard.invalid_config"));
@@ -57,6 +60,7 @@ export function validateDashboardConfig(config, language) {
     delete normalized.label;
   }
   if (config.exclude_labels !== undefined) normalized.exclude_labels = [...new Set(config.exclude_labels)];
+  if (config.exclude_packs !== undefined) normalized.exclude_packs = [...new Set(config.exclude_packs)];
   return normalized;
 }
 
@@ -71,6 +75,7 @@ export class AlertManagerCardEditor extends HTMLElement {
       const config = { ...this._config, ...event.detail.value };
       if (!config.label) delete config.label;
       if (config.icon_color == null) delete config.icon_color;
+      if (config.exclude_packs == null) delete config.exclude_packs;
       if (config.alert_styles == null || config.alert_styles === "") delete config.alert_styles;
       this._config = validateDashboardConfig(config, this._hass?.locale?.language);
       this.dispatchEvent(new CustomEvent("config-changed", {
@@ -87,6 +92,7 @@ export class AlertManagerCardEditor extends HTMLElement {
     this._update();
   }
   _update() {
+    const language = this._hass?.locale?.language;
     this._form.hass = this._hass;
     this._form.data = { alignment: "left", sort: "newest", group_by_device: true, show_age: false, ...this._config };
     this._form.schema = [
@@ -97,6 +103,11 @@ export class AlertManagerCardEditor extends HTMLElement {
       })) } } },
       { name: "labels", selector: { label: { multiple: true } } },
       { name: "exclude_labels", selector: { label: { multiple: true } } },
+      { name: "exclude_packs", selector: { select: { mode: "dropdown", multiple: true,
+        options: Object.keys(AUTOMATIC_ALERT_APPEARANCE).map((value) => ({
+          value, label: dashboardText(language, `packs.${value}.name`),
+        })),
+      } } },
       { name: "show_age", selector: { boolean: {} } },
       { name: "group_by_device", selector: { boolean: {} } },
       { name: "icon_color", selector: { ui_color: { include_state: true, default_color: "state" } } },

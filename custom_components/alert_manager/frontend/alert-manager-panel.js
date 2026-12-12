@@ -83,6 +83,16 @@ const CUSTOM_RULE_EXCLUDED_ENTITY_IDS = ALERT_MANAGER_ENTITY_IDS.filter(
   (entityId) => entityId !== "sensor.alert_manager_coherence_issue",
 );
 
+const AUTOMATIC_ALERT_APPEARANCE = Object.freeze({
+  unavailable: { icon: "mdi:help-network-outline", color: "red" },
+  connectivity: { icon: "mdi:lan-disconnect", color: "orange" },
+  unifi: { icon: "mdi:router-wireless", color: "teal" },
+  battery: { icon: "mdi:battery-low", color: "amber" },
+  execution_errors: { icon: "mdi:script-text-outline", color: "purple" },
+  flapping: { icon: "mdi:pulse", color: "pink" },
+  update_available: { icon: "mdi:update", color: "blue" },
+});
+
 const ACTION_ICONS = Object.freeze({
   "save-automatic": "mdi:content-save",
   "save-rule": "mdi:content-save",
@@ -1038,6 +1048,9 @@ function setHass(value) {
     this._language = language;
     if (!this._config) this._restorePanelState();
     const alertsChanged = this._syncSensor();
+    const refreshAlerts = identitiesChanged || (this._activeTab === "overview" && alertsChanged);
+    // The initial list can already be stale while other load requests are pending.
+    if (this._loadPromise && refreshAlerts) this._refreshAlertsAfterLoad = true;
     const historyRevision = states["sensor.alert_manager_main_active"]
       ?.attributes?.history_revision;
     const historyChanged = historyRevision !== this._historyRevision;
@@ -1060,7 +1073,7 @@ function setHass(value) {
       this._load();
     } else if (this.isConnected && languageChanged && !this._translationPromise) {
       this._reloadTranslations();
-    } else if (this.isConnected && (identitiesChanged || (this._activeTab === "overview" && alertsChanged))) {
+    } else if (this.isConnected && !this._loadPromise && refreshAlerts) {
       if (this._activeTab === "overview") this._refreshOverviewData();
       void this._refreshAlerts();
     }
@@ -1157,7 +1170,10 @@ async function load() {
       if (!readOnly && this._config && this._activeTab === "settings" && !includeDiskUsage) {
         void this._refreshNotificationStats();
       }
+      const refreshAlerts = this._refreshAlertsAfterLoad;
+      this._refreshAlertsAfterLoad = false;
       if (this._cachedStateNeedsRefresh && this.isConnected) void this._load();
+      else if (refreshAlerts && this.isConnected && this._config) void this._refreshAlerts();
     }
 }
 
@@ -1918,9 +1934,14 @@ function tableRows(kind, historyEvents = []) {
     ];
 }
 
+const alertTableFacets = [
+  "status", "device", "area", "rule", "integration", "labels", "exclude_labels", "exclude_packs",
+  "domain", "entity", "alert", "profile",
+];
+
 function filterCount(kind) {
     const filters = this._tableState[kind].filters;
-    const facets = ["status", "device", "area", "rule", "integration", "labels", "exclude_labels", "domain", "entity", "alert", "profile"]
+    const facets = alertTableFacets
       .filter((key) => this._filterValues(filters[key]).length > 0).length;
     const detected = filters.detectedFrom || filters.detectedTo ? 1 : 0;
     const resolved = kind === "history" && (filters.resolvedFrom || filters.resolvedTo) ? 1 : 0;
@@ -1946,8 +1967,7 @@ function filteredTableRows(kind, rows, includeSearch = true) {
     const query = includeSearch ? state.search.trim().toLocaleLowerCase(this._language) : "";
     const filters = state.filters;
     const selected = Object.fromEntries(
-      ["status", "device", "area", "rule", "integration", "labels", "exclude_labels", "domain", "entity", "alert", "profile"]
-        .map((key) => [key, new Set(this._filterValues(filters[key]))]),
+      alertTableFacets.map((key) => [key, new Set(this._filterValues(filters[key]))]),
     );
     const filtered = rows.filter((row) => {
       if (kind === "history" && !activePeriodMatches(row.activated, row.resolved, filters.activeFrom, filters.activeTo)) return false;
@@ -1965,6 +1985,7 @@ function filteredTableRows(kind, rows, includeSearch = true) {
         && !(kind === "history" && selected.integration.has(historyFacetValue(row, "integration")))) return false;
       if (selected.labels.size && !row.labelIds.some((label) => selected.labels.has(label))) return false;
       if (selected.exclude_labels.size && row.labelIds.some((label) => selected.exclude_labels.has(label))) return false;
+      if (selected.exclude_packs.has(row.source?.type)) return false;
       if (selected.domain.size && !selected.domain.has(row.domain)) return false;
       if (selected.entity.size && !selected.entity.has(row.entityId)
         && !(kind === "history" && selected.entity.has(historyFacetValue(row, "entity")))) return false;
@@ -2154,6 +2175,8 @@ function renderFilterPane(kind, rows) {
       ${this._renderFacetFilter(kind, "labels", this._t("table.filters.labels"), [...new Map(rows.flatMap((row) => row.labels).map((label) => [label.id, { value: label.id, label: label.name }])).values()])}
       ${kind === "overview" && this._filterValues(this._tableState[kind].filters.exclude_labels).length
         ? this._renderFacetFilter(kind, "exclude_labels", this._t("dashboard.exclude_labels"), [...new Map(rows.flatMap((row) => row.labels).map((label) => [label.id, { value: label.id, label: label.name }])).values()]) : ""}
+      ${kind === "overview" && this._filterValues(this._tableState[kind].filters.exclude_packs).length
+        ? this._renderFacetFilter(kind, "exclude_packs", this._t("dashboard.exclude_packs"), Object.keys(AUTOMATIC_ALERT_APPEARANCE).map((value) => ({ value, label: this._t(`packs.${value}.name`) }))) : ""}
       ${this._renderFacetFilter(kind, "domain", this._t("table.filters.domain"), this._facetOptions(rows, "domain"))}
       ${this._renderFacetFilter(kind, "area", this._t("table.columns.area"), this._facetOptions(rows, "area"))}
       ${this._renderFacetFilter(kind, "entity", this._t("table.columns.entity"), kind === "history" ? historyFacetOptions(rows, "entity", (key) => this._t(key)) : this._facetOptions(rows, "entityId").map((entityId) => ({ value: entityId, label: rows.find((row) => row.entityId === entityId)?.entityName || entityId })))}
@@ -2852,6 +2875,8 @@ function openAlertDeepLink() {
       this._tableState.overview.filters.status = ["active"];
       this._tableState.overview.filters.labels = params.getAll("label").filter(Boolean);
       this._tableState.overview.filters.exclude_labels = params.getAll("exclude_label").filter(Boolean);
+      this._tableState.overview.filters.exclude_packs = [...new Set(params.getAll("exclude_pack")
+        .filter((pack) => Object.hasOwn(AUTOMATIC_ALERT_APPEARANCE, pack)))];
       this._activeTab = "overview";
       this._render();
     }
@@ -3466,12 +3491,166 @@ async function handleConfigBackupAction(action, button) {
   return false;
 }
 
+// Source: frontend-src/components/confirmation-dialog.js
+function confirmPanelAction({ title, message = "", action }) {
+  if (this._dismissConfirmation) return Promise.resolve(false);
+  const dialog = document.createElement("ha-dialog");
+  const opener = this.shadowRoot.activeElement;
+  dialog.hass = this._hass;
+  dialog.type = "alert";
+  dialog.width = "small";
+  dialog.headerTitle = title;
+  dialog.preventScrimClose = true;
+  dialog.scrimClickAction = "";
+  dialog.escapeKeyAction = "";
+  if (message) dialog.setAttribute("aria-describedby", "action-confirmation-description");
+  dialog.innerHTML = `
+    <span slot="headerNavigationIcon"></span>
+    ${message ? `<div id="action-confirmation-description" class="action-confirmation-description">${esc(message)}</div>` : ""}
+    <ha-dialog-footer slot="footer">
+      <ha-button type="button" slot="secondaryAction" appearance="plain" data-confirm-choice="cancel" autofocus>${esc(this._t("buttons.cancel"))}</ha-button>
+      <ha-button type="button" slot="primaryAction" appearance="accent" variant="danger" data-confirm-choice="confirm">${esc(action)}</ha-button>
+    </ha-dialog-footer>`;
+  return new Promise((resolve) => {
+    const finish = (confirmed, restoreFocus = true) => {
+      if (this._dismissConfirmation !== dismiss) return;
+      this._dismissConfirmation = null;
+      dialog.open = false;
+      dialog.remove();
+      if (restoreFocus && opener?.isConnected) opener.focus();
+      resolve(confirmed);
+    };
+    const dismiss = () => finish(false, false);
+    this._dismissConfirmation = dismiss;
+    dialog.addEventListener("click", (event) => {
+      const choice = event.target.closest?.("[data-confirm-choice]")?.dataset.confirmChoice;
+      if (choice) finish(choice === "confirm");
+    });
+    dialog.addEventListener("closed", (event) => {
+      if (event.target === dialog) finish(false);
+    });
+    this.shadowRoot.append(dialog);
+    dialog.open = true;
+  });
+}
+
+function confirmDiscard(panel, key) {
+  return panel._confirmAction({
+    title: panel._t(key),
+    message: panel._t("confirmations.discard_detail"),
+    action: panel._t("buttons.discard"),
+  });
+}
+
 // Source: frontend-src/components/configuration-drawer.js
-function confirmConfigurationDiscard(panel, value, original) {
+function configurationHasChanges(panel, value, original) {
   const drawer = panel._configurationDrawer;
   const yamlDirty = drawer?.mode === "yaml" && drawer.yaml !== drawer.yamlOriginal;
-  return (!yamlDirty && (original === undefined || JSON.stringify(value) === original))
-    || window.confirm(panel._t("settings.discard_confirm"));
+  return yamlDirty || (original !== undefined && JSON.stringify(value) !== original);
+}
+
+function confirmConfigurationDiscard(panel, value, original) {
+  return !configurationHasChanges(panel, value, original)
+    || confirmDiscard(panel, "settings.discard_confirm");
+}
+
+function notificationProfileHasChanges(panel) {
+  return Boolean(panel._notificationProfileDraft && (
+    JSON.stringify(panel._notificationProfileDraft) !== panel._notificationProfileOriginal
+    || (panel._notificationEditorMode === "yaml"
+      && panel._notificationYaml !== panel._notificationYamlOriginal)
+  ));
+}
+
+function automaticDrawerOriginal(panel, drawer) {
+  const original = JSON.parse(drawer.original);
+  original.enabled = panel.shadowRoot.querySelector(`#auto-${drawer.id}-enabled`)?.checked ?? original.enabled;
+  return original;
+}
+
+function guardDrawerDismissal(panel) {
+  if (panel._busy) return true;
+  if (panel._drawerFocus?.element.classList.contains("rule-editor-drawer")) return panel._ruleDirty;
+  const drawer = panel._configurationDrawer;
+  if (drawer?.kind === "notification") {
+    panel._captureNotificationProfileDraft();
+    return notificationProfileHasChanges(panel);
+  }
+  if (drawer?.kind === "automatic") {
+    panel._captureAutomaticConfigurationValues();
+    return configurationHasChanges(panel, panel._automaticMapDraft[drawer.id],
+      JSON.stringify(automaticDrawerOriginal(panel, drawer)));
+  }
+  if (drawer?.kind !== "settings") return false;
+  panel._captureEntityDelayValues();
+  const value = drawer.id === "entity_delays" ? panel._entityDelayDraft : panel._settingsDraft[drawer.id];
+  return configurationHasChanges(panel, value, drawer.original);
+}
+
+function restoreDrawerFocus(panel, opener) {
+  if (!opener || opener.tab !== panel._activeTab) return;
+  const { button } = opener;
+  if (button.isConnected) {
+    button.focus();
+    return;
+  }
+  const replacement = [...panel.shadowRoot.querySelectorAll("[data-action]")].find((candidate) =>
+    (candidate.id && candidate.id === button.id)
+    || (button.dataset?.action && Object.entries(button.dataset)
+      .every(([key, value]) => candidate.dataset[key] === value)));
+  replacement?.focus();
+}
+
+function syncSideDrawer() {
+  const element = this.shadowRoot?.querySelector?.("ha-card.side-drawer");
+  if (element === this._drawerFocus?.element) return;
+  const previous = this._drawerFocus;
+  if (!element) {
+    this._drawerFocus = null;
+    this._drawerOpener = null;
+    restoreDrawerFocus(this, previous?.opener);
+    return;
+  }
+  const active = this.shadowRoot.activeElement;
+  let focused = active;
+  while (focused?.shadowRoot?.activeElement) focused = focused.shadowRoot.activeElement;
+  const opener = previous?.opener ?? this._drawerOpener
+    ?? (focused?.focus ? { button: focused, tab: this._activeTab } : null);
+  this._drawerOpener = null;
+  this._drawerFocus = { element, opener };
+  if (previous && active?.isConnected && !previous.element.contains(active)) return;
+  const close = element.querySelector('ha-icon-button[slot="navigationIcon"][data-action]');
+  void Promise.resolve(element.closest(".side-drawer-bottom-sheet")?.updateComplete)
+    .then(() => close?.updateComplete)
+    .then(() => {
+      if (this._drawerFocus?.element === element && close?.isConnected && !this._dismissConfirmation) close.focus();
+    });
+}
+
+function handleDrawerPointerDown(event) {
+  const sheet = event.composedPath?.().find((node) => node?.localName === SNAP_BOTTOM_SHEET
+    && node.classList.contains("side-drawer-bottom-sheet"));
+  if (sheet) sheet.dismissable = !guardDrawerDismissal(this);
+  this._startRuleEditorResize(event);
+}
+
+function dismissDrawerOnEscape(event) {
+  if (event.key !== "Escape" || event.defaultPrevented || this._dismissConfirmation) return false;
+  const drawer = this._drawerFocus?.element;
+  if (!drawer || !event.composedPath?.().includes(drawer)) return false;
+  // Let an open picker or menu handle its own Escape first.
+  if (event.composedPath().some((node) => node?.matches?.("ha-dropdown[open], ha-select[open], [role='combobox'][aria-expanded='true']"))) return false;
+  event.preventDefault();
+  event.stopPropagation();
+  if (!guardDrawerDismissal(this)) drawer.querySelector('ha-icon-button[slot="navigationIcon"][data-action]')?.click();
+  return true;
+}
+
+function prepareDrawerClick(button) {
+  if (!this._drawerFocus && button.focus && SIDE_DRAWER_OPEN_ACTIONS.has(button.dataset.action)) {
+    this._drawerOpener = { button, tab: this._activeTab };
+  }
+  return !button.classList?.contains("side-drawer-backdrop") || !guardDrawerDismissal(this);
 }
 
 function renderConfigurationRemove(label, action, attributes = {}) {
@@ -3593,7 +3772,7 @@ function renderConfigurationDrawer({
   busy,
   bottomSheetTag,
 }) {
-  const drawer = `<ha-card outlined class="side-drawer configuration-drawer" role="dialog" aria-modal="false" aria-label="${esc(ariaLabel)}">
+  const drawer = `<ha-card outlined class="side-drawer configuration-drawer" role="dialog" aria-modal="false" aria-label="${esc(title)}">
       ${renderDrawerResizeHandle(resizeLabel)}
       <ha-dialog-header show-border>
         <ha-icon-button slot="navigationIcon" path="${MDI_CLOSE}" data-action="close-configuration-drawer" aria-label="${esc(ariaLabel)}"></ha-icon-button>
@@ -4320,14 +4499,14 @@ async function saveNotificationProfiles(panel, candidateProfiles, savedDraft = f
   }
 }
 
-function openNotificationProfile(panel, profile = null) {
+async function openNotificationProfile(panel, profile = null) {
   if (panel._notificationProfileDraft
     && panel._notificationProfileId === (profile?.id ?? null)) {
     panel._configurationDrawer = { kind: "notification" };
     panel._refreshSettingsConfigurationDrawer();
     return;
   }
-  if (!confirmNotificationDiscard(panel)) return;
+  if (!await confirmNotificationDiscard(panel)) return;
   setNotificationProfileDraft(panel,
     profile ? cloneNotificationProfile(profile) : newNotificationProfileDraft(),
     profile?.id ?? null,
@@ -4376,17 +4555,13 @@ function notificationCopyName(panel, sourceName) {
 
 function confirmNotificationDiscard(panel) {
   captureNotificationProfileDraft(panel);
-  return !panel._notificationProfileDraft
-    || (JSON.stringify(panel._notificationProfileDraft) === panel._notificationProfileOriginal
-      && (panel._notificationEditorMode !== "yaml"
-        || panel._notificationYaml === panel._notificationYamlOriginal))
-    || window.confirm(panel._t("notifications.discard_confirm"));
+  return !notificationProfileHasChanges(panel) || confirmDiscard(panel, "notifications.discard_confirm");
 }
 
 async function handleNotificationProfileAction(action, button) {
   if (action === "new-notification-profile") {
     this._ensureSettingsDraft();
-    openNotificationProfile(this);
+    await openNotificationProfile(this);
     return true;
   }
   if (action === "edit-notification-profile") {
@@ -4394,7 +4569,7 @@ async function handleNotificationProfileAction(action, button) {
     const profile = this._settingsDraft.notification_profiles.find(
       (item) => item.id === button.dataset.profileId,
     );
-    if (profile) openNotificationProfile(this, profile);
+    if (profile) await openNotificationProfile(this, profile);
     return true;
   }
   if (action === "duplicate-notification-profile") {
@@ -4445,9 +4620,11 @@ async function handleNotificationProfileAction(action, button) {
     const profile = this._settingsDraft.notification_profiles.find(
       (item) => item.id === button.dataset.profileId,
     );
-    if (!profile || !window.confirm(
-      this._t("notifications.delete_confirm", { name: profile.name }),
-    )) return true;
+    if (!profile || !await this._confirmAction({
+      title: this._t("notifications.delete_confirm", { name: profile.name }),
+      message: this._t("confirmations.delete_detail"),
+      action: this._t("buttons.delete"),
+    })) return true;
     await saveNotificationProfiles(
       this,
       this._settingsDraft.notification_profiles.filter(
@@ -4499,7 +4676,7 @@ async function handleNotificationProfileAction(action, button) {
     action === "close-configuration-drawer"
     && this._configurationDrawer?.kind === "notification"
   ) {
-    if (!confirmNotificationDiscard(this)) return true;
+    if (this._busy || !await confirmNotificationDiscard(this)) return true;
     this._configurationDrawer = null;
     this._notificationProfileDraft = null;
     this._notificationProfileId = null;
@@ -5057,8 +5234,8 @@ function renderRuleVisualEditor(context) {
           <div class="rule-section-heading"><div><h3>${esc(t("rules.editor_information"))}</h3><small>${esc(t("rules.editor_information_help"))}</small></div></div>
           <div class="fields">
             ${renderTextField("name", t("rules.name"), rule.name, true, "name", "full")}
-            <div class="field full"><span class="field-label">${esc(t("rules.labels"))}</span><ha-selector id="rule-label-ids"></ha-selector><small>${esc(t("rules.labels_help"))}</small></div>
-            <div class="field full"><span class="field-label">${esc(t("rules.entities"))}</span><ha-selector id="rule-entity-ids"></ha-selector><small>${esc(t("rules.entities_help"))}</small></div>
+            <div class="field full"><ha-selector id="rule-label-ids" label="${esc(t("rules.labels"))}" helper="${esc(t("rules.labels_help"))}"></ha-selector></div>
+            <div class="field full"><ha-selector id="rule-entity-ids" label="${esc(t("rules.entities"))}" helper="${esc(t("rules.entities_help"))}"></ha-selector></div>
           </div>
         </section>
         ${renderRuleConditionSection({ rule, t, renderTextField, renderNumberField, sequenceUnit: context.sequenceUnit })}
@@ -5066,7 +5243,7 @@ function renderRuleVisualEditor(context) {
           <div class="rule-section-heading"><div><h3>${esc(t("rules.editor_trigger"))}</h3><small>${esc(t("rules.editor_trigger_help"))}</small></div></div>
           <div class="fields">
             ${rule.source === "value_sequence" ? "" : renderNumberField("duration", t("rules.duration"), rule.duration, t("units.seconds"), 0, MAX_DURATION_SECONDS, { nameMode: "name" })}
-            <div class="field full rule-message-field"><span class="field-label">${esc(t("rules.message_optional"))}</span><ha-selector id="rule-message-template"></ha-selector><small>${esc(t("rules.message_help"))}</small></div>
+            <div class="field full rule-message-field"><ha-selector id="rule-message-template" label="${esc(t("rules.message_optional"))}" helper="${esc(t("rules.message_help"))}"></ha-selector></div>
             <div class="field full"><div class="switch-field-row"><span class="field-label">${esc(t("rules.update_message_when_active"))}</span><ha-switch id="rule-update-message-when-active" name="update_message_when_active" aria-label="${esc(t("rules.update_message_when_active"))}" ${rule.update_message_when_active ? "checked" : ""}></ha-switch></div><small>${esc(t("rules.update_message_when_active_help"))}</small></div>
           </div>
         </section>
@@ -5089,12 +5266,12 @@ function renderRuleConditionSection({ rule, t, renderTextField, renderNumberFiel
     return `<div data-rule-condition-section><section class="rule-editor-section">
         <div class="rule-section-heading"><div><h3>${esc(t("rules.condition"))}</h3><small>${esc(t("rules.editor_condition_help"))}</small></div></div>
         <div class="fields">
-          <div class="field"><span class="field-label">${esc(t("rules.source"))}</span><ha-select id="rule-source" data-field="source"></ha-select></div>
-          <div class="field rule-attribute-field" ${ATTRIBUTE_RULE_SOURCES.has(rule.source) ? "" : "hidden"}><span class="field-label">${esc(t("rules.attribute_name"))}</span><ha-selector id="rule-attribute" data-field="attribute"></ha-selector><small>${esc(t(["value_variation", "value_transition", "value_sequence"].includes(rule.source) ? "rules.attribute_variation_path_help" : "rules.attribute_path_help"))}</small></div>
+          <div class="field"><ha-select id="rule-source" data-field="source" label="${esc(t("rules.source"))}"></ha-select></div>
+          <div class="field rule-attribute-field" ${ATTRIBUTE_RULE_SOURCES.has(rule.source) ? "" : "hidden"}><ha-selector id="rule-attribute" data-field="attribute" label="${esc(t("rules.attribute_name"))}" helper="${esc(t(["value_variation", "value_transition", "value_sequence"].includes(rule.source) ? "rules.attribute_variation_path_help" : "rules.attribute_path_help"))}"></ha-selector></div>
           ${transition ? `${renderTextField("from_value", t("rules.from_value"), rule.from_value ?? "", true, "name")}${renderTextField("to_value", t("rules.to_value"), rule.to_value ?? "", true, "name")}${renderResolutionEditor({ rule, t, renderNumberField })}<small class="full">${esc(t("rules.transition_help"))}</small>` : ""}
           ${sequence ? renderSequenceEditor({ rule, t, renderNumberField, unit: sequenceUnit }) + renderResolutionEditor({ rule, t, renderNumberField }) : ""}
-          ${comparisonFree ? "" : `<div class="field full"><span class="field-label">${esc(t("rules.operator"))}</span><ha-select id="rule-operator" data-field="operator"></ha-select></div>${renderRuleValues({ rule, t })}`}
-          ${sequence ? "" : `<div class="field full rule-template-field"><span class="field-label">${esc(t(jinjaOnly ? "rules.condition_template_only" : variation ? "rules.condition_template_variation" : "rules.condition_template"))}</span><ha-selector id="rule-condition-template" ${jinjaOnly || variation ? 'required aria-required="true"' : ""}></ha-selector><small>${esc(t(jinjaOnly ? "rules.condition_template_only_help" : variation ? "rules.condition_template_variation_help" : unchanged ? "rules.condition_template_unchanged_help" : rule.operator === "unchanged" ? "rules.condition_template_selected_unchanged_help" : "rules.condition_template_help"))}</small></div>`}
+          ${comparisonFree ? "" : `<div class="field full"><ha-select id="rule-operator" data-field="operator" label="${esc(t("rules.operator"))}"></ha-select></div>${renderRuleValues({ rule, t })}`}
+          ${sequence ? "" : `<div class="field full rule-template-field"><ha-selector id="rule-condition-template" label="${esc(t(jinjaOnly ? "rules.condition_template_only" : variation ? "rules.condition_template_variation" : "rules.condition_template"))}" ${jinjaOnly || variation ? 'required aria-required="true"' : ""} helper="${esc(t(jinjaOnly ? "rules.condition_template_only_help" : variation ? "rules.condition_template_variation_help" : unchanged ? "rules.condition_template_unchanged_help" : rule.operator === "unchanged" ? "rules.condition_template_selected_unchanged_help" : "rules.condition_template_help"))}"></ha-selector></div>`}
         </div>
       </section></div>`;
 }
@@ -5200,8 +5377,8 @@ function handleRuleInput(event) {
     }
 }
 
-function cancelRuleEditor() {
-    if (this._ruleDirty && !window.confirm(this._t("rules.discard_confirm"))) return;
+async function cancelRuleEditor() {
+    if (this._busy || (this._ruleDirty && !await confirmDiscard(this, "rules.discard_confirm"))) return;
     this._editingRule = null;
     this._ruleEditorMode = "visual";
     this._ruleYaml = "";
@@ -6136,9 +6313,11 @@ async function handleHistoryAction(action, button) {
         : this._selectedHistoryIds.has(event.event_id))
       .map((event) => event.event_id);
     if (deleting && !eventIds.length) return true;
-    if (!window.confirm(this._t(deleting
-      ? "history.delete_confirm"
-      : "settings.history_clear_confirm", { count: eventIds.length }))) return true;
+    if (!await this._confirmAction({
+      title: this._t(deleting ? "history.delete_confirm" : "confirmations.clear_history_title", { count: eventIds.length }),
+      message: this._t(deleting ? "confirmations.delete_detail" : "settings.history_clear_confirm"),
+      action: this._t(deleting ? "buttons.delete" : "settings.history_clear"),
+    })) return true;
     const result = await this._call(
       {
         type: deleting ? "alert_manager/history/delete" : "alert_manager/history/clear",
@@ -7549,7 +7728,7 @@ async function openRuleEditor(ruleId, { navigate = false } = {}) {
       (item) => String(item.id) === String(ruleId),
     );
     if (!rule) return false;
-    if (this._ruleDirty && !window.confirm(this._t("rules.discard_confirm"))) return false;
+    if (this._ruleDirty && !await confirmDiscard(this, "rules.discard_confirm")) return false;
     if (navigate) {
       this._navigate("/alert-manager/rules");
       this._activeTab = "rules";
@@ -7588,7 +7767,11 @@ async function handleSelected(event) {
 async function deleteRule(ruleId) {
     const rule = (this._config?.rules ?? []).find((item) => item.id === ruleId);
     if (!rule) return;
-    if (!window.confirm(this._t("rules.delete_confirm", { name: rule.name }))) return;
+    if (!await this._confirmAction({
+      title: this._t("rules.delete_confirm", { name: rule.name }),
+      message: this._t("confirmations.delete_detail"),
+      action: this._t("buttons.delete"),
+    })) return;
     const result = await this._call(
       { type: "alert_manager/rules/delete", rule_id: rule.id },
       this._t("success.rule_deleted"),
@@ -7631,7 +7814,7 @@ function replaceRule(rule) {
 
 async function handleRulesAction(action, button) {
   if (action === "new-rule") {
-    if (this._ruleDirty && !window.confirm(this._t("rules.discard_confirm"))) return true;
+    if (this._ruleDirty && !await confirmDiscard(this, "rules.discard_confirm")) return true;
     this._clearRuleTestResult();
     this._configurationDrawer = null;
     this._editingRule = {};
@@ -7643,7 +7826,7 @@ async function handleRulesAction(action, button) {
     return true;
   }
   if (action === "cancel-rule") {
-    this._cancelRuleEditor();
+    await this._cancelRuleEditor();
     return true;
   }
   if (action === "switch-rule-editor") {
@@ -8125,11 +8308,11 @@ async function handleAutomaticAction(action, button) {
     refreshAutomaticConfigurationDrawer.call(this); return true;
   }
   if (action === "close-configuration-drawer" && this._configurationDrawer?.kind === "automatic") {
-    const { id, original } = this._configurationDrawer;
+    if (this._busy) return true;
+    const { id } = this._configurationDrawer;
     captureAutomaticConfigurationValues.call(this);
-    const restored = JSON.parse(original);
-    restored.enabled = this.shadowRoot.querySelector(`#auto-${id}-enabled`)?.checked ?? restored.enabled;
-    if (!confirmConfigurationDiscard(this, this._automaticMapDraft[id], JSON.stringify(restored))) return true;
+    const restored = automaticDrawerOriginal(this, this._configurationDrawer);
+    if (!await confirmConfigurationDiscard(this, this._automaticMapDraft[id], JSON.stringify(restored))) return true;
     this._automaticMapDraft[id] = restored;
     this._configurationDrawer = null; this._render(); return true;
   }
@@ -8187,11 +8370,11 @@ function renderSettings(context) {
           </div>
           <small class="history-limit-help">${esc(t("settings.history_limit_help"))}</small>
         </div>
-        <div class="field settings-wide"><span class="field-label">${esc(t("settings.exclusions"))}</span><ha-selector id="excluded-labels"></ha-selector><small>${esc(t("settings.labels_help"))}</small></div>
+        <div class="field settings-wide"><ha-selector id="excluded-labels" label="${esc(t("settings.exclusions"))}" helper="${esc(t("settings.labels_help"))}"></ha-selector></div>
       </div></ha-card>
       ${automaticMarkup}
       <ha-card id="settings-section-coherence" outlined class="panel settings-card settings-scroll-section"><h2>${esc(t("settings.coherence_settings"))}</h2><div class="settings-grid">
-        <div class="field"><span class="field-label">${esc(t("settings.coherence_schedule"))}</span><ha-select id="coherence-schedule"></ha-select><small>${esc(t("settings.coherence_schedule_help"))}</small></div>
+        <div class="field"><ha-select id="coherence-schedule" label="${esc(t("settings.coherence_schedule"))}"></ha-select><small>${esc(t("settings.coherence_schedule_help"))}</small></div>
         <div class="coherence-options">
           <div class="switch-field-row"><div class="field"><span class="field-label">${esc(t("settings.coherence_scan_esphome"))}</span><small>${esc(t("settings.coherence_scan_esphome_help"))}</small></div><ha-switch id="coherence-scan-esphome" aria-label="${esc(t("settings.coherence_scan_esphome"))}" ${settingsDraft.coherence_scan_esphome ? "checked" : ""}></ha-switch></div>
           <div class="switch-field-row"><div class="field"><span class="field-label">${esc(t("settings.coherence_report_disabled_entities"))}</span><small id="coherence-report-disabled-entities-help">${esc(t("settings.coherence_report_disabled_entities_help"))}</small></div><ha-switch id="coherence-report-disabled-entities" aria-label="${esc(t("settings.coherence_report_disabled_entities"))}" aria-describedby="coherence-report-disabled-entities-help" ${settingsDraft.coherence_report_disabled_entities ? "checked" : ""}></ha-switch></div>
@@ -8199,7 +8382,7 @@ function renderSettings(context) {
         </div>
         <div class="field settings-wide ignored-references-field"><span class="field-label">${esc(t("settings.coherence_ignored_entity_references"))}</span>
           ${ignoredReferences.length ? `<ha-chip-set class="ignored-reference-chips">${ignoredReferences.map((reference) => `<ha-input-chip selected label="${esc(reference)}" data-ignored-reference="${esc(reference)}">${esc(reference)}</ha-input-chip>`).join("")}</ha-chip-set>` : ""}
-          <div class="ignored-reference-add"><ha-input id="ignored-reference-input" type="text" value="${esc(ignoredReferenceDraft)}" placeholder="${esc(t("settings.coherence_ignored_entity_reference_placeholder"))}" aria-label="${esc(t("settings.coherence_ignored_entity_reference_placeholder"))}"></ha-input><ha-button type="button" appearance="plain" data-action="add-ignored-reference"><ha-svg-icon slot="start" path="${MDI_PLUS}"></ha-svg-icon>${esc(t("buttons.add"))}</ha-button></div>
+          <div class="ignored-reference-add"><ha-input id="ignored-reference-input" type="text" value="${esc(ignoredReferenceDraft)}" placeholder="${esc(t("settings.coherence_ignored_entity_reference_placeholder"))}" aria-label="${esc(t("settings.coherence_ignored_entity_references"))}"></ha-input><ha-button type="button" appearance="plain" data-action="add-ignored-reference"><ha-svg-icon slot="start" path="${MDI_PLUS}"></ha-svg-icon>${esc(t("buttons.add"))}</ha-button></div>
           <small>${esc(t("settings.coherence_ignored_entity_references_help"))}</small>
         </div>
       </div></ha-card>
@@ -8489,7 +8672,11 @@ async function handleImportSelection(event) {
       packs: summary.enabled_packs,
       exceptions: summary.pack_exceptions,
     });
-    if (!window.confirm(prompt)) return;
+    if (!await this._confirmAction({
+      title: this._t("confirmations.import_title"),
+      message: prompt,
+      action: this._t("settings.import"),
+    })) return;
     const result = await this._call(
       { type: "alert_manager/config/import", yaml: rawYaml, confirmed: true },
       this._t("success.config_imported"),
@@ -8816,10 +9003,11 @@ async function handleSettingsAction(action, button) {
     action === "close-configuration-drawer"
     && this._configurationDrawer?.kind === "settings"
   ) {
+    if (this._busy) return true;
     const { id, original } = this._configurationDrawer;
     this._captureEntityDelayValues();
     const value = id === "entity_delays" ? this._entityDelayDraft : this._settingsDraft[id];
-    if (!confirmConfigurationDiscard(this, value, original)) return true;
+    if (!await confirmConfigurationDiscard(this, value, original)) return true;
     if (original !== undefined) {
       if (id === "entity_delays") this._entityDelayDraft = JSON.parse(original);
       else this._settingsDraft[id] = JSON.parse(original);
@@ -8941,13 +9129,16 @@ const baseStyles = `
     text-overflow: ellipsis;
   }
   .danger {
-    color: var(--error-color, #db4437);
+    color: var(--ha-color-on-danger-normal, var(--primary-text-color));
   }
   .acknowledged {
-    color: var(--blue-color, var(--primary-color, #03a9f4));
+    color: var(--ha-color-on-primary-normal, var(--primary-text-color));
   }
   .pending {
-    color: var(--warning-color, #f5a623);
+    color: var(--ha-color-on-warning-normal, var(--primary-text-color));
+  }
+  .action-confirmation-description {
+    white-space: pre-line;
   }
 `;
 
@@ -9115,20 +9306,17 @@ const tableStyles = `
     margin-bottom: var(--ha-space-4, 16px);
     padding: 8px var(--ha-space-4, 16px);
     border-radius: var(--ha-border-radius-lg, 12px);
-    background: color-mix(in srgb, var(--error-color, #db4437) 10%, var(--card-background-color, #fff));
-    color: var(--error-color, #db4437);
+    background: var(--ha-color-fill-danger-quiet-resting, var(--secondary-background-color));
+    color: var(--primary-text-color);
   }
   .alert-details-status-pending {
-    background: color-mix(in srgb, var(--warning-color, #f5a623) 12%, var(--card-background-color, #fff));
-    color: var(--warning-color, #9a6b00);
+    background: var(--ha-color-fill-warning-quiet-resting, var(--secondary-background-color));
   }
   .alert-details-status-acknowledged {
-    background: color-mix(in srgb, var(--blue-color, var(--primary-color, #03a9f4)) 10%, var(--card-background-color, #fff));
-    color: var(--blue-color, var(--primary-color, #03a9f4));
+    background: var(--ha-color-fill-primary-quiet-resting, var(--secondary-background-color));
   }
   .alert-details-status-resolved {
-    background: var(--secondary-background-color, #f5f5f5);
-    color: var(--secondary-text-color, #727272);
+    background: var(--secondary-background-color);
   }
   .alert-details-status-icon {
     display: inline-flex;
@@ -11298,7 +11486,7 @@ class AlertManagerPanel extends HTMLElement {
   _rememberPanelState = rememberPanelState;
   _restorePanelState = restorePanelState;
   _applyCompleteConfiguration = applyCompleteConfiguration;
-  _hydrateConfigBackups = hydrateConfigBackups;
+  _hydrateConfigBackups = hydrateConfigBackups; _confirmAction = confirmPanelAction;
   _renderConfigBackups = renderConfigBackups;
   _nativeBottomSheetTag = nativeBottomSheetTag;
   _loadNativeBottomSheet = loadNativeBottomSheet;
@@ -11517,7 +11705,7 @@ class AlertManagerPanel extends HTMLElement {
     this._configuredControls = new WeakSet();
     this.shadowRoot.addEventListener("click", (event) => this._handleClick(event));
     this.shadowRoot.addEventListener("keydown", (event) => this._handleKeydown(event));
-    this.shadowRoot.addEventListener("pointerdown", (event) => this._startRuleEditorResize(event));
+    this.shadowRoot.addEventListener("pointerdown", (event) => handleDrawerPointerDown.call(this, event), true);
     this.shadowRoot.addEventListener("dblclick", (event) => this._resetRuleEditorWidth(event));
     this.shadowRoot.addEventListener("submit", (event) => this._handleSubmit(event));
     this.shadowRoot.addEventListener("input", (event) => this._handleInput(event));
@@ -11608,7 +11796,7 @@ class AlertManagerPanel extends HTMLElement {
     this._handledDashboardDeepLink = null;
     this._stopRuleEditorResize();
     this._cancelMoreInfoScrollRestore();
-    this._closeAlertDetailsDialog();
+    this._closeAlertDetailsDialog(); this._dismissConfirmation?.();
   }
   _tabs = panelTabs;
 
@@ -11616,7 +11804,7 @@ class AlertManagerPanel extends HTMLElement {
   _render() {
     if (!this.shadowRoot) return;
     disconnectMobileTableLayout.call(this);
-    this._closeAlertDetailsDialog();
+    this._closeAlertDetailsDialog(); this._dismissConfirmation?.();
     if (showTranslationBootstrap.call(this)) return;
     const currentTablePage = this.shadowRoot.querySelector?.("[data-alert-table-page]");
     if (currentTablePage) {
@@ -11777,7 +11965,7 @@ class AlertManagerPanel extends HTMLElement {
   }
 
   _hydrateSelectors() {
-    hydrateDurationFields(this.shadowRoot, this);
+    syncSideDrawer.call(this); hydrateDurationFields(this.shadowRoot, this);
     this.shadowRoot.querySelectorAll("ha-icon-button[aria-label]").forEach((button) => {
       button.label = button.getAttribute("aria-label");
     });
@@ -11865,7 +12053,7 @@ class AlertManagerPanel extends HTMLElement {
     const button = event.target.closest("[data-action]");
     if (!button) return;
     const action = button.dataset.action;
-    if (!canUsePanelAction(this._readOnly, action, button.dataset.tab)) return;
+    if (!canUsePanelAction(this._readOnly, action, button.dataset.tab) || !prepareDrawerClick.call(this, button)) return;
     if (SIDE_DRAWER_OPEN_ACTIONS.has(action)
       && ["settings", "automatic"].includes(this._configurationDrawer?.kind)
       && this._configurationDrawer.mode === "yaml") {
@@ -11914,6 +12102,7 @@ class AlertManagerPanel extends HTMLElement {
   }
 
   _handleKeydown(event) {
+    if (dismissDrawerOnEscape.call(this, event)) return;
     if (event.target?.id === "ignored-reference-input" && ["Enter", ","].includes(event.key)) {
       event.preventDefault();
       if (this._commitIgnoredReferenceInput()) {

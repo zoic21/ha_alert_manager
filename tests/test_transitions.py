@@ -7,10 +7,17 @@ import pytest
 from homeassistant.core import Event
 from homeassistant.util import dt as dt_util
 
-from custom_components.alert_manager.const import EVENT_ALERT_STARTED
+from custom_components.alert_manager.const import (
+    EVENT_ALERT_RESOLVED,
+    EVENT_ALERT_STARTED,
+)
 from custom_components.alert_manager.manager import AlertManager
 from custom_components.alert_manager.models import AlertRecord, AlertStatus, Rule
-from custom_components.alert_manager.yaml_io import dump_rule_yaml, parse_rule_yaml
+from custom_components.alert_manager.yaml_io import (
+    dump_config_yaml,
+    dump_rule_yaml,
+    parse_rule_yaml,
+)
 
 
 def run(coro):
@@ -502,3 +509,47 @@ def test_transition_resolution_comparison(
     assert len(manager.history) == 1
     restored = parse_rule_yaml(dump_rule_yaml(Rule.from_dict(rule)))
     assert restored.resolve_condition == {"operator": operator, "value": value}
+
+
+def test_delete_transition_while_paused_discards_episode(hass, entry):
+    manager, key, rule = setup(hass, entry, auto_resolve=86400)
+    edge(manager, hass, "B")
+    assert manager.records[key].status is AlertStatus.ACTIVE
+    run(manager.async_set_monitoring(False))
+    run(manager.async_delete_rule(rule["id"]))
+    assert key not in hass.stores["alert_manager"]["alerts"]
+    run(manager.async_set_monitoring(True))
+    assert key not in manager.records
+    assert not manager.history
+    assert not any(name == EVENT_ALERT_RESOLVED for name, _ in hass.bus.fired)
+
+
+@pytest.mark.parametrize("operation", ["pause", "import"])
+@pytest.mark.parametrize("mode", ["state", "condition", "duration"])
+def test_temporary_acknowledgement_keeps_deadline_after_rebuild(
+    hass, entry, set_now, operation, mode
+):
+    options = {}
+    if mode == "condition":
+        options["resolve_condition"] = {"operator": "equals", "value": "C"}
+    manager, key, _ = setup(hass, entry, resolve_mode=mode, auto_resolve=600, **options)
+    edge(manager, hass, "B")
+    run(manager.async_set_acknowledgements([key], True, "Test", duration=60))
+    deadline = manager.records[key].acknowledged_until
+    if operation == "pause":
+        run(manager.async_set_monitoring(False))
+        set_now(deadline + timedelta(seconds=1))
+        run(manager.async_set_monitoring(True))
+    else:
+        run(manager.async_import_config(dump_config_yaml(manager.get_config())))
+        set_now(deadline)
+
+    async def expire_ack():
+        timer = hass.timers[-1]
+        assert timer["point"] == deadline
+        timer["action"](dt_util.now())
+        await asyncio.sleep(0)
+
+    run(expire_ack())
+    assert not manager.records[key].acknowledged
+    assert manager.records[key].status is AlertStatus.ACTIVE

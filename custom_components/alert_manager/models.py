@@ -6,6 +6,7 @@ import hashlib
 import json
 import math
 from collections.abc import Mapping, Sequence
+from copy import deepcopy
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
@@ -373,10 +374,16 @@ class AlertHistoryEntry:
 
     def as_dict(self) -> dict[str, Any]:
         """Return the exact public and persistent JSON-safe representation."""
-        result = asdict(self)
-        for key in ("detected_at", "active_at", "resolved_at", "acknowledged_at"):
-            if result[key] is not None:
-                result[key] = result[key].isoformat()
+        # Only JSON containers need detaching. Convert timestamps directly instead
+        # of deep-copying each datetime and its time zone before formatting it.
+        result = {}
+        for key in self.__dataclass_fields__:
+            value = getattr(self, key)
+            if isinstance(value, datetime):
+                value = value.isoformat()
+            elif isinstance(value, (list, dict)):
+                value = deepcopy(value)
+            result[key] = value
         return result
 
 

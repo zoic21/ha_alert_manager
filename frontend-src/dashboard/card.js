@@ -1,12 +1,18 @@
 import "./frontend-ready.js";
 import { navigate } from "../utils/navigation.js";
 import { connectDashboard } from "../api/dashboard.js";
+import { AUTOMATIC_ALERT_APPEARANCE } from "../utils/constants.js";
 import { esc } from "../utils/escaping.js";
 import { conditionText, date, durationText, entityDisplayName } from "../utils/formatting.js";
 import { DASHBOARD_MOBILE_QUERY, dashboardStyles } from "../styles/dashboard-styles.js";
 import { dashboardText } from "./translations.js";
-import { DASHBOARD_ICONS, dashboardGroups, dashboardName, dashboardTarget } from "./groups.js";
+import { dashboardGroups, dashboardName, dashboardTarget } from "./groups.js";
 import { AlertManagerCardEditor, dashboardIconColor, validateDashboardConfig } from "./editor.js";
+
+const dashboardOtherIcons = Object.freeze({
+  coherence: "mdi:check-network-outline",
+  rule: "mdi:format-list-checks",
+});
 
 export class AlertManagerCard extends HTMLElement {
   // HA must keep the hidden card connected so a new alert can make it visible.
@@ -95,11 +101,14 @@ export class AlertManagerCard extends HTMLElement {
   _typeName(type) {
     return this._t(type === "rule" ? "dashboard.custom_rules"
       : type === "coherence" ? "coherence.title"
-        : Object.hasOwn(DASHBOARD_ICONS, type) ? `packs.${type}.name` : "dashboard.alert");
+        : Object.hasOwn(AUTOMATIC_ALERT_APPEARANCE, type) ? `packs.${type}.name` : "dashboard.alert");
   }
   _icon(type, label = this._typeName(type)) {
     const name = esc(label);
-    return `<ha-icon class="alert-icon" icon="${Object.hasOwn(DASHBOARD_ICONS, type) ? DASHBOARD_ICONS[type] : "mdi:alert-circle-outline"}" role="img" aria-label="${name}" title="${name}"></ha-icon>`;
+    const appearance = Object.hasOwn(AUTOMATIC_ALERT_APPEARANCE, type) ? AUTOMATIC_ALERT_APPEARANCE[type] : null;
+    const icon = appearance?.icon ?? (Object.hasOwn(dashboardOtherIcons, type) ? dashboardOtherIcons[type] : "mdi:alert-circle-outline");
+    const automaticType = appearance ? ` data-alert-type="${type}"` : "";
+    return `<ha-icon class="alert-icon" icon="${icon}"${automaticType} role="img" aria-label="${name}" title="${name}"></ha-icon>`;
   }
   _tile(group) {
     const alert = group.alerts[0];
@@ -119,7 +128,10 @@ export class AlertManagerCard extends HTMLElement {
     const icon = `<div class="alert-icons${multiple ? " types" : ""}" title="${esc(group.types.map((type) => this._typeName(type)).join(" · "))}">
       ${multiple ? group.types.map((type) => this._icon(type)).join("") : this._icon(alert.type)}
       ${multiple ? `<span class="alert-count" aria-hidden="true">${group.alerts.length}</span>` : ""}</div>`;
-    return `<ha-card class="alert-tile" data-grouped="${multiple}"><a class="tile alert-link" data-key="${esc(group.key)}" href="${esc(this._sample ? "/alert-manager/overview" : dashboardTarget(group, this._config))}">
+    const type = group.types[0];
+    const automaticType = group.types.length === 1 && Object.hasOwn(AUTOMATIC_ALERT_APPEARANCE, type)
+      ? ` data-alert-type="${type}"` : "";
+    return `<ha-card class="alert-tile" data-grouped="${multiple}"${automaticType}><a class="tile alert-link" data-key="${esc(group.key)}" href="${esc(this._sample ? "/alert-manager/overview" : dashboardTarget(group, this._config))}">
       <ha-ripple></ha-ripple>
       ${icon}
       <div class="content alert-content"><div class="name alert-title" title="${esc(fullName)}">${esc(name)}</div>
@@ -171,7 +183,8 @@ export class AlertManagerCard extends HTMLElement {
       ${status === "unavailable" ? `<ha-button appearance="plain" data-retry><ha-icon slot="start" icon="mdi:refresh" aria-hidden="true"></ha-icon>${esc(this._t("dashboard.retry"))}</ha-button>` : ""}</div></ha-card>`;
     const alignment = this._config.alignment ?? "left";
     const color = dashboardIconColor(this._config.icon_color);
-    const markup = `<style>${dashboardStyles}</style><div class="dashboard" data-alignment="${alignment}" style="--alert-icon-color: ${esc(color)}">${content}</div>`;
+    const automaticColors = this._config.icon_color === undefined ? " data-automatic-colors" : "";
+    const markup = `<style>${dashboardStyles}</style><div class="dashboard" data-alignment="${alignment}" style="--alert-icon-color: ${esc(color)}"${automaticColors}>${content}</div>`;
     const alertStyles = this._config.alert_styles ?? "";
     if (markup === this._markup && alertStyles === this._alertStyles.textContent) {
       // Locale settings can change without changing the surrounding markup.

@@ -94,6 +94,7 @@ class AlertManager(
             ),
             self.notifications,
             self._async_record_notification,
+            event_data=self._event_data,
             statistics=self.statistics,
             reminders_ready=lambda: (
                 self._runtime_phase is RuntimePhase.RUNNING
@@ -163,6 +164,7 @@ class AlertManager(
         self._template_rate_limit_until: dict[DependencyKey, datetime] = {}
         self._template_rate_limit_timers: dict[DependencyKey, Callable[[], None]] = {}
         self._queued_evaluation_entities: set[str] = set()
+        self._interrupted_pending: set[str] = set()
         self._queued_evaluation_collect_occurrences = False
         self._queued_expired_alert_ids: set[str] = set()
         self._queued_public_refresh = False
@@ -255,7 +257,8 @@ class AlertManager(
                 migrated = True
         self._unverified_restored_alert_ids = set(records)
         self._rebuild_record_index()
-        self.history = history
+        # Legacy entries may also contain trace text in the statistics grouping name.
+        self.history = [self._shared_details(item) for item in history]
         if self._trim_history():
             history_migrated = True
         if self._remove_own_rule_sources():

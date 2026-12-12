@@ -274,7 +274,7 @@ def test_live_labels_and_resolution_snapshot(hass, entry, duration):
     hass.states.set("sensor.test", "off")
     run(manager.async_evaluate_entity("sensor.test"))
     assert key not in manager.records
-    saved = manager.history_snapshot()["events"][0]
+    saved = run(manager.async_history_snapshot())["events"][0]
     assert hass.stores[HISTORY_STORAGE_KEY]["events"][0] == saved
     entity.labels.clear()
     hass.label_registry.labels["entity"].name = "Renamed"

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
+from collections.abc import Iterable
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -14,8 +15,11 @@ from typing import Any
 from uuid import uuid4
 
 from homeassistant.core import HomeAssistant, valid_entity_id
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
+from homeassistant.util.file import WriteError
+from homeassistant.util.json import SerializationError
 
 from .config_defaults import DEFAULT_CONFIG
 from .const import (
@@ -46,6 +50,8 @@ from .yaml_io import parse_config_yaml
 
 _LOGGER = logging.getLogger(__name__)
 
+# Avoid an extra thread handoff for a handful of resolved occurrences.
+_HISTORY_EXECUTOR_THRESHOLD = 32
 _DISK_USAGE_CACHE_SECONDS = 300
 _DISK_USAGE_STORAGE_KEYS = (
     STORAGE_KEY,
@@ -95,11 +101,27 @@ def _is_valid_rename(item: Any) -> bool:
         return False
 
 
+class StorageWriteError(HomeAssistantError):
+    """A native store write failed before the snapshot became durable."""
+
+
+class _CheckedStore(Store[dict[str, Any]]):
+    """Keep HA's locking, executor, atomic writes and deferred shutdown saves."""
+
+    async def _async_write_data(self, data: dict[str, Any]) -> None:
+        # Store._async_handle_write_data logs and swallows these two errors.
+        # Translate them at the write boundary so callers can roll back or retry.
+        try:
+            await super()._async_write_data(data)
+        except (WriteError, SerializationError) as err:
+            raise StorageWriteError(f"Unable to save {self.key}") from err
+
+
 class EntityRenameHistoryStorage:
     """Keep a bounded entity-ID history independently of alert configuration."""
 
     def __init__(self, hass: HomeAssistant) -> None:
-        self._store = Store[dict[str, Any]](
+        self._store = _CheckedStore(
             hass,
             1,
             ENTITY_RENAME_STORAGE_KEY,
@@ -183,7 +205,7 @@ class StorageDurabilitySnapshot:
         )
 
 
-class AlertManagerStore(Store[dict[str, Any]]):
+class AlertManagerStore(_CheckedStore):
     """Store with an explicit migration entry point for future schemas."""
 
     async def _async_migrate_func(
@@ -475,7 +497,7 @@ class AlertManagerConfigBackupStorage:
     def __init__(self, hass: HomeAssistant) -> None:
         """Initialize an independent atomic backup store."""
         self._hass = hass
-        self._store = Store[dict[str, Any]](
+        self._store = _CheckedStore(
             hass,
             CONFIG_BACKUP_STORAGE_VERSION,
             CONFIG_BACKUP_STORAGE_KEY,
@@ -624,7 +646,8 @@ class AlertManagerHistoryStorage:
 
     def __init__(self, hass: HomeAssistant) -> None:
         """Initialize the dedicated atomic history store."""
-        self._store = Store(
+        self._hass = hass
+        self._store = _CheckedStore(
             hass,
             HISTORY_STORAGE_VERSION,
             HISTORY_STORAGE_KEY,
@@ -640,10 +663,18 @@ class AlertManagerHistoryStorage:
         if not isinstance(raw, dict) or not isinstance(raw.get("events"), list):
             _LOGGER.warning("Ignoring invalid persisted alert history")
             return [], True
+        events = raw["events"]
+        if len(events) >= _HISTORY_EXECUTOR_THRESHOLD:
+            return await self._hass.async_add_executor_job(self._decode, events)
+        return self._decode(events)
+
+    @staticmethod
+    def _decode(events: list[Any]) -> tuple[list[AlertHistoryEntry], bool]:
+        """Validate and order the detached data returned by the native store."""
         entries: list[AlertHistoryEntry] = []
         changed = False
         seen: set[str] = set()
-        for raw_entry in raw["events"]:
+        for raw_entry in events:
             if isinstance(raw_entry, dict) and raw_entry.get("source") == "none":
                 raw_entry = {**raw_entry, "source": "jinja"}
                 changed = True
@@ -663,14 +694,25 @@ class AlertManagerHistoryStorage:
             changed = True
         return sorted_entries, changed
 
+    async def async_serialize(
+        self, entries: tuple[AlertHistoryEntry, ...]
+    ) -> list[dict[str, Any]]:
+        """Prepare the same stable snapshot for WebSocket responses and storage."""
+        if len(entries) >= _HISTORY_EXECUTOR_THRESHOLD:
+            return await self._hass.async_add_executor_job(_serialize_history, entries)
+        return _serialize_history(entries)
+
     async def async_save(self, entries: list[AlertHistoryEntry]) -> None:
         """Atomically save only the bounded historical event collection."""
-        await self._store.async_save(
-            {"events": [entry.as_dict() for entry in sort_history(entries)]}
-        )
+        events = await self.async_serialize(tuple(entries))
+        await self._store.async_save({"events": events})
 
 
-def sort_history(entries: list[AlertHistoryEntry]) -> list[AlertHistoryEntry]:
+def _serialize_history(entries: tuple[AlertHistoryEntry, ...]) -> list[dict[str, Any]]:
+    return [entry.as_dict() for entry in sort_history(entries)]
+
+
+def sort_history(entries: Iterable[AlertHistoryEntry]) -> list[AlertHistoryEntry]:
     """Sort newest first with stable deterministic timestamp tie breakers."""
     ordered = sorted(
         entries,

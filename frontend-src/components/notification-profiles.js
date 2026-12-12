@@ -1,5 +1,6 @@
 import { durationFieldValue, renderDurationControl } from "./duration-field.js";
-import { hydrateConfigurationSorting, renderConfigurationDrawer, renderConfigurationRemove } from "./configuration-drawer.js";
+import { hydrateConfigurationSorting, notificationProfileHasChanges, renderConfigurationDrawer, renderConfigurationRemove } from "./configuration-drawer.js";
+import { confirmDiscard } from "./confirmation-dialog.js";
 import {
   MAX_DURATION_SECONDS,
   MDI_PLUS,
@@ -388,14 +389,14 @@ async function saveNotificationProfiles(panel, candidateProfiles, savedDraft = f
   }
 }
 
-function openNotificationProfile(panel, profile = null) {
+async function openNotificationProfile(panel, profile = null) {
   if (panel._notificationProfileDraft
     && panel._notificationProfileId === (profile?.id ?? null)) {
     panel._configurationDrawer = { kind: "notification" };
     panel._refreshSettingsConfigurationDrawer();
     return;
   }
-  if (!confirmNotificationDiscard(panel)) return;
+  if (!await confirmNotificationDiscard(panel)) return;
   setNotificationProfileDraft(panel,
     profile ? cloneNotificationProfile(profile) : newNotificationProfileDraft(),
     profile?.id ?? null,
@@ -444,17 +445,13 @@ function notificationCopyName(panel, sourceName) {
 
 function confirmNotificationDiscard(panel) {
   captureNotificationProfileDraft(panel);
-  return !panel._notificationProfileDraft
-    || (JSON.stringify(panel._notificationProfileDraft) === panel._notificationProfileOriginal
-      && (panel._notificationEditorMode !== "yaml"
-        || panel._notificationYaml === panel._notificationYamlOriginal))
-    || window.confirm(panel._t("notifications.discard_confirm"));
+  return !notificationProfileHasChanges(panel) || confirmDiscard(panel, "notifications.discard_confirm");
 }
 
 export async function handleNotificationProfileAction(action, button) {
   if (action === "new-notification-profile") {
     this._ensureSettingsDraft();
-    openNotificationProfile(this);
+    await openNotificationProfile(this);
     return true;
   }
   if (action === "edit-notification-profile") {
@@ -462,7 +459,7 @@ export async function handleNotificationProfileAction(action, button) {
     const profile = this._settingsDraft.notification_profiles.find(
       (item) => item.id === button.dataset.profileId,
     );
-    if (profile) openNotificationProfile(this, profile);
+    if (profile) await openNotificationProfile(this, profile);
     return true;
   }
   if (action === "duplicate-notification-profile") {
@@ -513,9 +510,11 @@ export async function handleNotificationProfileAction(action, button) {
     const profile = this._settingsDraft.notification_profiles.find(
       (item) => item.id === button.dataset.profileId,
     );
-    if (!profile || !window.confirm(
-      this._t("notifications.delete_confirm", { name: profile.name }),
-    )) return true;
+    if (!profile || !await this._confirmAction({
+      title: this._t("notifications.delete_confirm", { name: profile.name }),
+      message: this._t("confirmations.delete_detail"),
+      action: this._t("buttons.delete"),
+    })) return true;
     await saveNotificationProfiles(
       this,
       this._settingsDraft.notification_profiles.filter(
@@ -567,7 +566,7 @@ export async function handleNotificationProfileAction(action, button) {
     action === "close-configuration-drawer"
     && this._configurationDrawer?.kind === "notification"
   ) {
-    if (!confirmNotificationDiscard(this)) return true;
+    if (this._busy || !await confirmNotificationDiscard(this)) return true;
     this._configurationDrawer = null;
     this._notificationProfileDraft = null;
     this._notificationProfileId = null;

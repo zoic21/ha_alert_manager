@@ -20,6 +20,8 @@ Open **Configuration → Automatic monitoring** to enable and configure the pack
 | Automation and script errors | An execution finishes with an error; a successfully completed execution resolves the alert. |
 | Flapping / instability | The same anomaly recurs within a detection window. |
 
+Shared alerts, history, events and notifications identify the failed automation or script and show a generic error message. Administrators can inspect the detailed error in the original Home Assistant trace. This also applies to instability alerts triggered by repeated failures.
+
 ### Delays, exclusions and overrides
 
 Each pack has a **Configure** drawer for defaults, labels and device/entity exceptions. Delay and pack parameters inherit independently: **entity → device → pack**. Clearing a numeric override restores inheritance; an explicit zero delay is immediate. The **Monitor** switch is on by default.

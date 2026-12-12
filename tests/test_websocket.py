@@ -945,7 +945,7 @@ def test_authenticated_users_can_read_alerts_and_history_only(
         == "sensor.renamed_alert_count"
     )
     assert "entity_ids" not in manager.public_snapshot()
-    assert connection.results[1][1] == manager.history_snapshot()
+    assert connection.results[1][1] == asyncio.run(manager.async_history_snapshot())
     assert "statistics" in connection.results[2][1]
     assert all("rules" not in payload for _, payload in connection.results)
 

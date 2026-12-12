@@ -1335,3 +1335,345 @@ def test_registry_entity_targets_and_broad_fallback(
         assert "unavailable:sensor.target" in manager.records
 
     run(scenario())
+
+
+def test_delete_rule_while_paused_does_not_resolve_on_resume(hass, entry):
+    hass.states.set("sensor.source", "on")
+    manager = make_manager(hass, entry)
+    rule = run(manager.async_create_rule(_rule(duration=0)))
+    key = f"rule:{rule['id']}:sensor.source"
+    assert manager.records[key].status is AlertStatus.ACTIVE
+    run(manager.async_set_monitoring(False))
+    run(manager.async_delete_rule(rule["id"]))
+    assert key not in hass.stores["alert_manager"]["alerts"]
+    run(manager.async_set_monitoring(True))
+    assert key not in manager.records
+    assert not manager.history
+    assert not any(name == EVENT_ALERT_RESOLVED for name, _ in hass.bus.fired)
+
+
+@pytest.mark.parametrize("attribute", [None, "data.power"])
+@pytest.mark.parametrize("intermediate", ["0", "21", "unavailable", "unknown"])
+def test_batched_values_only_restart_interrupted_delays(
+    hass, entry, set_now, attribute, intermediate
+):
+    def reading(value):
+        if attribute and value not in ("unknown", "unavailable"):
+            return hass.states.set("sensor.source", "on", {"data": {"power": value}})
+        return hass.states.set("sensor.source", value)
+
+    async def scenario():
+        old = reading("20")
+        manager = AlertManager(hass, entry)
+        await manager.async_setup()
+
+        async def threshold(limit):
+            rule = await manager.async_create_rule(
+                _rule(
+                    source="value",
+                    attribute=attribute,
+                    duration=60,
+                    operator="above",
+                    value=limit,
+                )
+            )
+            return f"rule:{rule['id']}:sensor.source"
+
+        key = await threshold(10)
+        other = await threshold(-1)
+        original = manager.records[key]
+        start = original.detected_at
+        before = hass.store_save_count
+        set_now(start + timedelta(seconds=59))
+        for value in (intermediate, "22"):
+            new = reading(value)
+            manager._state_changed(_state_event("sensor.source", old, new))
+            old = new
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        record = manager.records[key]
+        uninterrupted = intermediate == "21"
+        assert (record is original) == uninterrupted
+        assert record.due_at == start + timedelta(seconds=60 if uninterrupted else 119)
+        assert hass.store_save_count <= before + 1
+        assert not manager.history
+        assert not manager._interrupted_pending
+        set_now(original.due_at)
+        await manager.async_evaluate_entity("sensor.source")
+        assert (record.status is AlertStatus.ACTIVE) == uninterrupted
+        assert (manager.records[other].status is AlertStatus.ACTIVE) == (
+            intermediate in ("0", "21")
+        )
+        set_now(record.due_at)
+        await manager.async_evaluate_entity("sensor.source")
+        assert record.status is AlertStatus.ACTIVE
+        assert not manager.history
+
+    run(scenario())
+
+
+@pytest.mark.parametrize(
+    "gap", ["unknown", "unavailable", "removed", "missing_attribute", "invalid"]
+)
+@pytest.mark.parametrize("new_cycle", [True, False])
+def test_variation_window_during_measurement_gap(hass, entry, gap, new_cycle):
+    async def scenario():
+        source = "sensor.source"
+        guard = "binary_sensor.guard"
+        hass.states.set(source, "on", {"data": {"power": "10"}})
+        hass.states.set(guard, "on")
+        manager = AlertManager(hass, entry)
+        await manager.async_setup()
+        rule = await manager.async_create_rule(
+            _rule(
+                source="value_variation",
+                attribute="data.power",
+                operator="above",
+                value=5,
+                duration=0,
+                condition_template="{{ is_state('binary_sensor.guard', 'on') }}",
+            )
+        )
+        key = f"{rule['id']}:{source}"
+
+        async def change(entity_id, value, attrs=None):
+            old = hass.states.get(entity_id)
+            if value is None:
+                hass.states.data.pop(entity_id)
+                new = None
+            else:
+                new = hass.states.set(entity_id, value, attrs)
+            manager._state_changed(_state_event(entity_id, old, new))
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+
+        if gap == "removed":
+            await change(source, None)
+        elif gap == "missing_attribute":
+            await change(source, "on")
+        elif gap == "invalid":
+            await change(source, "on", {"data": {"power": "invalid"}})
+        else:
+            await change(source, gap, {"data": {"power": "10"}})
+        assert manager._variation_baselines[key] == 10
+        if new_cycle:
+            await change(guard, "off")
+            assert key not in manager._variation_baselines
+            assert key not in hass.stores["alert_manager"].get(
+                "variation_baselines", {}
+            )
+            await change(guard, "on")
+            assert key not in manager._variation_baselines
+        await change(source, "on", {"data": {"power": "20"}})
+        assert manager._variation_baselines[key] == (20 if new_cycle else 10)
+        assert (f"rule:{key}" in manager.records) == (not new_cycle)
+
+    run(scenario())
+
+
+def test_unrelated_overrides_skip_resolution_on_events_and_full_scans(
+    hass, entry, registry_entry, device_entry, monkeypatch
+):
+    """No inheritance work is needed for sensors without matching overrides."""
+    source = "sensor.power"
+    registry_entry(hass, source, device_id=device_entry(hass).id)
+    old = hass.states.set(source, "409")
+    manager = make_manager(hass, entry)
+    resolve = Mock(wraps=manager_runtime.resolve_settings)
+    monkeypatch.setattr(manager_runtime, "resolve_settings", resolve)
+    manager._state_changed(_state_event(source, old, hass.states.set(source, "410")))
+    resolve.assert_not_called()
+    pack = {
+        "device_overrides": {"b" * 32: {"delay": 120}},
+        "entity_overrides": {"sensor.other": {"enabled": False}},
+    }
+    run(manager.async_update_config({"automatic": {"unavailable": pack}}))
+    old = hass.states.get(source)
+    manager._state_changed(_state_event(source, old, hass.states.set(source, "411")))
+    run(manager.async_evaluate_all())
+    resolve.assert_not_called()
+    assert not manager._queued_evaluation_entities
+
+
+def test_pack_settings_follow_current_parent_and_entity_exceptions(
+    hass, entry, registry_entry, device_entry
+):
+    """A device reassignment must not reuse settings from its previous parent."""
+    source = "sensor.power"
+    child = device_entry(hass)
+    parent = device_entry(hass, device_id="b" * 32)
+    registry_entry(hass, source, device_id=child.id)
+    manager = make_manager(hass, entry)
+    pack = {"delay": 900, "device_overrides": {parent.id: {"delay": 300}}}
+    run(manager.async_update_config({"automatic": {"unavailable": pack}}))
+    assert manager._pack_settings("unavailable", source)["delay"] == 900
+    child.parent_device_id = parent.id
+    assert manager._pack_settings("unavailable", source)["delay"] == 300
+    run(
+        manager.async_update_config(
+            {"automatic": {"unavailable": {"entity_overrides": {source: {"delay": 0}}}}}
+        )
+    )
+    assert manager._pack_settings("unavailable", source)["delay"] == 0
+    assert not manager._pack_settings("flapping", source, source_id="missing")[
+        "enabled"
+    ]
+
+
+def test_disabled_rule_skips_events_and_scans_but_retains_edits_and_renames(
+    hass, entry, monkeypatch
+):
+    """Inactive custom sources stay editable without participating in detection."""
+
+    async def scenario():
+        old = hass.states.set("sensor.source", "10")
+        manager = AlertManager(hass, entry)
+        await manager.async_setup()
+        await manager.async_update_config(
+            {"automatic": {"unavailable": {"enabled": False}}}
+        )
+        rule = await manager.async_create_rule(
+            _rule(enabled=False, operator="above", value=5, duration=0)
+        )
+        await manager.async_update_rule(rule["id"], {"label_ids": ["power"]})
+        assert manager._tracked_count() == 0
+        new = hass.states.set("sensor.source", "11")
+        with monkeypatch.context() as patch:
+            evaluate = Mock(wraps=manager.async_evaluate_entity)
+            patch.setattr(manager, "async_evaluate_entity", evaluate)
+            manager._state_changed(_state_event("sensor.source", old, new))
+            assert not manager._queued_evaluation_entities
+            await manager._async_periodic_check(new.last_updated)
+            await manager.async_evaluate_all()
+            evaluate.assert_not_called()
+        hass.states.data.pop("sensor.source")
+        hass.states.set("sensor.renamed", "11")
+        manager._pending_entity_renames["sensor.source"] = "sensor.renamed"
+        assert manager._apply_pending_entity_renames()
+        [stored] = manager.get_config()["rules"]
+        assert stored["entity_ids"] == ["sensor.renamed"]
+        assert not stored["enabled"]
+        await manager.async_update_rule(rule["id"], {"enabled": True})
+        assert manager._tracked_count() == 1
+        key = f"rule:{rule['id']}:sensor.renamed"
+        assert manager.records[key].details.labels == ["power"]
+        await manager.async_update_rule(rule["id"], {"enabled": False})
+        assert key not in manager.records
+        assert manager._tracked_count() == 0
+
+    run(scenario())
+
+
+def test_disabled_rule_does_not_hide_enabled_rule_or_automatic_pack(hass, entry):
+    async def scenario():
+        old = hass.states.set("sensor.source", "off")
+        manager = AlertManager(hass, entry)
+        await manager.async_setup()
+        disabled = await manager.async_create_rule(_rule(enabled=False))
+        enabled = await manager.async_create_rule(_rule(duration=0))
+        assert manager._tracked_count() == 2
+        on = hass.states.set("sensor.source", "on")
+        manager._state_changed(_state_event("sensor.source", old, on))
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        assert f"rule:{enabled['id']}:sensor.source" in manager.records
+        assert f"rule:{disabled['id']}:sensor.source" not in manager.records
+        await manager.async_update_rule(enabled["id"], {"enabled": False})
+        assert manager._tracked_count() == 1
+        unavailable = hass.states.set("sensor.source", "unavailable")
+        manager._state_changed(_state_event("sensor.source", on, unavailable))
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        assert "unavailable:sensor.source" in manager.records
+
+    run(scenario())
+
+
+def test_excluded_update_skips_scans_until_another_pack_applies(
+    hass, entry, monkeypatch
+):
+    """Effective monitoring is the union of enabled packs after exceptions."""
+
+    async def scenario():
+        source = "update.test"
+        old = hass.states.set(source, "off")
+        manager = AlertManager(hass, entry)
+        await manager.async_setup()
+        packs = {pack.id: {"enabled": pack.id == "update_available"} for pack in PACKS}
+        packs["update_available"]["entity_overrides"] = {source: {"enabled": False}}
+        await manager.async_update_config({"automatic": packs})
+        assert manager.public_snapshot()["tracked_count"] == 0
+        new = hass.states.set(source, "on")
+        manager._state_changed(_state_event(source, old, new))
+        assert not manager._queued_evaluation_entities
+        with monkeypatch.context() as patch:
+            evaluate = Mock(wraps=manager.async_evaluate_entity)
+            patch.setattr(manager, "async_evaluate_entity", evaluate)
+            await manager._async_periodic_check(new.last_updated)
+            await manager.async_evaluate_all()
+            evaluate.assert_not_called()
+        await manager.async_update_config(
+            {"automatic": {"unavailable": {"enabled": True}}}
+        )
+        assert manager.public_snapshot()["tracked_count"] == 1
+        assert not manager.records
+        unavailable = hass.states.set(source, "unavailable")
+        manager._state_changed(_state_event(source, new, unavailable))
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        assert f"unavailable:{source}" in manager.records
+
+    run(scenario())
+
+
+def test_effective_parent_exclusion_and_dynamic_battery_tracking(
+    hass, entry, registry_entry, device_entry
+):
+    """Changes of device class must consider the actual enabled pack per entity."""
+
+    async def scenario():
+        source = "sensor.power"
+        child = device_entry(hass)
+        parent = device_entry(hass, device_id="b" * 32)
+        child.parent_device_id = parent.id
+        registry_entry(hass, source, device_id=child.id)
+        old = hass.states.set(source, "60")
+        manager = AlertManager(hass, entry)
+        await manager.async_setup()
+        await manager.async_update_config(
+            {
+                "automatic": {
+                    "unavailable": {
+                        "device_overrides": {parent.id: {"enabled": False}},
+                        "entity_overrides": {source: {"enabled": True}},
+                    }
+                }
+            }
+        )
+        assert source not in manager._automatic_tracked_entities
+        battery = hass.states.set(source, "60", {"device_class": "battery"})
+        manager._state_changed(_state_event(source, old, battery))
+        assert source in manager._automatic_tracked_entities
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        assert manager.public_snapshot()["tracked_count"] == 1
+        sensor = hass.states.set(source, "60")
+        manager._state_changed(_state_event(source, battery, sensor))
+        assert source not in manager._automatic_tracked_entities
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        assert manager.public_snapshot()["tracked_count"] == 0
+
+    run(scenario())
+
+
+def test_event_checks_one_matching_override_once(hass, entry, monkeypatch):
+    source = "sensor.power"
+    old = hass.states.set(source, "409")
+    manager = make_manager(hass, entry)
+    run(manager.async_update_config(automatic_settings(delays={source: 120})))
+    resolve = Mock(wraps=manager_runtime.resolve_settings)
+    monkeypatch.setattr(manager_runtime, "resolve_settings", resolve)
+    manager._state_changed(_state_event(source, old, hass.states.set(source, "410")))
+    assert resolve.call_count == 1
+    assert not manager._queued_evaluation_entities
