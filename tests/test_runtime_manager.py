@@ -1587,3 +1587,93 @@ def test_disabled_rule_does_not_hide_enabled_rule_or_automatic_pack(hass, entry)
         assert "unavailable:sensor.source" in manager.records
 
     run(scenario())
+
+
+def test_excluded_update_skips_scans_until_another_pack_applies(
+    hass, entry, monkeypatch
+):
+    """Effective monitoring is the union of enabled packs after exceptions."""
+
+    async def scenario():
+        source = "update.test"
+        old = hass.states.set(source, "off")
+        manager = AlertManager(hass, entry)
+        await manager.async_setup()
+        packs = {pack.id: {"enabled": pack.id == "update_available"} for pack in PACKS}
+        packs["update_available"]["entity_overrides"] = {source: {"enabled": False}}
+        await manager.async_update_config({"automatic": packs})
+        assert manager.public_snapshot()["tracked_count"] == 0
+        new = hass.states.set(source, "on")
+        manager._state_changed(_state_event(source, old, new))
+        assert not manager._queued_evaluation_entities
+        with monkeypatch.context() as patch:
+            evaluate = Mock(wraps=manager.async_evaluate_entity)
+            patch.setattr(manager, "async_evaluate_entity", evaluate)
+            await manager._async_periodic_check(new.last_updated)
+            await manager.async_evaluate_all()
+            evaluate.assert_not_called()
+        await manager.async_update_config(
+            {"automatic": {"unavailable": {"enabled": True}}}
+        )
+        assert manager.public_snapshot()["tracked_count"] == 1
+        assert not manager.records
+        unavailable = hass.states.set(source, "unavailable")
+        manager._state_changed(_state_event(source, new, unavailable))
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        assert f"unavailable:{source}" in manager.records
+
+    run(scenario())
+
+
+def test_effective_parent_exclusion_and_dynamic_battery_tracking(
+    hass, entry, registry_entry, device_entry
+):
+    """Changes of device class must consider the actual enabled pack per entity."""
+
+    async def scenario():
+        source = "sensor.power"
+        child = device_entry(hass)
+        parent = device_entry(hass, device_id="b" * 32)
+        child.parent_device_id = parent.id
+        registry_entry(hass, source, device_id=child.id)
+        old = hass.states.set(source, "60")
+        manager = AlertManager(hass, entry)
+        await manager.async_setup()
+        await manager.async_update_config(
+            {
+                "automatic": {
+                    "unavailable": {
+                        "device_overrides": {parent.id: {"enabled": False}},
+                        "entity_overrides": {source: {"enabled": True}},
+                    }
+                }
+            }
+        )
+        assert source not in manager._automatic_tracked_entities
+        battery = hass.states.set(source, "60", {"device_class": "battery"})
+        manager._state_changed(_state_event(source, old, battery))
+        assert source in manager._automatic_tracked_entities
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        assert manager.public_snapshot()["tracked_count"] == 1
+        sensor = hass.states.set(source, "60")
+        manager._state_changed(_state_event(source, battery, sensor))
+        assert source not in manager._automatic_tracked_entities
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        assert manager.public_snapshot()["tracked_count"] == 0
+
+    run(scenario())
+
+
+def test_event_checks_one_matching_override_once(hass, entry, monkeypatch):
+    source = "sensor.power"
+    old = hass.states.set(source, "409")
+    manager = make_manager(hass, entry)
+    run(manager.async_update_config(automatic_settings(delays={source: 120})))
+    resolve = Mock(wraps=manager_runtime.resolve_settings)
+    monkeypatch.setattr(manager_runtime, "resolve_settings", resolve)
+    manager._state_changed(_state_event(source, old, hass.states.set(source, "410")))
+    assert resolve.call_count == 1
+    assert not manager._queued_evaluation_entities

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from time import perf_counter_ns
@@ -53,6 +53,7 @@ from .packs import (
     PackOccurrence,
     PackRecheck,
 )
+from .packs.base import AutomaticPack
 from .packs.execution_errors import PACK_ID as EXECUTION_ERRORS_PACK_ID
 from .packs.flapping import _settings as flapping_settings
 from .registry_metadata import device_area_id, device_parent_id, entity_display_name
@@ -624,8 +625,6 @@ class _RuntimeMixin:
         self._observe_transitions(
             entity_id, event.data.get("old_state"), event.data.get("new_state")
         )
-        if self._update_tracking_for_state_event(entity_id, event):
-            self._queued_public_refresh = True
 
         affected_entities = {
             dependency_key[2]
@@ -670,7 +669,7 @@ class _RuntimeMixin:
                 self._interrupted_pending.add(alert_id)
 
     def _state_event_affects_source(self, event: Event, entity_id: str) -> bool:
-        """Return whether this state transition can change source-owned output."""
+        """Update source membership and filter the event in a single pack pass."""
         if "old_state" not in event.data or "new_state" not in event.data:
             return self._is_relevant_entity_id(entity_id)
         old_state = event.data.get("old_state")
@@ -679,72 +678,42 @@ class _RuntimeMixin:
             new_state is not None and not isinstance(new_state, State)
         ):
             return self._is_relevant_entity_id(entity_id)
+        has_rule_or_record = (
+            entity_id in self._rules_by_entity
+            or entity_id in self._record_ids_by_entity
+        )
         if (
             old_state is not None
             and new_state is not None
             and old_state.state == new_state.state
             and old_state.attributes == new_state.attributes
         ):
-            return (
-                entity_id in self._rules_by_entity
-                or entity_id in self._record_ids_by_entity
-            )
-        pack_relevant = False
-        automatic_eligible = None
-        for pack in PACKS:
-            config = self._pack_settings(pack.id, entity_id)
-            if not config.get("enabled", False):
-                if pack.reset_entity_handler is not None:
-                    pack.reset_entity_handler(self.hass, entity_id)
-                continue
-            if not self._pack_is_available(pack.id):
-                continue
-            if new_state is None or not pack.applies(self.hass, new_state):
-                continue
+            return has_rule_or_record
+
+        was_tracked = entity_id in self._automatic_tracked_entities
+        applicable = relevant = False
+        eligible = None
+        for pack, config in self._applicable_pack_settings(new_state):
+            applicable = True
             # Stateful execution filters must never ingest excluded cycles.
             if pack.reset_entity_handler is not None:
-                automatic_eligible = self._is_eligible_automatic_source(entity_id)
-                if not automatic_eligible:
+                eligible = self._is_eligible_automatic_source(entity_id)
+                if not eligible:
                     pack.reset_entity_handler(self.hass, entity_id)
                     continue
-            if pack.should_evaluate is not None and not pack.should_evaluate(
+            if pack.should_evaluate is None or pack.should_evaluate(
                 self.hass, old_state, new_state, config
             ):
-                continue
-            pack_relevant = True
-        if (
-            entity_id in self._rules_by_entity
-            or entity_id in self._record_ids_by_entity
-        ):
-            return True
-        if not pack_relevant:
-            return False
-        if automatic_eligible is None:
-            automatic_eligible = self._is_eligible_automatic_source(entity_id)
-        return automatic_eligible
+                relevant = True
 
-    def _update_tracking_for_state_event(self, entity_id: str, event: Event) -> bool:
-        """Update automatic tracked membership without evaluating alert candidates."""
-        if "new_state" not in event.data:
-            return False
-        new_state = event.data.get("new_state")
-        if new_state is not None and not isinstance(new_state, State):
-            return False
-        old_state = event.data.get("old_state")
-        if (
-            isinstance(old_state, State)
-            and new_state is not None
-            and self._has_applicable_automatic_pack(old_state)
-            == self._has_applicable_automatic_pack(new_state)
-        ):
-            return False
-        was_tracked = entity_id in self._automatic_tracked_entities
-        is_tracked = new_state is not None and self._is_automatically_tracked(new_state)
-        if is_tracked:
-            self._automatic_tracked_entities.add(entity_id)
-        else:
-            self._automatic_tracked_entities.discard(entity_id)
-        return was_tracked != is_tracked
+        # A tracked sensor with an ordinary value change needs no registry checks.
+        if eligible is None and (relevant or (applicable and not was_tracked)):
+            eligible = self._is_eligible_automatic_source(entity_id)
+        tracked = applicable and eligible is not False
+        if was_tracked != tracked:
+            self._set_automatic_tracking(entity_id, tracked)
+            self._queued_public_refresh = True
+        return has_rule_or_record or (relevant and eligible is True)
 
     @callback
     def _queue_entity_evaluations(
@@ -2509,22 +2478,35 @@ class _RuntimeMixin:
         self, entity_id: str, state: State | None
     ) -> None:
         """Update one automatic tracked-source membership in constant time."""
-        if state is not None and self._is_automatically_tracked(state):
+        self._set_automatic_tracking(
+            entity_id, state is not None and self._is_automatically_tracked(state)
+        )
+
+    def _set_automatic_tracking(self, entity_id: str, tracked: bool) -> None:
+        if tracked:
             self._automatic_tracked_entities.add(entity_id)
         else:
             self._automatic_tracked_entities.discard(entity_id)
 
     def _is_automatically_tracked(self, state: State) -> bool:
         """Return whether at least one enabled automatic pack monitors a state."""
-        return self._is_eligible_automatic_source(
-            state.entity_id
-        ) and self._has_applicable_automatic_pack(state)
-
-    def _has_applicable_automatic_pack(self, state: State) -> bool:
-        """Return whether an enabled and available pack applies to a state."""
-        return any(
-            self.config["automatic"][pack.id]["enabled"]
-            and self._pack_is_available(pack.id)
-            and pack.applies(self.hass, state)
-            for pack in PACKS
+        return self._is_eligible_automatic_source(state.entity_id) and any(
+            self._applicable_pack_settings(state)
         )
+
+    def _applicable_pack_settings(
+        self, state: State | None
+    ) -> Iterator[tuple[AutomaticPack, dict[str, Any]]]:
+        """Apply effective exclusions consistently during scans and live events."""
+        if state is None:
+            return
+        for pack in PACKS:
+            if not self._pack_is_available(pack.id) or not pack.applies(
+                self.hass, state
+            ):
+                continue
+            config = self._pack_settings(pack.id, state.entity_id)
+            if config["enabled"]:
+                yield pack, config
+            elif pack.reset_entity_handler is not None:
+                pack.reset_entity_handler(self.hass, state.entity_id)
