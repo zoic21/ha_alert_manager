@@ -85,6 +85,9 @@ export function setHass(value) {
     this._language = language;
     if (!this._config) this._restorePanelState();
     const alertsChanged = this._syncSensor();
+    const refreshAlerts = identitiesChanged || (this._activeTab === "overview" && alertsChanged);
+    // The initial list can already be stale while other load requests are pending.
+    if (this._loadPromise && refreshAlerts) this._refreshAlertsAfterLoad = true;
     const historyRevision = states["sensor.alert_manager_main_active"]
       ?.attributes?.history_revision;
     const historyChanged = historyRevision !== this._historyRevision;
@@ -107,7 +110,7 @@ export function setHass(value) {
       this._load();
     } else if (this.isConnected && languageChanged && !this._translationPromise) {
       this._reloadTranslations();
-    } else if (this.isConnected && (identitiesChanged || (this._activeTab === "overview" && alertsChanged))) {
+    } else if (this.isConnected && !this._loadPromise && refreshAlerts) {
       if (this._activeTab === "overview") this._refreshOverviewData();
       void this._refreshAlerts();
     }
@@ -204,7 +207,10 @@ export async function load() {
       if (!readOnly && this._config && this._activeTab === "settings" && !includeDiskUsage) {
         void this._refreshNotificationStats();
       }
+      const refreshAlerts = this._refreshAlertsAfterLoad;
+      this._refreshAlertsAfterLoad = false;
       if (this._cachedStateNeedsRefresh && this.isConnected) void this._load();
+      else if (refreshAlerts && this.isConnected && this._config) void this._refreshAlerts();
     }
 }
 

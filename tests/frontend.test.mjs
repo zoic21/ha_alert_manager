@@ -6418,3 +6418,42 @@ test("combined delivery renders one explicit activation and recovery timeline en
   assert.doesNotMatch(markup, /data-event-type="notification-alert"/);
   assert.match(markup, /Mobile/);
 });
+
+for (const changes of [0, 1, 3]) {
+  test(`overview catches up once after ${changes} revisions during initial load`, async () => {
+    const panel = refreshTestPanel();
+    panel._config = null;
+    panel._render = () => {};
+    let finishTranslations;
+    panel._fetchTranslations = () => new Promise((resolve) => { finishTranslations = resolve; });
+    let requests = 0;
+    let revision = 0;
+    const callWS = async ({ type }) => {
+      if (type === "alert_manager/config/get") return completeConfig();
+      if (type === "alert_manager/packs/list") return completePacks();
+      if (type === "alert_manager/alerts/list") {
+        requests++;
+        return { active_count: revision, alerts: Array.from({ length: revision }, (_, id) => ({ id })) };
+      }
+      return [];
+    };
+    const update = () => {
+      panel.hass = { locale: { language: "fr" }, callWS, states: {
+        "sensor.alert_manager_main_active": { state: String(revision), attributes: { alerts_revision: revision } },
+      } };
+    };
+    update();
+    await refreshTurn();
+    while (revision < changes) {
+      revision++;
+      update();
+    }
+    assert.equal(requests, 1);
+    finishTranslations();
+    await panel._loadPromise;
+    await panel._alertsRefreshPromise;
+    assert.equal(panel._notice, null);
+    assert.equal(requests, changes ? 2 : 1);
+    assert.equal(panel._alerts.alerts.length, changes);
+  });
+}
