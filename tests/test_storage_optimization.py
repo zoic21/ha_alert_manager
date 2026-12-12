@@ -579,3 +579,109 @@ def test_queued_save_keeps_new_pending_durability_and_detached_input(
         assert storage._save_requests == 0
 
     run(scenario())
+
+
+@pytest.mark.parametrize(
+    "error", [storage_module.WriteError, storage_module.SerializationError]
+)
+def test_native_save_failure_cannot_commit_config_or_poison_cache(
+    hass, entry, monkeypatch, error
+):
+    manager = AlertManager(hass, entry)
+    run(manager.async_setup())
+    original = storage_module.Store._async_write_data
+    fail = True
+
+    async def write(store, data):
+        if store.key == STORAGE_KEY and fail:
+            raise error("simulated storage failure")
+        await original(store, data)
+
+    monkeypatch.setattr(storage_module.Store, "_async_write_data", write)
+    config = {
+        "name": "Retry",
+        "entity_ids": ["sensor.test"],
+        "operator": "equals",
+        "value": "on",
+        "duration": 30,
+        "source": "value",
+    }
+    with pytest.raises(storage_module.StorageWriteError) as exc:
+        run(manager.async_create_rule(config))
+    assert isinstance(exc.value.__cause__, error)
+    assert not manager.rules
+    assert not hass.stores[STORAGE_KEY]["config"]["rules"]
+    fail = False
+    created = run(manager.async_create_rule(config))
+    assert hass.stores[STORAGE_KEY]["config"]["rules"][0]["id"] == created["id"]
+    restarted = AlertManager(hass, entry)
+    run(restarted.async_setup())
+    assert restarted.rules[0].id == created["id"]
+
+
+def test_native_save_failure_retries_identical_live_alerts(
+    hass, entry, monkeypatch, set_now
+):
+    async def scenario():
+        old = hass.states.set("sensor.test", "ok")
+        manager = AlertManager(hass, entry)
+        await manager.async_setup()
+        rule = await manager.async_create_rule(
+            {
+                "name": "Test",
+                "entity_ids": ["sensor.test"],
+                "operator": "equals",
+                "value": "on",
+                "duration": 0,
+                "source": "value",
+            }
+        )
+        key = f"rule:{rule['id']}:sensor.test"
+        attempts = []
+        original = storage_module.Store._async_write_data
+
+        async def write(store, data):
+            if store.key == STORAGE_KEY:
+                attempts.append(deepcopy(data["data"]))
+                if len(attempts) == 1:
+                    raise storage_module.WriteError("transient failure")
+            await original(store, data)
+
+        monkeypatch.setattr(storage_module.Store, "_async_write_data", write)
+        new = hass.states.set("sensor.test", "on")
+        manager._state_changed(
+            Event({"entity_id": "sensor.test", "old_state": old, "new_state": new})
+        )
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        assert manager.public_snapshot()["active_count"] == 1
+        assert key not in hass.stores[STORAGE_KEY]["alerts"]
+        timer = hass.timers[-1]
+        assert timer["point"] == manager._pending_persistence_deadline
+        set_now(timer["point"])
+        timer["action"](timer["point"])
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        assert len(attempts) == 2 and attempts[0] == attempts[1]
+        assert key in hass.stores[STORAGE_KEY]["alerts"]
+        assert manager._pending_persistence_deadline is None
+        await manager._async_save_state()
+        assert len(attempts) == 2
+
+    run(scenario())
+
+
+def test_shutdown_save_stays_deferred_until_native_final_write(hass, monkeypatch):
+    storage = AlertManagerStorage(hass)
+    hass.state = CoreState.stopping
+    deferred = []
+
+    async def defer(store, data):
+        deferred.append((store, {"data": data}))
+
+    monkeypatch.setattr(storage_module.Store, "async_save", defer)
+    run(storage.async_save({"rules": []}, {}))
+    assert STORAGE_KEY not in hass.stores
+    [(store, data)] = deferred
+    run(store._async_write_data(data))
+    assert hass.stores[STORAGE_KEY]["config"] == {"rules": []}

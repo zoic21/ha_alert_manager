@@ -58,6 +58,7 @@ from .packs.flapping import _settings as flapping_settings
 from .registry_metadata import device_area_id, device_parent_id, entity_display_name
 from .rule_evaluation import RuleEvaluation, evaluate_rule, rule_current_value
 from .runtime_phase import RuntimePhase
+from .storage import StorageWriteError
 from .transactions import (
     StartupReconciliationTransaction,
     async_finish_non_interruptible,
@@ -877,7 +878,11 @@ class _RuntimeMixin:
         self._resolve_expired_alerts(dt_util.now())
         immediate_save_required = self._immediate_state_save_required
         if immediate_save_required:
-            await self._async_save_state()
+            try:
+                await self._async_save_state()
+            except StorageWriteError:
+                _LOGGER.exception("Unable to persist alert state")
+                self._schedule_persistence_retry()
         if (
             immediate_save_required
             or public_refresh

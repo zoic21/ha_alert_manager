@@ -14,8 +14,11 @@ from typing import Any
 from uuid import uuid4
 
 from homeassistant.core import HomeAssistant, valid_entity_id
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
+from homeassistant.util.file import WriteError
+from homeassistant.util.json import SerializationError
 
 from .config_defaults import DEFAULT_CONFIG
 from .const import (
@@ -95,11 +98,27 @@ def _is_valid_rename(item: Any) -> bool:
         return False
 
 
+class StorageWriteError(HomeAssistantError):
+    """A native store write failed before the snapshot became durable."""
+
+
+class _CheckedStore(Store[dict[str, Any]]):
+    """Keep HA's locking, executor, atomic writes and deferred shutdown saves."""
+
+    async def _async_write_data(self, data: dict[str, Any]) -> None:
+        # Store._async_handle_write_data logs and swallows these two errors.
+        # Translate them at the write boundary so callers can roll back or retry.
+        try:
+            await super()._async_write_data(data)
+        except (WriteError, SerializationError) as err:
+            raise StorageWriteError(f"Unable to save {self.key}") from err
+
+
 class EntityRenameHistoryStorage:
     """Keep a bounded entity-ID history independently of alert configuration."""
 
     def __init__(self, hass: HomeAssistant) -> None:
-        self._store = Store[dict[str, Any]](
+        self._store = _CheckedStore(
             hass,
             1,
             ENTITY_RENAME_STORAGE_KEY,
@@ -183,7 +202,7 @@ class StorageDurabilitySnapshot:
         )
 
 
-class AlertManagerStore(Store[dict[str, Any]]):
+class AlertManagerStore(_CheckedStore):
     """Store with an explicit migration entry point for future schemas."""
 
     async def _async_migrate_func(
@@ -475,7 +494,7 @@ class AlertManagerConfigBackupStorage:
     def __init__(self, hass: HomeAssistant) -> None:
         """Initialize an independent atomic backup store."""
         self._hass = hass
-        self._store = Store[dict[str, Any]](
+        self._store = _CheckedStore(
             hass,
             CONFIG_BACKUP_STORAGE_VERSION,
             CONFIG_BACKUP_STORAGE_KEY,
@@ -624,7 +643,7 @@ class AlertManagerHistoryStorage:
 
     def __init__(self, hass: HomeAssistant) -> None:
         """Initialize the dedicated atomic history store."""
-        self._store = Store(
+        self._store = _CheckedStore(
             hass,
             HISTORY_STORAGE_VERSION,
             HISTORY_STORAGE_KEY,

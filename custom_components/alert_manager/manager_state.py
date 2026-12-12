@@ -441,16 +441,25 @@ class _StateMixin:
                     return
                 await self._async_save_state()
         except Exception:
-            _LOGGER.exception("Unable to persist long-lived pending alerts")
-            if (
-                not self._unloading
-                and not self.recovery_active
-                and self._runtime_phase is not RuntimePhase.STOPPING
-            ):
-                self._schedule_pending_persistence_timer(
-                    dt_util.now().astimezone(UTC)
-                    + timedelta(seconds=PENDING_PERSISTENCE_RETRY_SECONDS)
-                )
+            _LOGGER.exception("Unable to persist alert state")
+            self._schedule_persistence_retry()
+
+    def _schedule_persistence_retry(self) -> None:
+        """Share the existing write timer without postponing an earlier deadline."""
+        if (
+            self._unloading
+            or self.recovery_active
+            or self._runtime_phase is not RuntimePhase.RUNNING
+        ):
+            return
+        retry_at = dt_util.now().astimezone(UTC) + timedelta(
+            seconds=PENDING_PERSISTENCE_RETRY_SECONDS
+        )
+        if (
+            self._pending_persistence_deadline is None
+            or retry_at < self._pending_persistence_deadline
+        ):
+            self._schedule_pending_persistence_timer(retry_at)
 
     def _cancel_pending_persistence_timer(self) -> None:
         """Cancel the shared fresh-pending persistence deadline."""
