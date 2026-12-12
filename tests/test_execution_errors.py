@@ -819,7 +819,7 @@ def test_legacy_execution_and_flapping_diagnostics_are_hidden_on_reload(hass, en
         snapshot = restored.public_snapshot()
         assert {item["id"] for item in snapshot["alerts"]} == {key, flapping}
         assert marker not in str(snapshot)
-        history = restored.history_snapshot()
+        history = await restored.async_history_snapshot()
         assert {item["id"] for item in history["events"]} == {key, flapping}
         assert marker not in str(history)
         assert marker not in str(await restored.async_history_statistics_snapshot(7))

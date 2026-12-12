@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 from copy import deepcopy
+from dataclasses import asdict, replace
 from datetime import UTC, datetime, timedelta
+from threading import get_ident
 
 from pack_test_helpers import automatic_settings
 
@@ -83,7 +85,7 @@ def test_active_resolution_preserves_snapshot_acknowledgement_and_persists(
 
     assert manager.records == {}
     assert len(manager.history) == 1
-    event = manager.history_snapshot()["events"][0]
+    event = run(manager.async_history_snapshot())["events"][0]
     assert event == hass.stores[HISTORY_STORAGE_KEY]["events"][0]
     assert event["id"] == alert_id
     assert event["rule_id"] == rule["id"]
@@ -106,7 +108,7 @@ def test_active_resolution_preserves_snapshot_acknowledgement_and_persists(
     assert event["total_duration_seconds"] == 75
 
     reloaded = make_manager(hass, entry)
-    assert reloaded.history_snapshot()["events"] == [event]
+    assert run(reloaded.async_history_snapshot())["events"] == [event]
 
 
 def test_pending_cancellation_is_not_archived(hass, entry):
@@ -116,7 +118,7 @@ def test_pending_cancellation_is_not_archived(hass, entry):
     hass.states.set("sensor.test", "ok")
     run(manager.async_evaluate_entity("sensor.test"))
     assert manager.records == {}
-    assert manager.history_snapshot()["events"] == []
+    assert run(manager.async_history_snapshot())["events"] == []
     assert manager._pending_history == []
     assert hass.stores.get(HISTORY_STORAGE_KEY, {"events": []})["events"] == []
 
@@ -336,7 +338,7 @@ def test_delete_history_save_failure_preserves_entries(hass, entry, set_now):
     manager = make_manager(hass, entry)
     run(manager.async_update_config({"automatic": {"unavailable": {"delay": 0}}}))
     _resolve_unavailable(manager, hass, set_now, datetime(2026, 8, 26, 12, tzinfo=UTC))
-    before = manager.history_snapshot()
+    before = run(manager.async_history_snapshot())
 
     async def fail_save(entries):
         raise OSError("disk full")
@@ -344,7 +346,7 @@ def test_delete_history_save_failure_preserves_entries(hass, entry, set_now):
     manager.history_storage.async_save = fail_save
     with pytest.raises(OSError, match="disk full"):
         run(manager.async_delete_history([manager.history[0].event_id]))
-    assert manager.history_snapshot() == before
+    assert run(manager.async_history_snapshot()) == before
     assert hass.stores[HISTORY_STORAGE_KEY]["events"] == before["events"]
 
 
@@ -384,7 +386,7 @@ def test_delete_history_serializes_with_new_archive(hass, entry):
         assert [e.entity_id for e in manager.history] == ["sensor.second"]
         assert (
             hass.stores[HISTORY_STORAGE_KEY]["events"]
-            == manager.history_snapshot()["events"]
+            == (await manager.async_history_snapshot())["events"]
         )
         assert manager._pending_history == []
 
@@ -393,8 +395,6 @@ def test_delete_history_serializes_with_new_archive(hass, entry):
 
 def test_statistics_pack_rule_and_profile_associations(hass, entry, set_now):
     """Separate detectors and deduplicate associated profiles, even unsent ones."""
-    from dataclasses import replace
-
     from custom_components.alert_manager.history_statistics import aggregate_history
 
     now = datetime(2026, 9, 8, 12, tzinfo=UTC)
@@ -425,8 +425,6 @@ def test_statistics_pack_rule_and_profile_associations(hass, entry, set_now):
 
 def test_recurrence_statistics_period_overlap_and_group_identity(hass, entry, set_now):
     """Clip active time, count instantaneous events, and group by stable IDs."""
-    from dataclasses import replace
-
     from custom_components.alert_manager.history_statistics import aggregate_history
 
     now = datetime(2026, 9, 8, 12, tzinfo=UTC)
@@ -502,3 +500,104 @@ def test_recurrence_statistics_snapshot_uses_executor_and_retained_history(
     assert run(manager.async_history_statistics_snapshot(7))["occurrences"] == 0
     with pytest.raises(ValueError):
         run(manager.async_history_statistics_snapshot(365))
+
+
+def test_history_serialization_preserves_fields_and_detaches_nested_values(
+    hass, entry, set_now
+):
+    manager = make_manager(hass, entry)
+    run(manager.async_update_config({"automatic": {"unavailable": {"delay": 0}}}))
+    start = datetime(2026, 8, 26, 12, tzinfo=UTC)
+    _resolve_unavailable(manager, hass, set_now, start)
+    item = replace(
+        manager.history[0],
+        acknowledged=True,
+        acknowledged_at=start,
+        trigger_value={"samples": [1, 2]},
+        notifications={"alert": {"profiles": {"p": "Phone"}}},
+        labels=["energy"],
+        label_metadata=[{"name": "Energy"}],
+    )
+    expected = asdict(item)
+    for name in ("detected_at", "active_at", "resolved_at", "acknowledged_at"):
+        expected[name] = expected[name].isoformat()
+    result = item.as_dict()
+    assert result == expected
+    result["trigger_value"]["samples"].clear()
+    result["notifications"]["alert"]["profiles"].clear()
+    result["labels"].append("other")
+    result["label_metadata"][0]["name"] = "Changed"
+    assert item.as_dict() == expected
+
+
+def test_large_history_storage_and_reads_use_detached_executor_snapshots(
+    hass, entry, set_now, monkeypatch
+):
+    """Sorting, deduplication and hydration run off-loop on stable input."""
+    manager = make_manager(hass, entry)
+    run(manager.async_update_config({"automatic": {"unavailable": {"delay": 0}}}))
+    _resolve_unavailable(manager, hass, set_now, datetime(2026, 8, 26, 12, tzinfo=UTC))
+    event = manager.history[0]
+    entries = [replace(event, event_id=f"{i:032x}") for i in range(100)]
+    manager.history = [*entries, entries[0]]
+    original = hass.async_add_executor_job
+    calls = []
+
+    async def executor(function, *args):
+        loop_thread = get_ident()
+
+        def run_in_worker():
+            assert get_ident() != loop_thread
+            return function(*args)
+
+        calls.append((function, args))
+        return await original(run_in_worker)
+
+    monkeypatch.setattr(hass, "async_add_executor_job", executor)
+    run(manager.history_storage.async_save(manager.history))
+    read = run(manager.async_history_snapshot())
+    restored, changed = run(manager.history_storage.async_load())
+    assert len(calls) == 3
+    assert calls[0][0] is calls[1][0]
+    assert isinstance(calls[0][1][0], tuple)
+    assert isinstance(calls[1][1][0], tuple)
+    assert not changed
+    assert restored == list(reversed(entries))
+    assert read["count"] == 100
+    assert read["events"] == hass.stores[HISTORY_STORAGE_KEY]["events"]
+    assert read["events"] == [item.as_dict() for item in restored]
+
+
+def test_history_and_statistics_stay_consistent_during_concurrent_clear(
+    hass, entry, set_now, monkeypatch
+):
+    """All parts of an in-flight response describe the same retained occurrences."""
+    manager = make_manager(hass, entry)
+    run(manager.async_update_config({"automatic": {"unavailable": {"delay": 0}}}))
+    _resolve_unavailable(manager, hass, set_now, datetime(2026, 8, 26, 12, tzinfo=UTC))
+    manager.history = [
+        replace(manager.history[0], event_id=f"{i:032x}") for i in range(100)
+    ]
+    original = hass.async_add_executor_job
+
+    async def scenario():
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def hold(function, *args):
+            started.set()
+            await release.wait()
+            return await original(function, *args)
+
+        monkeypatch.setattr(hass, "async_add_executor_job", hold)
+        read = asyncio.create_task(manager.async_history_snapshot(7))
+        await asyncio.wait_for(started.wait(), timeout=2)
+        cleared = await manager.async_clear_history()
+        release.set()
+        result = await read
+        assert result["statistics"]["occurrences"] == result["count"] == 100
+        assert len(result["events"]) == 100
+        assert cleared["count"] == 0
+        assert not manager.history
+
+    run(scenario())

@@ -47,7 +47,7 @@ from .packs import PACKS, PACKS_BY_ID, reset_pack_runtimes
 from .rule_evaluation import transition_value
 from .runtime_phase import RuntimePhase
 from .sequences import SequenceProgress
-from .storage import StorageDurabilitySnapshot, sort_history
+from .storage import StorageDurabilitySnapshot
 from .transactions import async_finish_non_interruptible
 from .validation import (
     merge_rule_update,
@@ -200,14 +200,18 @@ class _ApiMixin:
             aggregate_history, tuple(self.history), days, dt_util.now().astimezone(UTC)
         )
 
-    def history_snapshot(self) -> dict[str, Any]:
-        """Return newest-first immutable history for the administrator panel."""
-        return {
-            "events": [entry.as_dict() for entry in sort_history(self.history)],
-            "count": len(self.history),
-            "retention_limit": self.config["history_limit"],
-            "enabled": self.config["history_limit"] > 0,
-        }
+    async def async_history_snapshot(
+        self, statistics_days: int | None = None
+    ) -> dict[str, Any]:
+        """Capture entries, retention and optional statistics before yielding."""
+        entries = tuple(self.history)
+        result: dict[str, Any] = self.get_history_config()
+        if statistics_days is not None:
+            result["statistics"] = await self.async_history_statistics_snapshot(
+                statistics_days
+            )
+        events = await self.history_storage.async_serialize(entries)
+        return {**result, "events": events, "count": len(events)}
 
     async def async_test_notification_profile(self, profile_id: str) -> dict[str, Any]:
         """Send a test without creating or changing any alert state."""
@@ -558,7 +562,7 @@ class _ApiMixin:
             self.history = []
             self._pending_history = []
         async_dispatcher_send(self.hass, SIGNAL_HISTORY_UPDATED)
-        return self.history_snapshot()
+        return await self.async_history_snapshot()
 
     @_serialize_runtime_mutation
     async def async_delete_history(self, event_ids: list[str]) -> dict[str, Any]:
@@ -566,12 +570,13 @@ class _ApiMixin:
         selected = set(event_ids)
         async with self._history_archive_lock:
             remaining = [e for e in self.history if e.event_id not in selected]
-            if len(remaining) == len(self.history):
-                return self.history_snapshot()
-            await self.history_storage.async_save(remaining)
-            self.history = remaining
-        async_dispatcher_send(self.hass, SIGNAL_HISTORY_UPDATED)
-        return self.history_snapshot()
+            changed = len(remaining) != len(self.history)
+            if changed:
+                await self.history_storage.async_save(remaining)
+                self.history = remaining
+        if changed:
+            async_dispatcher_send(self.hass, SIGNAL_HISTORY_UPDATED)
+        return await self.async_history_snapshot()
 
     @_serialize_config_mutation
     async def async_set_monitoring(self, enabled: bool) -> bool:

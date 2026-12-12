@@ -149,11 +149,7 @@ async def websocket_history_list(
 ) -> None:
     """Return the newest-first completed history to an authenticated user."""
     if (manager := _manager(hass, connection, msg["id"])) is not None:
-        result = manager.history_snapshot()
-        if "statistics_days" in msg:
-            result["statistics"] = await manager.async_history_statistics_snapshot(
-                msg["statistics_days"]
-            )
+        result = await manager.async_history_snapshot(msg.get("statistics_days"))
         connection.send_result(msg["id"], result)
 
 
