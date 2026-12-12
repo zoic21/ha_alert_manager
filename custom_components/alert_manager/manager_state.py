@@ -16,6 +16,7 @@ from homeassistant.helpers.event import async_track_point_in_utc_time
 from homeassistant.util import dt as dt_util
 
 from .const import (
+    CATEGORY_FLAPPING,
     CATEGORY_UNAVAILABLE,
     EVENT_ALERT_ACKNOWLEDGED,
     EVENT_ALERT_RESOLVED,
@@ -30,6 +31,7 @@ from .const import (
     TRANSITION_SOURCES,
 )
 from .models import (
+    AlertDetails,
     AlertHistoryEntry,
     AlertRecord,
     AlertStatus,
@@ -37,6 +39,7 @@ from .models import (
     calculate_due_at,
 )
 from .packs.base import PackGeneratedAlert
+from .packs.execution_errors import PACK_ID as EXECUTION_ERRORS_PACK_ID
 from .runtime_phase import RuntimePhase
 from .storage import sort_history
 
@@ -186,11 +189,55 @@ class _StateMixin:
             )
         )
 
+    def _shared_details[T: (AlertDetails, AlertHistoryEntry)](self, details: T) -> T:
+        """Keep admin-only trace text out of every shared representation."""
+        direct = details.type == EXECUTION_ERRORS_PACK_ID
+        derived = details.type == CATEGORY_FLAPPING and details.id.startswith(
+            f"{CATEGORY_FLAPPING}:{EXECUTION_ERRORS_PACK_ID}:"
+        )
+        if not direct and not derived:
+            return details
+
+        key = "automatic.execution_errors"
+        generic = self._localized_pack_condition(key, {})
+        params = dict(details.condition_params or {})
+        params.pop("error", None)
+        if derived:
+            # Flapping copies the original condition into its source and rule name.
+            params["source"] = generic
+            key = "automatic.flapping"
+            message = self._localized_pack_condition(key, params)
+            return replace(
+                details,
+                rule_name=generic,
+                message=message,
+                condition=message,
+                condition_key=key,
+                condition_params=params,
+            )
+
+        field = "trigger_value" if isinstance(details, AlertHistoryEntry) else "value"
+        return replace(
+            details,
+            message=generic,
+            condition=generic,
+            condition_key=key,
+            condition_params=params,
+            **{field: generic},
+        )
+
+    def _event_data(self, record: AlertRecord) -> dict[str, Any]:
+        """Share the same presentation for events, snapshots and reminders."""
+        details = self._shared_details(record.details)
+        if details is not record.details:
+            record = replace(record, details=details)
+        return record.as_public_dict()
+
     def _resolved_history_entry(
         self, record: AlertRecord, now: datetime
     ) -> AlertHistoryEntry:
         """Freeze effective labels and their presentation at resolution."""
-        entry = AlertHistoryEntry.resolved(record, now)
+        entry = self._shared_details(AlertHistoryEntry.resolved(record, now))
         labels = self._current_alert_labels(record)
         registry = lr.async_get(self.hass)
         metadata = []
@@ -209,7 +256,10 @@ class _StateMixin:
 
     def _public_alert_record(self, record: AlertRecord) -> dict[str, Any]:
         """Expose current labels without changing persisted detection details."""
-        return {**record.as_public_dict(), "labels": self._current_alert_labels(record)}
+        return {
+            **self._event_data(record),
+            "labels": self._current_alert_labels(record),
+        }
 
     def _advance_record(self, record: AlertRecord, now: datetime) -> bool:
         """Activate one occurrence and stop tracking its frozen message."""
@@ -843,19 +893,19 @@ class _StateMixin:
     def _fire_started(self, record: AlertRecord) -> None:
         """Emit the documented start event exactly on activation."""
         self.statistics.record_activity("activations")
-        data = record.as_public_dict()
+        data = self._event_data(record)
         self._emit_lifecycle_event(EVENT_ALERT_STARTED, data)
 
     def _fire_resolved(self, record: AlertRecord, now: datetime) -> None:
         """Emit resolution information without retaining history."""
         self.statistics.record_activity("resolutions")
-        data = record.as_public_dict()
+        data = self._event_data(record)
         data["resolved_at"] = now.isoformat()
         self._emit_lifecycle_event(EVENT_ALERT_RESOLVED, data)
 
     def _fire_acknowledged(self, record: AlertRecord) -> None:
         """Emit an acknowledgement event only after durable state changed."""
-        data = record.as_public_dict()
+        data = self._event_data(record)
         self._emit_lifecycle_event(EVENT_ALERT_ACKNOWLEDGED, data)
 
     def _fire_unacknowledged(
@@ -869,7 +919,7 @@ class _StateMixin:
         expired: bool = False,
     ) -> None:
         """Emit removal metadata without retaining it on the active alert."""
-        data = record.as_public_dict()
+        data = self._event_data(record)
         data["unacknowledged_at"] = now.isoformat()
         if expired:
             data["acknowledgement_expired"] = True

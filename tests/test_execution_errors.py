@@ -11,9 +11,27 @@ import pytest
 from homeassistant.components.automation import DATA_COMPONENT
 from homeassistant.components.trace.const import DATA_TRACE
 from homeassistant.core import Event
+from homeassistant.util import dt as dt_util
+from test_notification_runtime import _profile
+from test_websocket import Connection
 
+from custom_components.alert_manager.const import (
+    DATA_MANAGER,
+    EVENT_ALERT_STARTED,
+    HISTORY_STORAGE_KEY,
+)
 from custom_components.alert_manager.manager import AlertManager
+from custom_components.alert_manager.models import AlertHistoryEntry
+from custom_components.alert_manager.notification_runtime import (
+    _NotificationItem,
+    _RuntimeEntry,
+)
 from custom_components.alert_manager.packs import execution_errors
+from custom_components.alert_manager.sensor import _compact_alert
+from custom_components.alert_manager.websocket import (
+    websocket_alerts_list,
+    websocket_history_list,
+)
 
 _NO_ERROR = object()
 
@@ -710,5 +728,100 @@ def test_completed_cycle_queue_is_bounded(hass, entry, scenario_cls):
         assert all(not cycle.traces for cycle in tracker.completed)
 
         await runtime.manager.async_set_monitoring(False)
+
+    asyncio.run(scenario())
+
+
+def test_trace_text_stays_private_across_shared_channels(hass, entry, scenario_cls):
+    async def scenario():
+        runtime = await scenario_cls.create(hass, entry)
+        manager = runtime.manager
+        hass.data[DATA_MANAGER] = manager
+        connection = Connection(admin=False)
+        marker = "Private trace detail 742"
+        key = f"execution_errors:{runtime.entity_id}"
+        runtime.finish(runtime.start("failure"), marker)
+        await runtime.flush()
+        assert manager.records[key].details.value == marker
+
+        await websocket_alerts_list(hass, connection, {"id": 1})
+        alert = connection.results[0][1]["alerts"][0]
+        assert alert["id"] == key
+        assert alert["entity_id"] == runtime.entity_id
+        assert alert["condition_key"] == "automatic.execution_errors"
+        assert marker not in str(_compact_alert(alert))
+        event = next(
+            data for name, data in hass.bus.fired if name == EVENT_ALERT_STARTED
+        )
+        notifications = manager.notification_runtime
+        item = _NotificationItem.from_event(event)
+        assert marker not in str(notifications._render_batch("started", [item]))
+
+        manager.config["notification_profiles"] = [_profile(reminder_interval=60)]
+        notifications._runtime = {
+            "profile": {key: _RuntimeEntry(next_reminder=dt_util.now())}
+        }
+        [(_, items)] = await notifications._async_collect_due_reminders_locked()
+        assert items[0].alert_id == key
+        assert marker not in str(notifications._render_batch("reminder", items))
+        manager.config["notification_profiles"] = []
+        await manager.async_set_acknowledgements([key], True, "Test")
+        await manager.async_set_acknowledgements([key], False, "Test")
+        runtime.finish(runtime.start("recovery"))
+        await runtime.flush()
+        await websocket_history_list(hass, connection, {"id": 2, "statistics_days": 7})
+        history = connection.results[1][1]["events"][0]
+        assert history["id"] == key
+        assert len(history["acknowledgement_history"]) == 2
+        assert marker not in str(connection.results)
+        assert marker not in str(hass.bus.fired)
+        assert marker not in str(hass.stores[HISTORY_STORAGE_KEY])
+
+    asyncio.run(scenario())
+
+
+def test_legacy_execution_and_flapping_diagnostics_are_hidden_on_reload(hass, entry):
+    async def scenario():
+        runtime = await _Scenario.create(hass, entry)
+        manager = runtime.manager
+        await manager.async_update_config(
+            {
+                "automatic": {
+                    "flapping": {
+                        "enabled": True,
+                        "source_packs": {"execution_errors": {"occurrences": 2}},
+                    }
+                }
+            }
+        )
+        marker = "Private diagnostic from an earlier version"
+        runtime.finish(runtime.start("first"), marker)
+        await runtime.flush()
+        runtime.finish(runtime.start("recovered"))
+        await runtime.flush()
+        runtime.finish(runtime.start("second"), marker)
+        await runtime.flush()
+        key = f"execution_errors:{runtime.entity_id}"
+        flapping = f"flapping:{key}"
+        assert set(manager.records) == {key, flapping}
+        assert marker not in str(manager.public_snapshot())
+        assert marker not in str(hass.bus.fired)
+        # Recreate the unfiltered history format used by earlier versions.
+        legacy = [
+            AlertHistoryEntry.resolved(record, dt_util.now())
+            for record in manager.records.values()
+        ]
+        assert all(marker in str(item.as_dict()) for item in legacy)
+        await manager.history_storage.async_save(legacy)
+        await manager.async_unload()
+        restored = AlertManager(hass, entry)
+        await restored.async_setup()
+        snapshot = restored.public_snapshot()
+        assert {item["id"] for item in snapshot["alerts"]} == {key, flapping}
+        assert marker not in str(snapshot)
+        history = restored.history_snapshot()
+        assert {item["id"] for item in history["events"]} == {key, flapping}
+        assert marker not in str(history)
+        assert marker not in str(await restored.async_history_statistics_snapshot(7))
 
     asyncio.run(scenario())
