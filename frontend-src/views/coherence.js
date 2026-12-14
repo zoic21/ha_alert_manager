@@ -545,7 +545,7 @@ export function renderCoherence(context) {
       main-page
     >
       <div slot="selection-bar" class="selection-actions">
-        <ha-button appearance="plain" variant="brand" data-action="correct-selected-coherence" disabled><span data-action-label>${esc(t("coherence.correction.selected", { count: 0 }))}</span></ha-button>
+        <ha-button appearance="plain" variant="brand" data-action="correct-selected-coherence" title="${esc(t("coherence.correction.button"))}" disabled><span data-action-label>${esc(t("coherence.correction.selected", { count: 0 }))}</span></ha-button>
       </div>
       <div slot="top-header" class="table-page-top">
         ${pageMessages}

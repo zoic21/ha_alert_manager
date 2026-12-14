@@ -40,11 +40,19 @@ export const settingsStyles = `
     --side-drawer-width: var(--configuration-editor-width, 560px);
   }
   @media (min-width: 1001px) {
+    :host {
+      container-type: inline-size;
+    }
+    /* Leave 320px for settings, two 24px page insets and a 16px gap. */
+    .settings-page.has-editor, .configuration-drawer {
+      --side-drawer-width: clamp(360px, 100cqi - 384px, var(--configuration-editor-width, 560px));
+    }
     /* Preserve the closed page's centered left edge. Only its right edge
        follows the drawer; the existing maximum prevents any expansion. */
     .settings-page.has-editor {
+      grid-template-columns: minmax(0, 1fr);
       --settings-page-left-offset: max(0px, calc((100% - 1120px) / 2));
-      width: calc(100% - var(--settings-page-left-offset) - var(--configuration-editor-width, 560px) - 16px);
+      width: calc(100% - var(--settings-page-left-offset) - var(--side-drawer-width) - 16px);
       margin-inline-start: var(--settings-page-left-offset);
       margin-inline-end: auto;
     }
@@ -55,6 +63,8 @@ export const settingsStyles = `
   }
   .settings-navigation {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    min-width: 0;
     gap: 12px;
   }
   .settings-navigation h2 {
@@ -62,11 +72,17 @@ export const settingsStyles = `
   }
   .settings-navigation-actions {
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 15em), 1fr));
     gap: 10px;
   }
   .settings-navigation-actions ha-button {
     width: 100%;
+    min-width: 0;
+  }
+  .settings-navigation-actions ha-button::part(base) {
+    height: 100%;
+    min-height: 40px;
+    padding-inline: 8px;
   }
   .settings-scroll-section {
     scroll-margin-block-start: 16px;
