@@ -481,6 +481,26 @@ test("ignoring an entity saves it before rescanning and preserves the exclusion 
   assert.deepEqual(panel._notice, { kind: "success", text: `coherence.ignore.success: ${entityId}` });
 });
 
+test("coherence reserves room for Replace, Ignore and Open together", () => {
+  const panel = new Panel();
+  const tablePage = { addEventListener() {} };
+  panel.shadowRoot.querySelector = (selector) => (
+    selector === "[data-coherence-table-page]" ? tablePage : null
+  );
+  panel._hass = { user: { is_admin: true } };
+  panel._coherence = coherenceResult();
+  panel._coherence.results[0].replacement_available = true;
+  panel._hydrateCoherenceTable();
+
+  const { action } = tablePage.columns;
+  const cell = action.template(tablePage.data[0]);
+  assert.deepEqual(cell.children.map((button) => button.children[0].attributes.icon), [
+    "mdi:swap-horizontal", "mdi:eye-off-outline", "mdi:open-in-new",
+  ]);
+  assert.match(cell.style.cssText, /--ha-icon-button-size:40px/);
+  assert.equal(action.minWidth, "calc(168px + 72px * var(--ha-font-size-scale, 1))");
+});
+
 test("coherence opens the exact Home Assistant target only through the Open button", () => {
   const panel = new Panel();
   const tablePage = {

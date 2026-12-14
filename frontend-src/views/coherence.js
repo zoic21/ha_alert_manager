@@ -145,7 +145,8 @@ export function hydrateCoherenceTable() {
       action: {
         title: "",
         label: this._t("coherence.columns.action"),
-        minWidth: "200px",
+        // Cell padding (32px), two icon buttons (80px) and Replace (56px + label).
+        minWidth: "calc(168px + 72px * var(--ha-font-size-scale, 1))",
         flex: 0.8,
         template: (row) => this._nativeCoherenceActionCell(row),
       },
@@ -266,7 +267,7 @@ export function openCoherenceLink(link) {
 export function nativeCoherenceActionCell(row) {
     if (!globalThis.document?.createElement) return "";
     const content = document.createElement("span");
-    content.style.cssText = "display:flex;width:100%;align-items:center;gap:4px;white-space:nowrap";
+    content.style.cssText = "display:flex;align-items:center;justify-content:flex-end;--ha-icon-button-size:40px;white-space:nowrap";
     if ((row.target || row.replaceable) && !this._readOnly) {
       const correct = document.createElement("ha-button");
       correct.style.flex = "none";
@@ -289,7 +290,7 @@ export function nativeCoherenceActionCell(row) {
       const label = this._t("coherence.ignore.button", { entity_id: row.entity });
       ignore.setAttribute("aria-label", label);
       ignore.setAttribute("title", label);
-      ignore.style.cssText = "flex:none;--mdc-icon-button-size:40px";
+      ignore.style.flex = "none";
       ignore.disabled = this._coherenceLoading;
       const icon = document.createElement("ha-icon");
       icon.setAttribute("icon", "mdi:eye-off-outline");
@@ -305,7 +306,7 @@ export function nativeCoherenceActionCell(row) {
       const open = document.createElement("ha-icon-button");
       open.setAttribute("aria-label", this._t("coherence.open"));
       open.setAttribute("title", this._t("coherence.open"));
-      open.style.cssText = "flex:none;margin-inline-start:auto;color:var(--primary-color)";
+      open.style.cssText = "flex:none;color:var(--primary-color)";
       const icon = document.createElement("ha-icon");
       icon.setAttribute("icon", "mdi:open-in-new");
       icon.setAttribute("aria-hidden", "true");
