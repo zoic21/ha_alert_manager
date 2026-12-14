@@ -86,9 +86,10 @@ test("associated profiles have a single occurrence ranking and stable filter opt
   ]);
 });
 
-test("mobile history actions occupy two columns without affecting statistics cards", async () => {
+test("mobile history actions share a row when their labels fit and wrap as whole buttons", async () => {
   const { responsiveStyles } = await import("../frontend-src/styles/responsive-styles.js");
-  assert.match(responsiveStyles, /:host\(\[narrow\]\) \.history-panel \.history-page-actions \{\s*grid-template-columns: minmax\(0, 1fr\) minmax\(0, 1\.4fr\);/);
+  assert.match(responsiveStyles, /:host\(\[narrow\]\) \.history-panel \.history-page-actions \{\s*display: flex;\s*flex-wrap: wrap;/);
+  assert.match(responsiveStyles, /\.history-panel \.history-page-actions ha-button[^{]*\{\s*flex: 1 1 auto;[^}]*width: auto;/);
   assert.match(responsiveStyles, /\.history-page-actions ha-button::part\(label\) \{\s*white-space: normal;/);
 });
 

@@ -5,6 +5,22 @@ Development, beta and release-candidate entries summarize user-facing changes. I
 implementation details, cosmetic adjustments, temporary experiments and changes reverted
 before a stable release are intentionally omitted.
 
+## 2.10.0 — December 14, 2026
+
+- **Open the source of a missing reference.** In Coherence, the link at the
+  end of each row stays fully visible alongside Replace and Ignore.
+- **Use bulk actions on your phone.** When space is tight, Overview, History
+  and Coherence show compact icons. You can see how many items you selected
+  and reach each action without scrolling sideways.
+- **Read the full button labels.** In History and the entity replacement
+  preview, buttons move to a new line when they need more room.
+- **Keep shortcuts in view.** In Configuration, quick access buttons adjust
+  to the space available when you open or resize the editor.
+
+**To update**, install Alert Manager 2.10.0 in the Home Assistant Marketplace
+or HACS, restart Home Assistant, then refresh your browser or reopen the
+Companion App.
+
 ## 2.9.0 — December 12, 2026
 
 - **Choose what appears on each dashboard card.** In the card editor, open

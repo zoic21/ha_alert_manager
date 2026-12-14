@@ -32,6 +32,18 @@ test("replacement is available before a scan and previews escaped source names w
   assert.equal(state.selected.size, 1);
 });
 
+test("manual replacement preview can wrap all three footer actions on small screens", async () => {
+  const { tableStyles } = await import("../frontend-src/styles/table-styles.js");
+  const markup = renderEntityReplacement({ state: { preview, selected: new Set(["one"]) }, t: translate });
+  const footer = markup.match(/<div slot="footer" class="entity-replacement-actions">([\s\S]*?)<\/div>/)?.[1];
+  assert.ok(footer);
+  assert.deepEqual([...footer.matchAll(/data-action="([^"]+)"/g)].map((match) => match[1]), [
+    "close-entity-replacement", "back-entity-replacement", "apply-entity-replacement",
+  ]);
+  assert.match(tableStyles, /\.entity-replacement-actions\s*\{\s*flex-wrap: wrap;/);
+  assert.match(tableStyles, /\.entity-replacement-actions\s*\{\s*display: flex;/);
+});
+
 test("native autocomplete allows typed IDs and hydration never stacks callbacks", () => {
   const old = element({ replacementField: "old_entity_id" });
   const next = element({ replacementField: "new_entity_id" });

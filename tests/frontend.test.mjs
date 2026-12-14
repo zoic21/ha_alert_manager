@@ -2600,6 +2600,32 @@ test("native wrapper events update search grouping sorting and columns", () => {
   assert.equal(editorSwitches, 1);
 });
 
+test("compact selection actions keep native icons, tooltips and accessible counts", async () => {
+  const { mobileTablePageStyles } = await import("../frontend-src/styles/responsive-styles.js");
+  const panel = tablePanel();
+  panel._narrow = true;
+  panel._coherence = { results: [] };
+  panel._selectedAlertIds = new Set(["rule:temperature:sensor.rack", "unavailable:sensor.acknowledged"]);
+  const overview = panel._renderOverview();
+  for (const [markup, action, title] of [
+    [overview, "bulk-acknowledge", "Acquitter"],
+    [overview, "bulk-unacknowledge", "Désacquitter"],
+    [panel._renderHistory(), "delete-history", "Supprimer"],
+    [panel._renderCoherence(), "correct-selected-coherence", "Corriger"],
+  ]) {
+    assert.ok(ACTION_ICONS[action]);
+    assert.match(markup, new RegExp(
+      `data-action="${action}" title="${title}"[^>]*><span data-action-label>[^<]+\\(\\d+\\)`,
+    ));
+  }
+  assert.match(mobileTablePageStyles, /\.selection-bar\s*\{\s*container-type: inline-size/);
+  assert.match(mobileTablePageStyles, /\.selection-controls > ha-icon-button\s*\{\s*grid-row: span 2/);
+  const css = compactCss(panel._styles());
+  assert.match(css, /@container\(max-width:48em\)\{\.selection-actions\{/);
+  assert.match(css, /\.selection-actions ha-button::part\(label\)\{[^}]*clip-path:inset\(50%\)/);
+  assert.doesNotMatch(css, /\.selection-actions\{[^}]*overflow-x:/);
+});
+
 test("native Home Assistant table uses full width and all visible columns in compact mobile rows", () => {
   const panel = tablePanel();
   panel._narrow = true;
@@ -5558,7 +5584,11 @@ test("open configuration preserves its initial left edge and cannot grow", () =>
   const panel = new (customElements.get("alert-manager-panel"))();
   const styles = compactCss(panel._styles());
   assert.match(styles, /\.settings-page,\.settings-form,\.automatic-section\{[^}]*max-width:1120px/);
-  assert.match(styles, /@media\(min-width:1001px\)\{\.settings-page\.has-editor\{--settings-page-left-offset:max\(0px,calc\(\(100% - 1120px\) \/ 2\)\);width:calc\(100% - var\(--settings-page-left-offset\) - var\(--configuration-editor-width,560px\) - 16px\);margin-inline-start:var\(--settings-page-left-offset\);margin-inline-end:auto;?\}/);
+  assert.match(styles, /@media\(min-width:1001px\)\{:host\{container-type:inline-size\}/);
+  assert.match(styles, /\.settings-page\.has-editor,\.configuration-drawer\{--side-drawer-width:clamp\(360px,100cqi - 384px,var\(--configuration-editor-width,560px\)\)\}/);
+  assert.match(styles, /\.settings-page\.has-editor\{grid-template-columns:minmax\(0,1fr\);--settings-page-left-offset:max\(0px,calc\(\(100% - 1120px\) \/ 2\)\);width:calc\(100% - var\(--settings-page-left-offset\) - var\(--side-drawer-width\) - 16px\);margin-inline-start:var\(--settings-page-left-offset\);margin-inline-end:auto;?\}/);
+  assert.match(styles, /\.settings-navigation-actions\{[^}]*grid-template-columns:repeat\(auto-fit,minmax\(min\(100%,15em\),1fr\)\)/);
+  assert.match(styles, /\.settings-navigation-actions ha-button::part\(base\)\{height:100%;min-height:40px/);
   assert.doesNotMatch(styles, /\.settings-page\.has-editor[^{}]*\{[^}]*max-width:none/);
 });
 

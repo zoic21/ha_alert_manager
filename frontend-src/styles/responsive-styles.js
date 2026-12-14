@@ -85,15 +85,25 @@ export const responsiveStyles = `
     margin-top: 8px;
   }
   :host([narrow]) .history-panel .history-page-actions {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+    display: flex;
+    flex-wrap: wrap;
     width: 100%;
     gap: 8px;
   }
-  :host([narrow]) .history-panel .history-page-actions ha-button {
+  :host([narrow]) .history-panel .history-page-actions ha-button,
+  :host([narrow]) .entity-replacement-actions ha-button {
+    flex: 1 1 auto;
     min-width: 0;
+    width: auto;
   }
-  :host([narrow]) .history-panel .history-page-actions ha-button::part(base) {
+  :host([narrow]) .history-panel .history-page-actions ha-button::part(base),
+  :host([narrow]) .entity-replacement-actions ha-button::part(base) {
     padding-inline: 8px;
+    height: auto;
+    min-height: 40px;
+  }
+  :host([narrow]) .entity-replacement-actions ha-button[appearance="plain"]::part(base) {
+    padding-inline: var(--ha-space-1, 4px);
   }
   :host([narrow]) .history-panel .history-page-actions ha-button::part(label) {
     white-space: normal;
@@ -195,12 +205,30 @@ export const responsiveStyles = `
     display: none;
   }
 
+  @container (max-width: 48em) {
+    .selection-actions {
+      gap: var(--ha-space-1, 4px);
+    }
+    .selection-actions ha-button::part(base) {
+      width: 40px;
+      padding-inline: 0;
+    }
+    .selection-actions ha-icon {
+      margin-inline-end: 0;
+    }
+    /* Keep the translated action and its count available to screen readers. */
+    .selection-actions ha-button::part(label) {
+      position: absolute;
+      clip-path: inset(50%);
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+    }
+  }
+
   /* Medium screens */
   @media (max-width: 1000px) {
     .summary {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-    .settings-navigation-actions {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
     .rules-layout.has-editor [data-rules-table-page] {
@@ -217,9 +245,6 @@ export const responsiveStyles = `
 
   /* Small screens */
   @media (max-width: 700px) {
-    .settings-navigation-actions {
-      grid-template-columns: 1fr;
-    }
     main {
       padding: 12px;
     }
@@ -368,10 +393,6 @@ export const responsiveStyles = `
     hass-tabs-subpage-data-table {
       --data-table-row-height: 72px;
     }
-    .selection-actions {
-      max-width: 44vw;
-      overflow-x: auto;
-    }
     .alert-details-occurrences {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
@@ -460,6 +481,29 @@ export const responsiveStyles = `
 
 // Applied inside the native components' shadow roots by the shared table layout.
 export const mobileTablePageStyles = `
+  .selection-bar {
+    container-type: inline-size;
+  }
+  @media (max-width: 520px) {
+    :host([narrow]) .selection-bar {
+      padding: 0 4px;
+    }
+    :host([narrow]) .selection-controls {
+      display: grid;
+      grid-template-columns: auto 1fr;
+      gap: 0;
+      align-items: center;
+    }
+    :host([narrow]) .selection-controls > ha-icon-button {
+      grid-row: span 2;
+    }
+    :host([narrow]) .selection-controls p {
+      margin: 0;
+      text-align: center;
+      font-size: var(--ha-font-size-s, 12px);
+      line-height: 1;
+    }
+  }
   :host([narrow]) ha-data-table {
     height: auto;
     --data-table-row-height: 72px;

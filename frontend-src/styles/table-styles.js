@@ -137,7 +137,10 @@ export const tableStyles = `
     min-width: 0;
     width: 100%;
   }
-  .timed-acknowledgement-footer {
+  .entity-replacement-actions {
+    flex-wrap: wrap;
+  }
+  .timed-acknowledgement-footer, .entity-replacement-actions {
     display: flex;
     justify-content: flex-end;
     gap: var(--ha-space-2, 8px);

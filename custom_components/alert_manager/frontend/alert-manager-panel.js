@@ -2092,10 +2092,10 @@ function renderAlertTable(kind, sourceRows, topHeader = "") {
       ${topHeader ? `<div slot="top-header" class="table-page-top">${topHeader}</div>` : ""}
       <div slot="filter-pane" class="filter-pane-content">${this._renderFilterPane(kind, sourceRows)}</div>
       ${this._readOnly ? "" : kind === "overview" ? `<div slot="selection-bar" class="selection-actions">
-        <ha-button appearance="plain" variant="brand" data-action="bulk-acknowledge" data-selection-action="acknowledge" ${acknowledgeCount ? "" : "hidden"} ${this._busy ? "disabled" : ""}><span data-action-label>${esc(this._t("table.selection.acknowledge", { count: acknowledgeCount }))}</span></ha-button>
-        <ha-button appearance="plain" variant="danger" data-action="bulk-unacknowledge" data-selection-action="unacknowledge" ${unacknowledgeCount ? "" : "hidden"} ${this._busy ? "disabled" : ""}><span data-action-label>${esc(this._t("table.selection.unacknowledge", { count: unacknowledgeCount }))}</span></ha-button>
+        <ha-button appearance="plain" variant="brand" data-action="bulk-acknowledge" title="${esc(this._t("overview.acknowledge"))}" data-selection-action="acknowledge" ${acknowledgeCount ? "" : "hidden"} ${this._busy ? "disabled" : ""}><span data-action-label>${esc(this._t("table.selection.acknowledge", { count: acknowledgeCount }))}</span></ha-button>
+        <ha-button appearance="plain" variant="danger" data-action="bulk-unacknowledge" title="${esc(this._t("overview.unacknowledge"))}" data-selection-action="unacknowledge" ${unacknowledgeCount ? "" : "hidden"} ${this._busy ? "disabled" : ""}><span data-action-label>${esc(this._t("table.selection.unacknowledge", { count: unacknowledgeCount }))}</span></ha-button>
       </div>` : `<div slot="selection-bar" class="selection-actions">
-        <ha-button appearance="plain" variant="danger" data-action="delete-history" ${this._selectedHistoryIds.size ? "" : "hidden"} ${this._busy ? "disabled" : ""}><span data-action-label>${esc(this._t("history.delete_selected", { count: this._selectedHistoryIds.size }))}</span></ha-button>
+        <ha-button appearance="plain" variant="danger" data-action="delete-history" title="${esc(this._t("buttons.delete"))}" ${this._selectedHistoryIds.size ? "" : "hidden"} ${this._busy ? "disabled" : ""}><span data-action-label>${esc(this._t("history.delete_selected", { count: this._selectedHistoryIds.size }))}</span></ha-button>
       </div>`}
     </hass-tabs-subpage-data-table>`;
 }
@@ -6467,11 +6467,11 @@ function renderEntityReplacementBody({ state, t }) {
       ${state.error ? `<ha-alert alert-type="error" role="alert">${esc(state.error)}</ha-alert>` : ""}
       ${content}
     </div>
-    <ha-dialog-footer slot="footer">
-      <ha-button slot="secondaryAction" appearance="plain" data-action="close-entity-replacement" ${state.busy ? "disabled" : ""}><ha-icon slot="start" icon="mdi:close"></ha-icon>${esc(t(state.result ? "buttons.close" : "buttons.cancel"))}</ha-button>
-      ${preview && !state.result && !correction ? `<ha-button slot="secondaryAction" appearance="plain" data-action="back-entity-replacement" ${state.busy ? "disabled" : ""}><ha-icon slot="start" icon="mdi:pencil"></ha-icon>${esc(t("coherence.replacement.back"))}</ha-button>` : ""}
-      ${state.result || (correction && !preview) ? "" : `<ha-button slot="primaryAction" appearance="accent" data-action="${preview ? "apply" : "preview"}-entity-replacement" ${state.busy ? "disabled loading" : preview && !selected ? "disabled" : ""}><ha-icon slot="start" icon="${preview ? "mdi:swap-horizontal" : "mdi:eye-outline"}"></ha-icon>${esc(t(state.busy ? "coherence.replacement.busy" : correction ? "coherence.correction.button" : preview ? "coherence.replacement.apply" : "coherence.replacement.preview"))}</ha-button>`}
-    </ha-dialog-footer>`;
+    <div slot="footer" class="entity-replacement-actions">
+      <ha-button appearance="plain" data-action="close-entity-replacement" ${state.busy ? "disabled" : ""}><ha-icon slot="start" icon="mdi:close"></ha-icon>${esc(t(state.result ? "buttons.close" : "buttons.cancel"))}</ha-button>
+      ${preview && !state.result && !correction ? `<ha-button appearance="plain" data-action="back-entity-replacement" ${state.busy ? "disabled" : ""}><ha-icon slot="start" icon="mdi:pencil"></ha-icon>${esc(t("coherence.replacement.back"))}</ha-button>` : ""}
+      ${state.result || (correction && !preview) ? "" : `<ha-button appearance="accent" data-action="${preview ? "apply" : "preview"}-entity-replacement" ${state.busy ? "disabled loading" : preview && !selected ? "disabled" : ""}><ha-icon slot="start" icon="${preview ? "mdi:swap-horizontal" : "mdi:eye-outline"}"></ha-icon>${esc(t(state.busy ? "coherence.replacement.busy" : correction ? "coherence.correction.button" : preview ? "coherence.replacement.apply" : "coherence.replacement.preview"))}</ha-button>`}
+    </div>`;
 }
 
 function refreshEntityReplacement(context) {
@@ -6744,7 +6744,8 @@ function hydrateCoherenceTable() {
       action: {
         title: "",
         label: this._t("coherence.columns.action"),
-        minWidth: "200px",
+        // Cell padding (32px), two icon buttons (80px) and Replace (56px + label).
+        minWidth: "calc(168px + 72px * var(--ha-font-size-scale, 1))",
         flex: 0.8,
         template: (row) => this._nativeCoherenceActionCell(row),
       },
@@ -6865,7 +6866,7 @@ function openCoherenceLink(link) {
 function nativeCoherenceActionCell(row) {
     if (!globalThis.document?.createElement) return "";
     const content = document.createElement("span");
-    content.style.cssText = "display:flex;width:100%;align-items:center;gap:4px;white-space:nowrap";
+    content.style.cssText = "display:flex;align-items:center;justify-content:flex-end;--ha-icon-button-size:40px;white-space:nowrap";
     if ((row.target || row.replaceable) && !this._readOnly) {
       const correct = document.createElement("ha-button");
       correct.style.flex = "none";
@@ -6888,7 +6889,7 @@ function nativeCoherenceActionCell(row) {
       const label = this._t("coherence.ignore.button", { entity_id: row.entity });
       ignore.setAttribute("aria-label", label);
       ignore.setAttribute("title", label);
-      ignore.style.cssText = "flex:none;--mdc-icon-button-size:40px";
+      ignore.style.flex = "none";
       ignore.disabled = this._coherenceLoading;
       const icon = document.createElement("ha-icon");
       icon.setAttribute("icon", "mdi:eye-off-outline");
@@ -6904,7 +6905,7 @@ function nativeCoherenceActionCell(row) {
       const open = document.createElement("ha-icon-button");
       open.setAttribute("aria-label", this._t("coherence.open"));
       open.setAttribute("title", this._t("coherence.open"));
-      open.style.cssText = "flex:none;margin-inline-start:auto;color:var(--primary-color)";
+      open.style.cssText = "flex:none;color:var(--primary-color)";
       const icon = document.createElement("ha-icon");
       icon.setAttribute("icon", "mdi:open-in-new");
       icon.setAttribute("aria-hidden", "true");
@@ -7143,7 +7144,7 @@ function renderCoherence(context) {
       main-page
     >
       <div slot="selection-bar" class="selection-actions">
-        <ha-button appearance="plain" variant="brand" data-action="correct-selected-coherence" disabled><span data-action-label>${esc(t("coherence.correction.selected", { count: 0 }))}</span></ha-button>
+        <ha-button appearance="plain" variant="brand" data-action="correct-selected-coherence" title="${esc(t("coherence.correction.button"))}" disabled><span data-action-label>${esc(t("coherence.correction.selected", { count: 0 }))}</span></ha-button>
       </div>
       <div slot="top-header" class="table-page-top">
         ${pageMessages}
@@ -9282,7 +9283,10 @@ const tableStyles = `
     min-width: 0;
     width: 100%;
   }
-  .timed-acknowledgement-footer {
+  .entity-replacement-actions {
+    flex-wrap: wrap;
+  }
+  .timed-acknowledgement-footer, .entity-replacement-actions {
     display: flex;
     justify-content: flex-end;
     gap: var(--ha-space-2, 8px);
@@ -9642,11 +9646,19 @@ const settingsStyles = `
     --side-drawer-width: var(--configuration-editor-width, 560px);
   }
   @media (min-width: 1001px) {
+    :host {
+      container-type: inline-size;
+    }
+    /* Leave 320px for settings, two 24px page insets and a 16px gap. */
+    .settings-page.has-editor, .configuration-drawer {
+      --side-drawer-width: clamp(360px, 100cqi - 384px, var(--configuration-editor-width, 560px));
+    }
     /* Preserve the closed page's centered left edge. Only its right edge
        follows the drawer; the existing maximum prevents any expansion. */
     .settings-page.has-editor {
+      grid-template-columns: minmax(0, 1fr);
       --settings-page-left-offset: max(0px, calc((100% - 1120px) / 2));
-      width: calc(100% - var(--settings-page-left-offset) - var(--configuration-editor-width, 560px) - 16px);
+      width: calc(100% - var(--settings-page-left-offset) - var(--side-drawer-width) - 16px);
       margin-inline-start: var(--settings-page-left-offset);
       margin-inline-end: auto;
     }
@@ -9657,6 +9669,8 @@ const settingsStyles = `
   }
   .settings-navigation {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    min-width: 0;
     gap: 12px;
   }
   .settings-navigation h2 {
@@ -9664,11 +9678,17 @@ const settingsStyles = `
   }
   .settings-navigation-actions {
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 15em), 1fr));
     gap: 10px;
   }
   .settings-navigation-actions ha-button {
     width: 100%;
+    min-width: 0;
+  }
+  .settings-navigation-actions ha-button::part(base) {
+    height: 100%;
+    min-height: 40px;
+    padding-inline: 8px;
   }
   .settings-scroll-section {
     scroll-margin-block-start: 16px;
@@ -11060,15 +11080,25 @@ const responsiveStyles = `
     margin-top: 8px;
   }
   :host([narrow]) .history-panel .history-page-actions {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+    display: flex;
+    flex-wrap: wrap;
     width: 100%;
     gap: 8px;
   }
-  :host([narrow]) .history-panel .history-page-actions ha-button {
+  :host([narrow]) .history-panel .history-page-actions ha-button,
+  :host([narrow]) .entity-replacement-actions ha-button {
+    flex: 1 1 auto;
     min-width: 0;
+    width: auto;
   }
-  :host([narrow]) .history-panel .history-page-actions ha-button::part(base) {
+  :host([narrow]) .history-panel .history-page-actions ha-button::part(base),
+  :host([narrow]) .entity-replacement-actions ha-button::part(base) {
     padding-inline: 8px;
+    height: auto;
+    min-height: 40px;
+  }
+  :host([narrow]) .entity-replacement-actions ha-button[appearance="plain"]::part(base) {
+    padding-inline: var(--ha-space-1, 4px);
   }
   :host([narrow]) .history-panel .history-page-actions ha-button::part(label) {
     white-space: normal;
@@ -11170,12 +11200,30 @@ const responsiveStyles = `
     display: none;
   }
 
+  @container (max-width: 48em) {
+    .selection-actions {
+      gap: var(--ha-space-1, 4px);
+    }
+    .selection-actions ha-button::part(base) {
+      width: 40px;
+      padding-inline: 0;
+    }
+    .selection-actions ha-icon {
+      margin-inline-end: 0;
+    }
+    /* Keep the translated action and its count available to screen readers. */
+    .selection-actions ha-button::part(label) {
+      position: absolute;
+      clip-path: inset(50%);
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+    }
+  }
+
   /* Medium screens */
   @media (max-width: 1000px) {
     .summary {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-    .settings-navigation-actions {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
     .rules-layout.has-editor [data-rules-table-page] {
@@ -11192,9 +11240,6 @@ const responsiveStyles = `
 
   /* Small screens */
   @media (max-width: 700px) {
-    .settings-navigation-actions {
-      grid-template-columns: 1fr;
-    }
     main {
       padding: 12px;
     }
@@ -11343,10 +11388,6 @@ const responsiveStyles = `
     hass-tabs-subpage-data-table {
       --data-table-row-height: 72px;
     }
-    .selection-actions {
-      max-width: 44vw;
-      overflow-x: auto;
-    }
     .alert-details-occurrences {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
@@ -11435,6 +11476,29 @@ const responsiveStyles = `
 
 // Applied inside the native components' shadow roots by the shared table layout.
 const mobileTablePageStyles = `
+  .selection-bar {
+    container-type: inline-size;
+  }
+  @media (max-width: 520px) {
+    :host([narrow]) .selection-bar {
+      padding: 0 4px;
+    }
+    :host([narrow]) .selection-controls {
+      display: grid;
+      grid-template-columns: auto 1fr;
+      gap: 0;
+      align-items: center;
+    }
+    :host([narrow]) .selection-controls > ha-icon-button {
+      grid-row: span 2;
+    }
+    :host([narrow]) .selection-controls p {
+      margin: 0;
+      text-align: center;
+      font-size: var(--ha-font-size-s, 12px);
+      line-height: 1;
+    }
+  }
   :host([narrow]) ha-data-table {
     height: auto;
     --data-table-row-height: 72px;
