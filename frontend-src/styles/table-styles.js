@@ -164,19 +164,12 @@ export const tableStyles = `
     margin-bottom: var(--ha-space-4, 16px);
     padding: 8px var(--ha-space-4, 16px);
     border-radius: var(--ha-border-radius-lg, 12px);
-    background: var(--ha-color-fill-danger-quiet-resting, var(--secondary-background-color));
+    background: color-mix(in srgb, var(--alert-icon-color) 10%, transparent);
     color: var(--primary-text-color);
   }
-  .alert-details-status-pending {
-    background: var(--ha-color-fill-warning-quiet-resting, var(--secondary-background-color));
-  }
-  .alert-details-status-acknowledged {
-    background: var(--ha-color-fill-primary-quiet-resting, var(--secondary-background-color));
-  }
-  .alert-details-status-resolved {
-    background: var(--secondary-background-color);
-  }
   .alert-details-status-icon {
+    color: var(--alert-icon-color);
+    --mdc-icon-size: 22px;
     display: inline-flex;
     width: 28px;
     height: 28px;
@@ -186,7 +179,7 @@ export const tableStyles = `
     border-radius: var(--ha-border-radius-circle, 50%);
     background: color-mix(in srgb, currentColor 12%, transparent);
   }
-  .alert-details-status-icon ha-svg-icon {
+  .alert-details-status-icon ha-icon {
     width: 22px;
     height: 22px;
   }

@@ -1,4 +1,4 @@
-import { AUTOMATIC_ALERT_APPEARANCE } from "../utils/constants.js";
+import { ALERT_APPEARANCE, alertThemeColor } from "../utils/constants.js";
 
 export const DASHBOARD_MOBILE_QUERY = "(max-width: 600px)";
 
@@ -30,8 +30,8 @@ export const dashboardStyles = `
   .types { display: flex; gap: 4px; flex-wrap: wrap; flex: 0 0 auto; max-width: 60px; align-items: center; }
   ha-icon { color: var(--alert-icon-color); flex: none; border-radius: 50%; padding: 8px;
     background: color-mix(in srgb, var(--alert-icon-color) 12%, transparent); }
-  ${Object.entries(AUTOMATIC_ALERT_APPEARANCE).map(([type, { color }]) => (
-    `:where([data-automatic-colors]) [data-alert-type="${type}"] { --alert-icon-color: var(--${color}-color, var(--state-icon-color)); }`
+  ${Object.entries(ALERT_APPEARANCE).map(([type, { color }]) => (
+    `:where([data-automatic-colors]) [data-alert-type="${type}"] { --alert-icon-color: ${alertThemeColor(color)}; }`
   )).join("\n  ")}
   :where([data-automatic-colors]) .alert-tile:where([data-alert-type]) {
     background: color-mix(in srgb, var(--alert-icon-color) 7%, var(--ha-card-background, var(--card-background-color)));

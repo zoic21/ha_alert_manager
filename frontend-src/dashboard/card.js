@@ -1,18 +1,13 @@
 import "./frontend-ready.js";
 import { navigate } from "../utils/navigation.js";
 import { connectDashboard } from "../api/dashboard.js";
-import { AUTOMATIC_ALERT_APPEARANCE } from "../utils/constants.js";
+import { ALERT_APPEARANCE, AUTOMATIC_ALERT_APPEARANCE } from "../utils/constants.js";
 import { esc } from "../utils/escaping.js";
 import { conditionText, date, durationText, entityDisplayName } from "../utils/formatting.js";
 import { DASHBOARD_MOBILE_QUERY, dashboardStyles } from "../styles/dashboard-styles.js";
 import { dashboardText } from "./translations.js";
 import { dashboardGroups, dashboardName, dashboardTarget } from "./groups.js";
 import { AlertManagerCardEditor, dashboardIconColor, validateDashboardConfig } from "./editor.js";
-
-const dashboardOtherIcons = Object.freeze({
-  coherence: "mdi:check-network-outline",
-  rule: "mdi:format-list-checks",
-});
 
 export class AlertManagerCard extends HTMLElement {
   // HA must keep the hidden card connected so a new alert can make it visible.
@@ -105,10 +100,8 @@ export class AlertManagerCard extends HTMLElement {
   }
   _icon(type, label = this._typeName(type)) {
     const name = esc(label);
-    const appearance = Object.hasOwn(AUTOMATIC_ALERT_APPEARANCE, type) ? AUTOMATIC_ALERT_APPEARANCE[type] : null;
-    const icon = appearance?.icon ?? (Object.hasOwn(dashboardOtherIcons, type) ? dashboardOtherIcons[type] : "mdi:alert-circle-outline");
-    const automaticType = appearance ? ` data-alert-type="${type}"` : "";
-    return `<ha-icon class="alert-icon" icon="${icon}"${automaticType} role="img" aria-label="${name}" title="${name}"></ha-icon>`;
+    const alertType = Object.hasOwn(ALERT_APPEARANCE, type) ? type : "alert";
+    return `<ha-icon class="alert-icon" icon="${ALERT_APPEARANCE[alertType].icon}" data-alert-type="${alertType}" role="img" aria-label="${name}" title="${name}"></ha-icon>`;
   }
   _tile(group) {
     const alert = group.alerts[0];
@@ -129,9 +122,9 @@ export class AlertManagerCard extends HTMLElement {
       ${multiple ? group.types.map((type) => this._icon(type)).join("") : this._icon(alert.type)}
       ${multiple ? `<span class="alert-count" aria-hidden="true">${group.alerts.length}</span>` : ""}</div>`;
     const type = group.types[0];
-    const automaticType = group.types.length === 1 && Object.hasOwn(AUTOMATIC_ALERT_APPEARANCE, type)
+    const tileType = group.types.length === 1 && Object.hasOwn(ALERT_APPEARANCE, type)
       ? ` data-alert-type="${type}"` : "";
-    return `<ha-card class="alert-tile" data-grouped="${multiple}"${automaticType}><a class="tile alert-link" data-key="${esc(group.key)}" href="${esc(this._sample ? "/alert-manager/overview" : dashboardTarget(group, this._config))}">
+    return `<ha-card class="alert-tile" data-grouped="${multiple}"${tileType}><a class="tile alert-link" data-key="${esc(group.key)}" href="${esc(this._sample ? "/alert-manager/overview" : dashboardTarget(group, this._config))}">
       <ha-ripple></ha-ripple>
       ${icon}
       <div class="content alert-content"><div class="name alert-title" title="${esc(fullName)}">${esc(name)}</div>
@@ -183,7 +176,8 @@ export class AlertManagerCard extends HTMLElement {
       ${status === "unavailable" ? `<ha-button appearance="plain" data-retry><ha-icon slot="start" icon="mdi:refresh" aria-hidden="true"></ha-icon>${esc(this._t("dashboard.retry"))}</ha-button>` : ""}</div></ha-card>`;
     const alignment = this._config.alignment ?? "left";
     const color = dashboardIconColor(this._config.icon_color);
-    const automaticColors = this._config.icon_color === undefined ? " data-automatic-colors" : "";
+    const automaticColors = this._config.icon_color === undefined || this._config.icon_color === "state"
+      ? " data-automatic-colors" : "";
     const markup = `<style>${dashboardStyles}</style><div class="dashboard" data-alignment="${alignment}" style="--alert-icon-color: ${esc(color)}"${automaticColors}>${content}</div>`;
     const alertStyles = this._config.alert_styles ?? "";
     if (markup === this._markup && alertStyles === this._alertStyles.textContent) {

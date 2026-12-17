@@ -610,11 +610,13 @@ class NotificationRuntime:
                 title = self._delivery.text("neutral_title", "Notification")
             if self._unloading:
                 return
+            alert_type, click_url = self._batch_target(kind, selected)
             result = await self._delivery.async_send(
                 targets=profile["targets"],
                 title=title,
                 message=message,
-                click_url=self._batch_url(kind, selected),
+                click_url=click_url,
+                alert_type=alert_type,
                 kind="neutral" if presentation == "neutral" else kind,
             )
             await self._async_record_delivery(profile, kind, selected, result)
@@ -874,15 +876,21 @@ class NotificationRuntime:
         return title, "\n".join(lines)
 
     @staticmethod
-    def _batch_url(kind: str, items: list[_NotificationItem]) -> str:
-        """Open HA settings for updates, otherwise the relevant alert view."""
-        if all(item.alert_type == "update_available" for item in items):
-            return "/config"
+    def _batch_target(
+        kind: str, items: list[_NotificationItem]
+    ) -> tuple[str | None, str]:
+        """Share the common alert type between icon selection and navigation."""
+        first = items[0]
+        alert_type = first.alert_type
+        if not all(item.alert_type == alert_type for item in items):
+            alert_type = None
+        if alert_type == "update_available":
+            return alert_type, "/config"
         if kind in ("resolved", "started_resolved"):
-            return "/alert-manager/history"
+            return alert_type, "/alert-manager/history"
         if len(items) == 1:
-            return f"/alert-manager?alert={quote(items[0].alert_id, safe='')}"
-        return "/alert-manager"
+            return alert_type, f"/alert-manager?alert={quote(first.alert_id, safe='')}"
+        return alert_type, "/alert-manager"
 
     def _profile(self, profile_id: str) -> dict[str, Any]:
         """Resolve one enabled profile or raise a stable API error."""

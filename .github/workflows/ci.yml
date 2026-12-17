@@ -33,8 +33,9 @@ jobs:
       - run: npm run build
       - run: npm run lint:frontend
       - run: npm run test:frontend
-      - name: Check generated frontend bundle
-        run: git diff --exit-code -- custom_components/alert_manager/frontend custom_components/alert_manager/frontend_version.py
+      - name: Check generated frontend and notification icons
+        run: |
+          git diff --exit-code -- custom_components/alert_manager/{frontend,frontend_version.py,alert_appearance.py}
 
   home-assistant-validation:
     runs-on: ubuntu-latest
