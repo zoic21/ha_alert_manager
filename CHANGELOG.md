@@ -5,6 +5,22 @@ Development, beta and release-candidate entries summarize user-facing changes. I
 implementation details, cosmetic adjustments, temporary experiments and changes reverted
 before a stable release are intentionally omitted.
 
+## 2.11.0 — December 17, 2026
+
+- **Recognize the same alert everywhere.** The dashboard card, Overview,
+  alert details and new Companion app notifications now use the same icons
+  and colors. Look for a blue update icon for available updates and an
+  amber battery for low batteries.
+- **See what’s in a grouped notification.** If several batteries run low
+  at once, you’ll see the battery icon. A mix of different alerts uses
+  the red alert icon.
+- **Choose your card colors.** The default setting now follows the alert
+  type. If you picked a specific color for your card, it stays in place.
+
+**To update**, install Alert Manager 2.11.0 in the Home Assistant Marketplace
+or HACS, restart Home Assistant, then refresh your browser or reopen the
+Companion App.
+
 ## 2.10.0 — December 14, 2026
 
 - **Open the source of a missing reference.** In Coherence, the link at the

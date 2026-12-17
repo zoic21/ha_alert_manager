@@ -2059,7 +2059,8 @@ test("dashboard renders one compact table with the required default columns and 
   assert.equal(panel._nativeTableCell("overview", active, "integration"), "MQTT");
   const status = panel._nativeStatusCell(active, "overview");
   assert.equal(status.attributes["aria-label"], "Alerte active");
-  assert.equal(status.children[0].tagName, "HA-SVG-ICON");
+  assert.equal(status.children[0].tagName, "HA-ICON");
+  assert.equal(status.children[0].attributes.icon, "mdi:format-list-checks");
   assert.match(status.style.cssText, /align-items:center;justify-content:center/);
   assert.match(status.children[0].style.cssText, /margin:0/);
   assert.match(status.children[0].style.cssText, /translate\(-50%,-50%\)/);
@@ -6006,6 +6007,35 @@ test("alert states retain their native presentation in the table and details", (
     const cell = panel._nativeStatusCell(row, "overview");
     assert.equal(cell.attributes["aria-label"], expected);
     assert.equal(cell.style.cssText.includes("--error-color"), status === "active");
+  }
+});
+
+test("native table rows and the details header show the same type and status icons", () => {
+  const panel = tablePanel();
+  const check = (kind, row, icon, color) => {
+    const [native] = panel._nativeTableData(kind, [row]);
+    assert.equal(native.source, undefined);
+    const cell = panel._nativeTableCell(kind, native, "status");
+    assert.equal(cell.children[0].attributes.icon, `mdi:${icon}`);
+    assert.ok(cell.style.cssText.includes(`color:var(--${color}-color`));
+    const details = panel._renderAlertDetails(kind, row);
+    assert.ok(details.includes(`--alert-icon-color:var(--${color}-color`));
+    assert.ok(details.includes(`class="alert-details-status-icon" aria-hidden="true"><ha-icon icon="mdi:${icon}"`));
+  };
+  for (const [type, icon, color] of [
+    ["update_available", "update", "blue"], ["battery", "battery-low", "amber"],
+    ["coherence", "check-network-outline", "red"], ["rule", "format-list-checks", "red"],
+    ["constructor", "alert-circle", "red"],
+  ]) {
+    panel._alerts.alerts = [currentAlert({ type })];
+    check("overview", panel._tableRows("overview")[0], icon, color);
+  }
+  const [, pending, acknowledged] = panel._tableRows("overview");
+  check("overview", pending, "clock-outline", "orange");
+  check("overview", acknowledged, "check-circle-outline", "blue");
+  for (const acknowledged of [false, true]) {
+    const [row] = panel._tableRows("history", [historyEvent({ type: "battery", acknowledged })]);
+    check("history", row, "check-circle", "green");
   }
 });
 

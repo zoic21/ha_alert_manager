@@ -105,11 +105,14 @@ Reminders are grouped per profile and stop on acknowledgement or resolution. Aft
 
 ### Mobile navigation and delivery details
 
-Recognized Companion targets receive native `notification_icon` and `color` metadata and an emoji-free title. Actual icon/color rendering depends on the client. Generic targets receive the corresponding emoji prefix in the title.
+For a new alert, the Companion app receives the same [icon and color by alert type](dashboard-and-history.md#alert-icons-and-colors) as Overview. If several new alerts share a type, the notification keeps that icon, even across devices. A mix of types uses one red alert icon. Informational exceptions are handled separately before choosing the icon.
+
+Alert Manager sends `notification_icon`, `color` and a contrasting `notification_icon_color` for the iOS glyph. The phone controls the final rendering. A custom Home Assistant theme can change shades in the interface. Generic targets keep the event emoji in the title.
 
 | Delivery | Icon | Color |
 | --- | --- | --- |
-| New alert | Alert circle | Red |
+| New alerts of one type | By alert type | By alert type |
+| New alerts of mixed or unknown types | Alert circle | Red |
 | Recovery | Check circle | Green |
 | Reminder | Ringing bell | Orange |
 | Combined activation and recovery | Check circle | Blue |

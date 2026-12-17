@@ -25,6 +25,24 @@ Older history entries retain only the label information originally recorded.
 
 A clickable previous-occurrence count opens History filtered to the same stable alert ID. The filter can be changed or cleared. Flapping alerts also show their count/threshold and retained occurrence times in the timeline.
 
+### Alert icons and colors
+
+The dashboard card, Overview, alert details and new [Companion notifications](configuration.md#mobile-navigation-and-delivery-details) use the same icon and color for each active alert type.
+
+| Active alert | Icon | Color |
+| --- | --- | --- |
+| Unavailable entity | `mdi:help-network-outline` | Red |
+| Connectivity loss | `mdi:lan-disconnect` | Orange |
+| Missing UniFi device | `mdi:router-wireless` | Teal |
+| Low battery | `mdi:battery-low` | Amber |
+| Automation or script error | `mdi:script-text-outline` | Purple |
+| Flapping | `mdi:pulse` | Pink |
+| Available update | `mdi:update` | Blue |
+| Custom rule | `mdi:format-list-checks` | Red |
+| Coherence | `mdi:check-network-outline` | Red |
+
+Upcoming alerts show an orange clock. Acknowledged alerts show a blue check mark. History shows a green check mark for resolved alerts and keeps the previous acknowledgement in the status label.
+
 ### Read the timeline
 
 Alert details always show a chronological timeline in pending, active and historical views. Colored markers distinguish detection, activation, resolution, sequence steps, acknowledgement and notification deliveries. Values appear with their recorded units; transitions show departure → arrival, and completed sequences retain observed step values, times and durations. Older occurrences without recorded sequence evidence show that it is unavailable.
@@ -83,14 +101,14 @@ alignment: left
 | `group_by_device` | Group matching alerts by device; default `true`. Without a device, each alert remains separate. |
 | `alignment` | `left`, `center` or `right`; default `left`. |
 | `alert_styles` | Optional CSS string applied after the default styles, inside this card only. Available as **Custom CSS** in the editor; see the selectors and Bubble example below. |
-| `icon_color` | Optional color from Home Assistant's native palette. If set, it overrides the automatic rules' default colors. Available in custom CSS as `var(--alert-icon-color)`. |
+| `icon_color` | Omit this setting or use `state` to follow the alert type. An explicit color overrides all types on this card only. Available in custom CSS as `var(--alert-icon-color)`. |
 | `label` | Legacy single label ID, normalized to `labels` when read. An explicit `labels` list takes precedence. |
 
 <img src="assets/screenshots/card%20configuration.png" alt="Native visual editor for card tile limits, sorting, labels and grouping">
 
 These settings belong to each card and are also available in the native visual editor. They do not change monitoring, notifications, global counters or History. Label and automatic rule filters run before grouping. A filtered-out alert never contributes to a group, its count, age or sorting.
 
-Automatic alerts have an icon and theme color for each category, including a blue update icon. A tile containing one automatic category also has a lightly tinted background. Mixed tiles keep the theme background and show the color of each automatic category on its icon.
+With automatic colors, a tile containing a single type has a lightly tinted background. A mixed tile keeps the theme background and shows one colored icon per type.
 
 Sorting runs before the tile limit. Grouped cards use the newest or oldest retained activation time for date sorting; equal values are ordered by stable identifiers. Updating an alert message does not change its activation date. Alphabetical sorting follows the Home Assistant language and the displayed name.
 

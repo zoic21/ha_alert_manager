@@ -35,13 +35,6 @@ const MDI_CLOSE = "M19,6.41L17.59,5L12,10.59L6.41,5L5,6.41L10.59,12L5,17.59L6.41
 
 const MDI_PLUS = "M19,13H13V19H11V13H5V11H11V5H13V11H19V13Z";
 
-
-const MDI_ALERT_CIRCLE_OUTLINE = "M13,14H11V10H13M13,18H11V16H13M12,2C6.48,2 2,6.48 2,12C2,17.52 6.48,22 12,22C17.52,22 22,17.52 22,12C22,6.48 17.52,2 12,2M12,20C7.58,20 4,16.42 4,12C4,7.58 7.58,4 12,4C16.42,4 20,7.58 20,12C20,16.42 16.42,20 12,20Z";
-
-const MDI_CLOCK_OUTLINE = "M12,20C7.58,20 4,16.42 4,12C4,7.58 7.58,4 12,4C16.42,4 20,7.58 20,12C20,16.42 16.42,20 12,20M12,2C6.48,2 2,6.48 2,12C2,17.52 6.48,22 12,22C17.52,22 22,17.52 22,12C22,6.48 17.52,2 12,2M12.5,7H11V13L16.25,16.15L17,14.92L12.5,12.25V7Z";
-
-const MDI_CHECK_CIRCLE_OUTLINE = "M12,2C6.48,2 2,6.48 2,12C2,17.52 6.48,22 12,22C17.52,22 22,17.52 22,12C22,6.48 17.52,2 12,2M10,17L5,12L6.41,10.59L10,14.17L17.59,6.58L19,8L10,17Z";
-
 const MDI_DOTS_VERTICAL = "M12,8C13.1,8 14,7.1 14,6C14,4.9 13.1,4 12,4C10.9,4 10,4.9 10,6C10,7.1 10.9,8 12,8M12,10C10.9,10 10,10.9 10,12C10,13.1 10.9,14 12,14C13.1,14 14,13.1 14,12C14,10.9 13.1,10 12,10M12,16C10.9,16 10,16.9 10,18C10,19.1 10.9,20 12,20C13.1,20 14,19.1 14,18C14,16.9 13.1,16 12,16Z";
 
 const MDI_DOWNLOAD = "M5,20H19V18H5M19,9H15V3H9V9H5L12,16L19,9Z";
@@ -90,6 +83,44 @@ export const AUTOMATIC_ALERT_APPEARANCE = Object.freeze({
   update_available: { icon: "mdi:update", color: "blue" },
 });
 
+// Shared by the two bundles and the generated Companion notification palette.
+export const ALERT_APPEARANCE = Object.freeze({
+  ...AUTOMATIC_ALERT_APPEARANCE,
+  coherence: { icon: "mdi:check-network-outline", color: "red" },
+  rule: { icon: "mdi:format-list-checks", color: "red" },
+  alert: { icon: "mdi:alert-circle", color: "red" },
+});
+
+const ALERT_STATE_APPEARANCE = Object.freeze({
+  pending: { icon: "mdi:clock-outline", color: "orange" },
+  acknowledged: { icon: "mdi:check-circle-outline", color: "blue" },
+  resolved: { icon: "mdi:check-circle", color: "green" },
+});
+
+export const NOTIFICATION_APPEARANCE = Object.freeze({
+  started: ALERT_APPEARANCE.alert,
+  reminder: { icon: "mdi:bell-ring", color: "orange" },
+  resolved: ALERT_STATE_APPEARANCE.resolved,
+  started_resolved: { icon: "mdi:check-circle", color: "blue" },
+  neutral: { icon: "mdi:information", color: "blue" },
+  test: { icon: "mdi:bell-check", color: "blue" },
+});
+
+export const ALERT_COLORS = Object.freeze({
+  red: "#F44336", orange: "#FF9800", teal: "#009688", amber: "#FFC107",
+  purple: "#9C27B0", pink: "#E91E63", blue: "#2196F3", green: "#4CAF50",
+});
+
+export function alertAppearance(type, status = "active") {
+  if (Object.hasOwn(ALERT_STATE_APPEARANCE, status)) return ALERT_STATE_APPEARANCE[status];
+  return Object.hasOwn(ALERT_APPEARANCE, type) ? ALERT_APPEARANCE[type] : ALERT_APPEARANCE.alert;
+}
+
+export function alertThemeColor(color) {
+  const fallback = color === "red" ? `var(--error-color, ${ALERT_COLORS.red})` : ALERT_COLORS[color];
+  return `var(--${color}-color, ${fallback})`;
+}
+
 const ACTION_ICONS = Object.freeze({
   "save-automatic": "mdi:content-save",
   "save-rule": "mdi:content-save",
@@ -118,4 +149,4 @@ const ACTION_ICONS = Object.freeze({
   "correct-selected-coherence": "mdi:check-all",
 });
 
-export { TRANSITION_RULE_SOURCES, TABS, MDI_CLOSE, MDI_PLUS, MDI_ALERT_CIRCLE_OUTLINE, MDI_CLOCK_OUTLINE, MDI_CHECK_CIRCLE_OUTLINE, MDI_DOTS_VERTICAL, MDI_DOWNLOAD, MDI_UPLOAD, MDI_FILTER_VARIANT_REMOVE, MAX_DURATION_SECONDS, MIN_NOTIFICATION_REMINDER_SECONDS, DEFAULT_NOTIFICATION_REMINDER_SECONDS, TEXT_RULE_OPERATORS, RANGE_RULE_OPERATORS, ATTRIBUTE_RULE_SOURCES, VARIATION_RULE_SOURCES, VARIATION_RULE_OPERATORS, ALERT_MANAGER_ENTITY_IDS, CUSTOM_RULE_EXCLUDED_ENTITY_IDS, ACTION_ICONS };
+export { TRANSITION_RULE_SOURCES, TABS, MDI_CLOSE, MDI_PLUS, MDI_DOTS_VERTICAL, MDI_DOWNLOAD, MDI_UPLOAD, MDI_FILTER_VARIANT_REMOVE, MAX_DURATION_SECONDS, MIN_NOTIFICATION_REMINDER_SECONDS, DEFAULT_NOTIFICATION_REMINDER_SECONDS, TEXT_RULE_OPERATORS, RANGE_RULE_OPERATORS, ATTRIBUTE_RULE_SOURCES, VARIATION_RULE_SOURCES, VARIATION_RULE_OPERATORS, ALERT_MANAGER_ENTITY_IDS, CUSTOM_RULE_EXCLUDED_ENTITY_IDS, ACTION_ICONS };

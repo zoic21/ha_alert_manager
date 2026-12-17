@@ -458,6 +458,7 @@ test("editor translates appearance controls and allows clearing the custom color
   editor.setConfig({ max_tiles: 5, label: "home", alignment: "center", icon_color: [0, 128, 255] });
   assert.deepEqual(editor._form.schema.find((field) => field.name === "alignment").selector.select.options,
     [{ value: "left", label: "Gauche" }, { value: "center", label: "Centre" }, { value: "right", label: "Droite" }]);
+  assert.match(editor._form.computeHelper({ name: "icon_color" }), /type d’alerte/);
   let config;
   editor.addEventListener("config-changed", (event) => { config = event.detail.config; });
   editor._form.dispatchEvent(new CustomEvent("value-changed", { detail: { value: { icon_color: undefined, alignment: "right" } } }));
@@ -962,6 +963,29 @@ test("automatic types use theme colors and individual icons in single and mixed 
   card.setConfig({ icon_color: "green" });
   assert.match(card.shadowRoot.innerHTML, /style="--alert-icon-color: var\(--green-color\)">/);
   assert.doesNotMatch(card.shadowRoot.innerHTML, /data-automatic-colors>/);
+});
+
+test("the native state color restores automatic colors, including custom rules and coherence", () => {
+  const card = new AlertManagerCard();
+  card._value = { status: "ready", snapshot: { alerts: [
+    alert("rule", { type: "rule" }), alert("coherence", { type: "coherence" }),
+    alert("battery"), alert("other", { type: "constructor" }),
+  ] } };
+  card.setConfig({});
+  const automatic = card.shadowRoot.innerHTML;
+  card.setConfig({ icon_color: "state" });
+  assert.equal(card.shadowRoot.innerHTML, automatic);
+  assert.match(automatic, /data-automatic-colors>/);
+  assert.match(automatic, /icon="mdi:format-list-checks" data-alert-type="rule"/);
+  assert.match(automatic, /icon="mdi:check-network-outline" data-alert-type="coherence"/);
+  assert.match(automatic, /icon="mdi:alert-circle" data-alert-type="alert"/);
+  for (const type of ["rule", "coherence", "alert"]) {
+    assert.ok(automatic.includes(`[data-alert-type="${type}"] { --alert-icon-color: var(--red-color`));
+  }
+  card.setConfig({ icon_color: "#112233" });
+  assert.doesNotMatch(card.shadowRoot.innerHTML, /data-automatic-colors>/);
+  assert.match(card.shadowRoot.innerHTML, /--alert-icon-color: #112233/);
+  assert.match(card.shadowRoot.innerHTML, /icon="mdi:battery-low"/);
 });
 
 test("all sort orders use retained activations or displayed names with stable ties", () => {

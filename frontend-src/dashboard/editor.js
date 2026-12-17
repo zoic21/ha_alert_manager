@@ -117,7 +117,7 @@ export class AlertManagerCardEditor extends HTMLElement {
       { name: "alert_styles", selector: { text: { multiline: true } } },
     ];
     this._form.computeLabel = ({ name }) => dashboardText(this._hass?.locale?.language, `dashboard.${name}`);
-    this._form.computeHelper = ({ name }) => name === "alert_styles"
-      ? dashboardText(this._hass?.locale?.language, "dashboard.alert_styles_help") : "";
+    this._form.computeHelper = ({ name }) => name === "alert_styles" || name === "icon_color"
+      ? dashboardText(language, `dashboard.${name}_help`) : "";
   }
 }

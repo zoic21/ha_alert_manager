@@ -174,7 +174,7 @@ def test_notification_compact_titles(
             title=title,
             message=message,
             kind=kind,
-            click_url=runtime._batch_url(kind, items),
+            click_url=runtime._batch_target(kind, items)[1],
         )
     )
     mobile, generic = hass.services.calls
@@ -231,7 +231,10 @@ def test_notification_batch_url(kind, count, expected_url) -> None:
         for index in range(count)
     ]
 
-    assert NotificationRuntime._batch_url(kind, items) == expected_url
+    assert NotificationRuntime._batch_target(kind, items) == (
+        "unavailable",
+        expected_url,
+    )
 
 
 @pytest.mark.parametrize(
@@ -1686,17 +1689,14 @@ def test_rule_label_edit_discards_only_its_pending_notifications(hass, entry):
         assert alert_ids[0] not in runtime._runtime["profile"]
         await runtime._async_flush_batch("profile", "started")
         assert len(delivery.calls) == 1
-        assert (
-            runtime._batch_url(
-                "started",
-                [
-                    _NotificationItem.from_event(
-                        manager.records[alert_ids[1]].as_public_dict()
-                    )
-                ],
-            )
-            == delivery.calls[0]["click_url"]
-        )
+        assert runtime._batch_target(
+            "started",
+            [
+                _NotificationItem.from_event(
+                    manager.records[alert_ids[1]].as_public_dict()
+                )
+            ],
+        ) == ("rule", delivery.calls[0]["click_url"])
         await manager.async_unload()
 
     asyncio.run(scenario())

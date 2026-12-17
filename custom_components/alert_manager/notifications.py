@@ -21,6 +21,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import slugify
 
+from .alert_appearance import ALERT_ICONS, NOTIFICATION_ICONS
 from .const import (
     DOMAIN,
     MAX_DELAY,
@@ -51,13 +52,12 @@ _EXCEPTION_KEYS = {
 }
 _TEST_TITLE = "Alert Manager — Test notification"
 _TEST_MESSAGE = "This confirms that the notification profile works."
-_NOTIFICATION_ICONS = {
-    "started": ("mdi:alert-circle", "🚨", "#F44336"),
-    "reminder": ("mdi:bell-ring", "🔔", "#FF9800"),
-    "resolved": ("mdi:check-circle", "✅", "#4CAF50"),
-    "started_resolved": ("mdi:check-circle", "✅", "#2196F3"),
-    "test": ("mdi:bell-check", "", "#2196F3"),
-    "neutral": ("mdi:information", "\u2139\ufe0f", "#2196F3"),
+_NOTIFICATION_EMOJIS = {
+    "started": "🚨",
+    "reminder": "🔔",
+    "resolved": "✅",
+    "started_resolved": "✅",
+    "neutral": "\u2139\ufe0f",
 }
 
 _LOGGER = logging.getLogger(__name__)
@@ -125,31 +125,13 @@ class NotificationManager:
         message: str,
         click_url: str | None = None,
         kind: str | None = None,
+        alert_type: str | None = None,
     ) -> dict[str, Any]:
-        """Send plain title text; select native icons or emoji per target and kind."""
-        delivered, failed = await self._async_send_targets(
-            targets,
-            title=title,
-            message=message,
-            click_url=click_url,
-            kind=kind,
-        )
-        return {
-            "success": bool(delivered),
-            "delivered_targets": delivered,
-            "failed_targets": failed,
-        }
-
-    async def _async_send_targets(
-        self,
-        targets: list[str],
-        *,
-        title: str,
-        message: str,
-        click_url: str | None,
-        kind: str | None,
-    ) -> tuple[list[str], list[dict[str, str]]]:
-        """Deliver one batch concurrently and isolate known HA service failures."""
+        """Select presentation once per batch and deliver concurrently."""
+        appearance = NOTIFICATION_ICONS.get(kind or "")
+        if kind == "started" and alert_type:
+            appearance = ALERT_ICONS.get(alert_type, appearance)
+        emoji = _NOTIFICATION_EMOJIS.get(kind or "", "")
         results = await asyncio.gather(
             *(
                 self._async_send_target(
@@ -157,7 +139,8 @@ class NotificationManager:
                     title=title,
                     message=message,
                     click_url=click_url,
-                    kind=kind,
+                    appearance=appearance,
+                    emoji=emoji,
                 )
                 for target in targets
             )
@@ -169,7 +152,11 @@ class NotificationManager:
                 delivered.append(target)
             else:
                 failed.append({"entity_id": target, "error": error})
-        return delivered, failed
+        return {
+            "success": bool(delivered),
+            "delivered_targets": delivered,
+            "failed_targets": failed,
+        }
 
     async def _async_send_target(
         self,
@@ -178,21 +165,25 @@ class NotificationManager:
         title: str,
         message: str,
         click_url: str | None,
-        kind: str | None,
+        appearance: tuple[str, str, str] | None,
+        emoji: str,
     ) -> str | None:
         """Call one native notify entity and return a bounded known error."""
         try:
-            icon, emoji, color = _NOTIFICATION_ICONS.get(kind or "", (None, "", None))
             mobile_service = (
-                self._mobile_notify_service(target) if click_url or icon else None
+                self._mobile_notify_service(target) if click_url or appearance else None
             )
             if mobile_service is not None:
                 data: dict[str, str] = {}
                 if click_url:
                     data.update(url=click_url, clickAction=click_url)
-                if icon:
-                    data["notification_icon"] = icon
-                    data["color"] = color
+                if appearance:
+                    icon, color, glyph = appearance
+                    data.update(
+                        notification_icon=icon,
+                        color=color,
+                        notification_icon_color=glyph,
+                    )
                 await self._hass.services.async_call(
                     NOTIFY_DOMAIN,
                     mobile_service,

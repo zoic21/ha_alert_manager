@@ -4,7 +4,7 @@ export { navigate };
 import { alertLabelIds } from "../utils/alert-labels.js";
 import { handleAutomaticAction } from "../views/automatic.js";
 import { handleHistoryAction } from "../views/history.js";
-import { AUTOMATIC_ALERT_APPEARANCE, MAX_DURATION_SECONDS, MDI_ALERT_CIRCLE_OUTLINE, MDI_CHECK_CIRCLE_OUTLINE, MDI_CLOCK_OUTLINE, MDI_DOTS_VERTICAL, MDI_FILTER_VARIANT_REMOVE, TABS, TRANSITION_RULE_SOURCES } from "../utils/constants.js";
+import { AUTOMATIC_ALERT_APPEARANCE, MAX_DURATION_SECONDS, alertAppearance, alertThemeColor, MDI_DOTS_VERTICAL, MDI_FILTER_VARIANT_REMOVE, TABS, TRANSITION_RULE_SOURCES } from "../utils/constants.js";
 import { durationFieldValue, hydrateDurationFields, renderDurationControl } from "./duration-field.js";
 import { esc } from "../utils/escaping.js";
 import { DEFAULT_TABLE_STATE, REQUIRED_COLUMNS } from "../utils/table-preferences.js";
@@ -431,6 +431,7 @@ export function tableRows(kind, historyEvents = []) {
       const row = {
         id: history ? source.event_id : source.id,
         alertId: source.id,
+        alertType: source.type,
         source,
         status,
         statusGroupLabel: finalLabel,
@@ -827,7 +828,7 @@ export function tableSortStateColumn(column) {
 }
 
 export function nativeTableCell(kind, row, column) {
-    if (column === "status") return this._nativeStatusCell(row, kind);
+    if (column === "status") return this._nativeStatusCell(row);
     if (column === "entity") return this._nativeEntityCell(row, Boolean(this._narrow), kind);
     if (column === "entity_id") return this._nativeEntityIdCell(row);
     if (column === "device") return this._nativeDeviceCell(row);
@@ -844,36 +845,19 @@ export function nativeTableCell(kind, row, column) {
     return "—";
 }
 
-export function nativeStatusCell(row, kind) {
+export function nativeStatusCell(row) {
     if (!globalThis.document?.createElement) return row.statusLabel;
-    let path = MDI_ALERT_CIRCLE_OUTLINE;
-    let color = "var(--error-color,#db4437)";
-    let background = `color-mix(in srgb,${color} 12%,transparent)`;
-    if (row.status === "pending") {
-      path = MDI_CLOCK_OUTLINE;
-      color = "var(--warning-color,#f5a623)";
-      background = "color-mix(in srgb,var(--warning-color,#f5a623) 14%,transparent)";
-    } else if (row.status === "acknowledged") {
-      path = MDI_CHECK_CIRCLE_OUTLINE;
-      color = "var(--blue-color,var(--primary-color,#03a9f4))";
-      background = "color-mix(in srgb,var(--blue-color,var(--primary-color,#03a9f4)) 12%,transparent)";
-    } else if (kind === "history") {
-      path = MDI_CHECK_CIRCLE_OUTLINE;
-      color = row.acknowledged
-        ? "color-mix(in srgb,var(--blue-color,var(--primary-color,#03a9f4)) 70%,var(--secondary-text-color,#727272))"
-        : "var(--secondary-text-color,#727272)";
-      background = row.acknowledged
-        ? "color-mix(in srgb,var(--blue-color,var(--primary-color,#03a9f4)) 9%,transparent)"
-        : "var(--secondary-background-color,#f5f5f5)";
-    }
+    const appearance = alertAppearance(row.alertType, row.status);
+    const color = alertThemeColor(appearance.color);
+    const background = "color-mix(in srgb,currentColor 12%,transparent)";
     const status = document.createElement("span");
     status.setAttribute("role", "img");
     status.setAttribute("aria-label", row.statusLabel);
     status.title = row.statusLabel;
     status.style.cssText = `position:relative;display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;width:32px;height:32px;min-width:32px;min-height:32px;border-radius:50%;line-height:0;vertical-align:middle;color:${color};background:${background}`;
-    const icon = document.createElement("ha-svg-icon");
-    icon.path = path;
-    icon.style.cssText = "position:absolute;inset:50% auto auto 50%;display:block;width:20px;height:20px;min-width:20px;min-height:20px;margin:0;padding:0;line-height:0;transform:translate(-50%,-50%)";
+    const icon = document.createElement("ha-icon");
+    icon.setAttribute("icon", appearance.icon);
+    icon.style.cssText = "--mdc-icon-size:20px;position:absolute;inset:50% auto auto 50%;display:block;width:20px;height:20px;min-width:20px;min-height:20px;margin:0;padding:0;line-height:0;transform:translate(-50%,-50%)";
     status.append(icon);
     return status;
 }
@@ -1284,8 +1268,8 @@ export function renderAlertDetails(context) {
       ${summary.reevaluateLabel ? `<ha-dropdown-item value="reevaluate"><ha-icon slot="icon" icon="mdi:refresh"></ha-icon>${esc(summary.reevaluateLabel)}</ha-dropdown-item>` : ""}
     </ha-dropdown>` : ""}
     ${renderAlertDetailsNotice(notice)}
-    <section class="alert-details-summary alert-details-status-${esc(summary.status)}">
-      <span class="alert-details-status-icon" aria-hidden="true"><ha-svg-icon path="${esc(summary.iconPath)}"></ha-svg-icon></span>
+    <section class="alert-details-summary alert-details-status-${esc(summary.status)}" style="--alert-icon-color:${esc(summary.iconColor)}">
+      <span class="alert-details-status-icon" aria-hidden="true"><ha-icon icon="${esc(summary.icon)}"></ha-icon></span>
       <span class="alert-details-status-label">${esc(summary.statusLabel)}</span>
     </section>
     ${summary.labels?.length ? `<div class="alert-details-labels">${summary.labels.map((label) => `<ha-label dense${label.color ? ` color="${esc(label.color)}"` : ""} title="${esc(label.description || label.name)}">${esc(label.name)}${label.icon ? `<ha-icon slot="icon" icon="${esc(label.icon)}"></ha-icon>` : ""}</ha-label>`).join("")}</div>` : ""}
@@ -1336,11 +1320,7 @@ export function hydrateAlertDetailTimestamps(root = this._alertDetailsDialog) {
 }
 
 export function renderAlertDetailsPanel(kind, row) {
-    let iconPath = MDI_ALERT_CIRCLE_OUTLINE;
-    if (row.status === "pending") iconPath = MDI_CLOCK_OUTLINE;
-    if (row.status === "acknowledged" || kind === "history") {
-      iconPath = MDI_CHECK_CIRCLE_OUTLINE;
-    }
+    const appearance = alertAppearance(row.alertType, row.status);
     const menuAction = this._readOnly ? "" : kind === "overview" && row.status === "active"
       ? "acknowledge"
       : kind === "overview" && row.status === "acknowledged"
@@ -1357,7 +1337,8 @@ export function renderAlertDetailsPanel(kind, row) {
         notificationsLabel: this._t("alert_details.notifications_title"),
         copyLabel: this._t("alert_details.copy_id"),
         expandIdLabel: this._t("alert_details.expand_id"),
-        iconPath,
+        icon: appearance.icon,
+        iconColor: alertThemeColor(appearance.color),
         menuAction,
         timedAcknowledgeLabel: menuAction === "acknowledge" ? this._t("timed_acknowledgement.title") : "",
         reevaluateLabel: !this._readOnly && kind === "overview" ? this._t("overview.reevaluate") : "",
