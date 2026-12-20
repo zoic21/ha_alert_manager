@@ -5,6 +5,41 @@ Development, beta and release-candidate entries summarize user-facing changes. I
 implementation details, cosmetic adjustments, temporary experiments and changes reverted
 before a stable release are intentionally omitted.
 
+## 2.14.0-beta.1 — December 20, 2026
+
+### English · First beta of Alert Manager 2.14
+
+- **Low batteries.** Devices that only report a low battery warning are now
+  supported. If the same device also reports a usable percentage, Alert Manager
+  uses it to avoid duplicate alerts. You can also exclude rechargeable devices
+  and home batteries. Both exclusions are off by default.
+- **Integration errors.** Get one alert per integration entry if a problem
+  persists. The default delays are 15 minutes for setup or migration failures,
+  1 hour for repeated setup attempts and 5 minutes for unload failures.
+  You can adjust each delay. Retries keep the original timer running.
+
+**To try this beta**, select `2.14.0-beta.1` in HACS, restart Home Assistant
+and refresh your browser or reopen the Companion App. To try the new pack,
+enable **Integration errors** under **Configuration → Automatic monitoring**.
+
+### Français · Première bêta d’Alert Manager 2.14
+
+- **Batteries faibles.** Les appareils qui signalent une batterie faible sans
+  donner de pourcentage sont désormais pris en charge. Si le même appareil
+  fournit aussi un pourcentage exploitable, celui-ci est prioritaire pour éviter
+  les doublons. Vous pouvez exclure les appareils rechargeables et les batteries
+  domestiques. Ces deux exclusions sont désactivées par défaut.
+- **Intégrations en erreur.** Une seule alerte par entrée d’intégration si le
+  problème persiste. Les délais par défaut sont de 15 minutes pour un échec de
+  chargement ou de migration, 1 heure pour les tentatives répétées et 5 minutes
+  pour un échec de déchargement. Chaque délai est réglable. Les nouvelles
+  tentatives ne remettent pas le compteur à zéro.
+
+**Pour tester cette bêta**, sélectionnez `2.14.0-beta.1` dans HACS, redémarrez
+Home Assistant et actualisez le navigateur ou rouvrez l’application Companion.
+Pour essayer le nouveau pack, activez **Intégrations en erreur** dans
+**Configuration → Surveillance automatique**.
+
 ## 2.12.0 — December 20, 2026
 
 - **Find broken actions and targets.** Coherence now spots missing actions,
