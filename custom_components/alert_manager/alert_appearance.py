@@ -6,6 +6,7 @@ ALERT_ICONS = {
     "connectivity": ("mdi:lan-disconnect", "#FF9800", "#212121"),
     "unifi": ("mdi:router-wireless", "#009688", "#FFFFFF"),
     "battery": ("mdi:battery-low", "#FFC107", "#212121"),
+    "integration_errors": ("mdi:puzzle-remove-outline", "#F44336", "#FFFFFF"),
     "execution_errors": ("mdi:script-text-outline", "#9C27B0", "#FFFFFF"),
     "flapping": ("mdi:pulse", "#E91E63", "#FFFFFF"),
     "update_available": ("mdi:update", "#2196F3", "#FFFFFF"),

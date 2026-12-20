@@ -131,6 +131,24 @@
         },
         "excluded_update_entities": {
           "label": "Entités exclues"
+        },
+        "setup_delay": {
+          "label": "Délai après un échec de chargement"
+        },
+        "migration_delay": {
+          "label": "Délai après un échec de migration"
+        },
+        "retry_delay": {
+          "label": "Délai en cas de tentatives répétées"
+        },
+        "unload_delay": {
+          "label": "Délai après un échec de déchargement"
+        },
+        "exclude_rechargeable": {
+          "label": "Exclure les appareils rechargeables"
+        },
+        "exclude_home_batteries": {
+          "label": "Exclure les batteries domestiques"
         }
       },
       "enable_source_pack": "Activer le pack source {name}",
@@ -193,7 +211,12 @@
         "unifi": "Équipement UniFi absent",
         "update_available": "Mise à jour disponible",
         "update_available_version": "Mise à jour {latest_version} disponible",
-        "update_available_version_installed": "Mise à jour {latest_version} disponible (installée : {installed_version})"
+        "update_available_version_installed": "Mise à jour {latest_version} disponible (installée : {installed_version})",
+        "battery_low": "L’appareil signale une batterie faible",
+        "integration_setup_error": "Échec du chargement de l’intégration",
+        "integration_migration_error": "Échec de la migration de l’intégration",
+        "integration_setup_retry": "L’intégration tente de se charger à nouveau",
+        "integration_failed_unload": "Échec du déchargement de l’intégration"
       },
       "fragments": {
         "duration": "pendant {duration}"
@@ -623,7 +646,7 @@
         "name": "Flapping / Instabilité"
       },
       "battery": {
-        "description": "Surveille les capteurs de batterie inférieurs ou égaux à leur seuil.",
+        "description": "Utilise le pourcentage de batterie en priorité. À défaut, l’appareil déclenche l’alerte en signalant une batterie faible.",
         "name": "Batteries faibles"
       },
       "connectivity": {
@@ -640,6 +663,10 @@
       },
       "update_available": {
         "name": "Mises à jour disponibles"
+      },
+      "integration_errors": {
+        "description": "Signale une seule alerte par entrée d’intégration en cas d’échec prolongé du chargement, de la migration ou du déchargement, ou de tentatives répétées.",
+        "name": "Intégrations en erreur"
       }
     },
     "rules": {

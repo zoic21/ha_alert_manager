@@ -14,7 +14,8 @@ Open **Configuration → Automatic monitoring** to enable and configure the pack
 | --- | --- |
 | Unavailable entities | An entity remains `unavailable`. |
 | Connectivity | A `binary_sensor` with `device_class: connectivity` remains `off`. |
-| Low battery | A battery sensor reaches the configured threshold; default 15%. |
+| Low battery | The battery level reaches or falls below the threshold (15% by default), or a low-battery binary sensor turns on. |
+| Integration errors | A Home Assistant integration entry fails to load, migrate or unload, or keeps retrying setup. Disabled by default. |
 | UniFi | A UniFi network `device_tracker` remains away from `home`. |
 | Available updates | A Home Assistant `update` entity is `on`. |
 | Automation and script errors | An execution finishes with an error; a successfully completed execution resolves the alert. |
@@ -22,9 +23,37 @@ Open **Configuration → Automatic monitoring** to enable and configure the pack
 
 Shared alerts, history, events and notifications identify the failed automation or script and show a generic error message. Administrators can inspect the detailed error in the original Home Assistant trace. This also applies to instability alerts triggered by repeated failures.
 
+### Low batteries
+
+The **Low batteries** pack monitors entities with `device_class: battery`. A monitored percentage sensor takes priority over a binary warning on the same Home Assistant device. The threshold applies only to percentages. For a binary sensor, `on` means low and `off` means normal.
+
+If no usable percentage is available, the pack uses the binary warning. An existing low percentage alert stays open while the level is `unknown` or `unavailable`, so a second warning does not appear. Sensors without a shared device cannot be paired.
+
+Both exclusions are off by default. They affect only this pack.
+
+- **Exclude rechargeable devices** recognises the Companion app, vacuums, lawn mowers and devices with a battery charging binary sensor.
+- **Exclude home batteries** looks for a stored-energy sensor (`energy_storage`) or a battery power or energy meter on the same device, such as `sensor.inverter_battery_power`. A generic power reading alone does not qualify.
+
+These checks use the device registry, including disabled charging and storage sensors. If an integration exposes only a battery level, use a device or entity exception to exclude it.
+
+### Integration errors
+
+Enable **Integration errors** under **Configuration → Automatic monitoring**. Each Home Assistant configuration entry has a single alert, even when several entries use the same integration. Administrators can open the integration from the alert details. The alert includes the entry title and failure category. Technical error details stay in Home Assistant.
+
+| Failure | Default delay | YAML setting (seconds) |
+| --- | --- | --- |
+| Setup | 15 minutes | `setup_delay: 900` |
+| Migration | 15 minutes | `migration_delay: 900` |
+| Repeated setup attempts | 1 hour | `retry_delay: 3600` |
+| Unload | 5 minutes | `unload_delay: 300` |
+
+A setup retry keeps the original detection time. If the error changes while pending, the new delay is measured from that time. A successful load clears the alert. Disabling or removing the entry ends monitoring without a recovery notification. Disabled and ignored entries and Alert Manager itself are skipped.
+
+This pack supports notification labels. It monitors configuration entries directly, so device and entity exceptions and flapping detection do not apply. In events, the source key `integration_errors:<entry_id>` identifies the entry. It does not create an entity in Home Assistant.
+
 ### Delays, exclusions and overrides
 
-Each pack has a **Configure** drawer for defaults, labels and device/entity exceptions. Delay and pack parameters inherit independently: **entity → device → pack**. Clearing a numeric override restores inheritance; an explicit zero delay is immediate. The **Monitor** switch is on by default.
+Each pack has a **Configure** drawer for defaults, labels and supported exceptions. Delay and pack parameters inherit independently: **entity → device → pack**. Clearing a numeric override restores inheritance; an explicit zero delay is immediate. The **Monitor** switch is on by default.
 
 A disabled pack or device blocks its entity exceptions. No exception bypasses the global monitoring switch, an exclusion label or the pack's eligibility checks. Battery thresholds and consecutive failed-cycle counts use the same exception hierarchy. Automation/script errors have no delay by default; consecutive failed cycles are different from a time delay.
 
@@ -152,7 +181,7 @@ If a known field in the saved configuration has an invalid value at startup, the
 
 Older configurations, version-1 YAML and backups convert shared trigger delays into explicit pack defaults and per-entity delays into pack exceptions, including disabled packs. Battery thresholds, consecutive failed-cycle counts and source-priority flapping values retain their behavior.
 
-Direct entity/device exclusions become disabled exceptions in compatible packs while preserving applicable thresholds and delays. Unsupported target kinds and entity domains are removed, including from configurations already migrated to 2.4 and flapping source-pack exceptions. Automation/script errors accept only `automation` and `script` entities, battery accepts `sensor` entities, connectivity accepts `binary_sensor` entities, UniFi accepts `device_tracker` entities, and available updates accepts only `update` entities. Automation/script errors and available updates do not accept device exceptions. Device classes and integration ownership are not used for destructive cleanup because they may be unknown at startup or change later. Global label exclusions remain unchanged; no Home Assistant labels or registry entries are created or modified. Missing targets remain in exception maps so they stay excluded if they return. Invalid source data leaves the original configuration recoverable.
+Direct entity/device exclusions become disabled exceptions in compatible packs while preserving applicable thresholds and delays. Unsupported target kinds and entity domains are removed, including from configurations already migrated to 2.4 and flapping source-pack exceptions. Automation/script errors accept only `automation` and `script` entities, battery accepts `sensor` and `binary_sensor` entities, connectivity accepts `binary_sensor` entities, UniFi accepts `device_tracker` entities, and available updates accepts only `update` entities. Automation/script errors and available updates do not accept device exceptions. Integration errors do not accept device or entity exceptions. Device classes and integration ownership are not used for destructive cleanup because they may be unknown at startup or change later. Global label exclusions remain unchanged; no Home Assistant labels or registry entries are created or modified. Missing targets remain in exception maps so they stay excluded if they return. Invalid source data leaves the original configuration recoverable.
 
 ## Runtime diagnostics
 

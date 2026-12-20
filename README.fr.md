@@ -23,7 +23,7 @@ notifications, une carte de dashboard et un historique.
 
 - **Surveiller les problèmes courants.** Détectez les entités indisponibles, pertes
   de connexion, batteries faibles, équipements UniFi absents, mises à jour disponibles,
-  erreurs d’automatisation/script et instabilités répétées.
+  erreurs d’automatisation ou de script, intégrations en erreur et instabilités répétées.
 - **Créer vos propres règles.** Surveillez une température, une consommation anormale,
   un capteur qui ne change plus ou la fin d’un cycle d’appareil. Utilisez l’éditeur
   visuel ou le YAML.

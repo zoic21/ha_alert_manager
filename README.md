@@ -23,7 +23,7 @@ and a history of resolved alerts.
 
 - **Monitor common problems automatically.** Detect unavailable entities, connection
   failures, low batteries, missing UniFi devices, available updates, automation/script
-  errors and repeated instability.
+  errors, integration failures and repeated instability.
 - **Create your own rules.** Watch a temperature, unusual power consumption, a sensor
   that stops changing or the end of an appliance cycle. Use the visual editor or YAML.
 - **Follow each alert.** See active, upcoming and acknowledged alerts, inspect their

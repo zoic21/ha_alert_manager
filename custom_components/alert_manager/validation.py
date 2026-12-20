@@ -417,7 +417,9 @@ def _normalize_pack_field(
         if not isinstance(value, dict):
             raise ValueError(f"{path} must be an object")
         allowed_settings = {item.id: item for item in field.fields}
-        allowed_packs = set(PACKS_BY_ID) - {pack_id}
+        allowed_packs = {
+            pack.id for pack in PACKS if pack.state_based and pack.id != pack_id
+        }
         normalized_packs: dict[str, dict[str, Any]] = {}
         for source_pack_id, raw_settings in value.items():
             if source_pack_id not in allowed_packs:

@@ -44,7 +44,7 @@ OCCURRENCE_PACKS = tuple(
 
 # Preserve discovery order. Device classes and registry ownership can change,
 # so only the domain may rule out an otherwise eligible state pack here.
-_STATE_PACKS = tuple(pack for pack in PACKS if not pack.occurrence_only)
+_STATE_PACKS = tuple(pack for pack in PACKS if pack.state_based)
 _GENERIC_PACKS = tuple(pack for pack in _STATE_PACKS if not pack.target_domains)
 _PACKS_BY_DOMAIN = {
     domain: tuple(
@@ -59,7 +59,7 @@ _PACKS_BY_DOMAIN = {
 def state_packs(state: State) -> tuple[AutomaticPack, ...]:
     """Preserve all neutral observations during state gaps and restoration."""
     if state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
-        return PACKS
+        return _STATE_PACKS
     return _PACKS_BY_DOMAIN.get(state.entity_id.partition(".")[0], _GENERIC_PACKS)
 
 

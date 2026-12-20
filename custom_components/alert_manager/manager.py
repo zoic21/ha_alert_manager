@@ -141,6 +141,7 @@ class AlertManager(
             StartupReconciliationTransaction | None
         ) = None
         self._automatic_tracked_entities: set[str] = set()
+        self._battery_devices: dict[str, str] = {}
         self._custom_tracked_count = 0
         self._unloading = False
         self._periodic_check_running = False

@@ -436,7 +436,7 @@ export function tableRows(kind, historyEvents = []) {
         status,
         statusGroupLabel: finalLabel,
         statusLabel: finalLabel,
-        entityId: source.entity_id || "",
+        entityId: source.type === "integration_errors" ? "" : source.entity_id || "",
         entityName: entityName || source.entity_id || "—",
         deviceId: source.device_id || "",
         device: source.device_name || "",
@@ -450,7 +450,7 @@ export function tableRows(kind, historyEvents = []) {
         labels: metadata.labels,
         labelIds: metadata.labels.map((label) => label.id),
         message,
-        value: this._displayValue(value, source.unit, source.entity_id),
+        value: source.type === "integration_errors" ? "" : this._displayValue(value, source.unit, source.entity_id),
         rawValue: value,
         condition,
         sequenceProgress: !history && source.condition_key === "rule.sequence_pending"
@@ -940,6 +940,7 @@ export function alertDetailsItems(kind, row) {
       .filter((value) => typeof value === "number" && Number.isFinite(value)
         && Number.isFinite(new Date(value * 1000).getTime()))
       .map((value) => new Date(value * 1000).toISOString());
+    const integrationError = row.source?.type === "integration_errors";
     const monitoringPack = !row.source?.rule_id && (this._packs ?? []).find((pack) => pack.id === row.source?.type);
     const monitoringSource = flapping ? (row.source?.source ?? row.source?.id?.replace(/^flapping:/, "") ?? "").split(":")[0] : "";
     const targetPack = flapping ? (this._packs ?? []).find((pack) => pack.id === monitoringSource) : monitoringPack;
@@ -974,12 +975,10 @@ export function alertDetailsItems(kind, row) {
           ruleId: row.ruleId,
         })
         : { key: "rule", label: this._t("table.columns.rule"), value: row.rule },
-      {
-        key: "integration",
-        label: this._t("table.columns.integration"),
-        value: row.integrationLabel || row.integration,
-      },
-      ...(kind === "history" ? [] : [{
+      integrationError && !this._readOnly && row.integration
+        ? linked("integration", this._t("table.columns.integration"), row.integrationLabel || row.integration, "open-alert-integration", { integration: row.integration })
+        : { key: "integration", label: this._t("table.columns.integration"), value: row.integrationLabel || row.integration },
+      ...(kind === "history" || integrationError ? [] : [{
         key: "current-value",
         label: this._t("alert_details.current_value"),
         value: alertCurrentValue.call(this, row),
@@ -1789,6 +1788,14 @@ export async function handleAlertTableAction(action, button, event) {
     event.preventDefault?.();
     event.stopPropagation?.();
     this._closeAlertDetailsDialog(() => this._navigate("/alert-manager/coherence"));
+    return true;
+  }
+  if (action === "open-alert-integration") {
+    event.preventDefault?.();
+    event.stopPropagation?.();
+    if (this._readOnly || !button.dataset.integration) return true;
+    const path = `/config/integrations/integration/${encodeURIComponent(button.dataset.integration)}`;
+    this._closeAlertDetailsDialog(() => this._navigate(path));
     return true;
   }
   if (action === "open-alert-device") {

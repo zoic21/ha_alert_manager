@@ -180,6 +180,7 @@ def test_websocket_exposes_backend_pack_metadata(hass, entry):
         "execution_errors",
         "flapping",
         "update_available",
+        "integration_errors",
     ]
     assert all(pack["translation_key"] == pack["id"] for pack in packs)
     assert all("name" not in pack and "description" not in pack for pack in packs)
@@ -188,6 +189,16 @@ def test_websocket_exposes_backend_pack_metadata(hass, entry):
     assert unifi["prerequisites"] == ["unifi"]
     for pack in packs:
         fields = {field["id"]: field for field in pack["config_fields"]}
+        if pack["id"] == "integration_errors":
+            assert not pack["uses_delay"] and not pack["exception_targets"]
+            assert set(fields) == {
+                "setup_delay",
+                "migration_delay",
+                "retry_delay",
+                "unload_delay",
+            }
+            assert all(field["unit"] == "s" for field in fields.values())
+            continue
         if pack["id"] == "update_available":
             assert set(fields) == {"entity_overrides"}
             field = fields["entity_overrides"]
@@ -204,7 +215,11 @@ def test_websocket_exposes_backend_pack_metadata(hass, entry):
         if pack["id"] != "flapping":
             assert fields["entity_overrides"]["fields"][1]["id"] == "delay"
     battery = next(pack for pack in packs if pack["id"] == "battery")
-    assert battery["config_fields"][0]["id"] == "threshold"
+    fields = {field["id"]: field for field in battery["config_fields"]}
+    assert fields["threshold"]["entity_domains"] == ["sensor"]
+    assert fields["exclude_rechargeable"]["default"] is False
+    assert fields["exclude_home_batteries"]["default"] is False
+    assert battery["target_filter"]["domain"] == ["sensor", "binary_sensor"]
     execution = next(pack for pack in packs if pack["id"] == "execution_errors")
     assert execution["config_fields"][0]["id"] == "failure_threshold"
 

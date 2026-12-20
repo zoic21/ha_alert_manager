@@ -455,3 +455,31 @@ for (const drawerEdited of [false, true]) {
     } finally { p._confirmAction = () => false; }
   });
 }
+
+test("integration settings have four duration controls and no entity exceptions", async () => {
+  const { renderAutomaticConfigurationDrawer } = await import("../frontend-src/views/automatic.js");
+  const fields = ["setup_delay", "migration_delay", "retry_delay", "unload_delay"];
+  const pack = { id: "integration_errors", exception_targets: [], uses_delay: false,
+    config_fields: fields.map((id) => ({ id, type: "number", unit: "s", translation_key: id })) };
+  const html = renderAutomaticConfigurationDrawer({
+    availablePacks: [pack], draft: { [pack.id]: Object.fromEntries(fields.map((id) => [id, 900])) },
+    configurationDrawer: { kind: "automatic", id: pack.id }, t: (key) => key,
+  });
+  for (const id of fields) assert.ok(html.includes(`id="auto-integration_errors-${id}"`));
+  assert.doesNotMatch(html, /automatic-exceptions-help|auto-integration_errors-delay|add-pack-map-row/);
+});
+
+test("battery exceptions show a threshold only for percentage sensors", async () => {
+  const { renderAutomaticConfigurationDrawer } = await import("../frontend-src/views/automatic.js");
+  const pack = automaticPacks().find((item) => item.id === "battery");
+  const entities = pack.config_fields.find((field) => field.id === "entity_overrides");
+  entities.fields.find((field) => field.id === "threshold").entity_domains = ["sensor"];
+  const draft = { battery: { enabled: true, delay: 0, threshold: 15, device_overrides: [],
+    entity_overrides: [{ target_id: "binary_sensor.door" }, { target_id: "sensor.window" }] } };
+  const html = renderAutomaticConfigurationDrawer({
+    availablePacks: [pack], draft, configurationDrawer: { kind: "automatic", id: pack.id }, t: (key) => key,
+  });
+  assert.match(html, /auto-battery-entity_overrides-0-delay/);
+  assert.doesNotMatch(html, /auto-battery-entity_overrides-0-threshold/);
+  assert.match(html, /auto-battery-entity_overrides-1-threshold/);
+});

@@ -1781,6 +1781,34 @@ test("late history response cannot restore pending sequence details after activa
   assert.match(dialog.innerHTML, /<ha-card[^>]*data-alert-timeline>/);
 });
 
+test("integration alerts link to HA without treating an entry as an entity", async () => {
+  const panel = tablePanel();
+  panel._packs.push({ id: "integration_errors", translation_key: "integration_errors", state_based: false, exception_targets: [] });
+  const key = "integration_errors:01ABC";
+  panel._alerts = { alerts: [{
+    id: key, type: "integration_errors", entity_id: key, name: "Garage",
+    integration: "mqtt", condition_key: "automatic.integration_setup_error",
+    value: "setup_error", detected_at: "2026-08-26T12:00:00Z", active_since: "2026-08-26T12:15:00Z",
+  }], pending: [], acknowledge: [] };
+  const row = panel._tableRows("overview")[0];
+  assert.equal(row.entityId, "");
+  assert.equal(row.entityName, "Garage");
+  assert.equal(row.rule, "Intégrations en erreur");
+  const html = panel._renderAlertDetails("overview", row);
+  assert.match(html, /Échec du chargement de l’intégration/);
+  assert.match(html, /data-action="open-alert-integration" data-integration="mqtt"/);
+  assert.doesNotMatch(html, /more-info|configure-alert-monitoring|data-detail-key="current-value"|setup_error/);
+  const links = [];
+  panel._navigate = (path) => links.push(path);
+  panel._closeAlertDetailsDialog = (afterClose) => afterClose();
+  const open = () => handleAlertTableAction.call(panel, "open-alert-integration", { dataset: { integration: "mqtt" } }, {});
+  await open();
+  panel._hass.user = { is_admin: false };
+  assert.doesNotMatch(panel._renderAlertDetails("overview", row), /open-alert-integration/);
+  await open();
+  assert.deepEqual(links, ["/config/integrations/integration/mqtt"]);
+});
+
 test("alert details expose translated fields and contextual links", () => {
   const panel = tablePanel();
   panel._config.rules = [{ id: "temperature", name: "Température baie" }];

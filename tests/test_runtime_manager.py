@@ -1701,6 +1701,8 @@ def test_state_pack_routing(hass, entry, monkeypatch, domain, specialized):
     monkeypatch.setattr(manager, "_add_pack_candidate", build)
     manager._build_candidates(state)
     expected = ["unavailable"] + ([specialized] if specialized else [])
+    if domain == "binary_sensor":
+        expected.append("battery")
     assert [call.args[2] for call in build.call_args_list] == expected
     available = Mock(return_value=False)
     monkeypatch.setattr(manager, "_pack_is_available", available)

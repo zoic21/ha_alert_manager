@@ -134,6 +134,8 @@ class Platform:
 
 const.Platform = Platform
 const.ATTR_DEVICE_CLASS = "device_class"
+const.STATE_ON = "on"
+const.STATE_OFF = "off"
 const.ATTR_FRIENDLY_NAME = "friendly_name"
 const.ATTR_UNIT_OF_MEASUREMENT = "unit_of_measurement"
 const.EVENT_HOMEASSISTANT_STARTED = "homeassistant_started"
@@ -247,6 +249,11 @@ config_entries = _module("homeassistant.config_entries")
 class ConfigEntryState(Enum):
     LOADED = "loaded"
     NOT_LOADED = "not_loaded"
+    SETUP_ERROR = "setup_error"
+    SETUP_RETRY = "setup_retry"
+    SETUP_IN_PROGRESS = "setup_in_progress"
+    MIGRATION_ERROR = "migration_error"
+    FAILED_UNLOAD = "failed_unload"
     UNLOAD_IN_PROGRESS = "unload_in_progress"
 
 
@@ -269,6 +276,7 @@ class ConfigEntry:
     ):
         type(self)._next_id += 1
         self.entry_id = f"entry-{type(self)._next_id}"
+        self.title = domain
         self.domain = domain
         self.state = state
         self.disabled_by = disabled_by
@@ -421,6 +429,20 @@ def _effective_device_area_id(hass, device):
 
 
 device_registry.async_get_effective_area_id = _effective_device_area_id
+
+
+def _entries_for_device(registry, device_id, include_disabled_entities=False):
+    return [
+        item
+        for item in registry.entities.values()
+        if getattr(item, "device_id", None) == device_id
+        and (include_disabled_entities or not item.disabled_by)
+    ]
+
+
+sys.modules[
+    "homeassistant.helpers.entity_registry"
+].async_entries_for_device = _entries_for_device
 sys.modules["homeassistant.helpers.entity_registry"].async_get_full_entity_name = (
     lambda _hass, entry: (
         getattr(entry, "name", None) or getattr(entry, "original_name", None) or ""
@@ -986,6 +1008,8 @@ def registry_entry():
         item = SimpleNamespace(
             entity_id=entity_id,
             platform=platform,
+            device_class=None,
+            original_device_class=None,
             device_id=device_id,
             disabled_by=disabled_by,
             labels=set(labels or ()),

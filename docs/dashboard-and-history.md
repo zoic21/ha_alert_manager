@@ -35,6 +35,7 @@ The dashboard card, Overview, alert details and new [Companion notifications](co
 | Connectivity loss | `mdi:lan-disconnect` | Orange |
 | Missing UniFi device | `mdi:router-wireless` | Teal |
 | Low battery | `mdi:battery-low` | Amber |
+| Integration error | `mdi:puzzle-remove-outline` | Red |
 | Automation or script error | `mdi:script-text-outline` | Purple |
 | Flapping | `mdi:pulse` | Pink |
 | Available update | `mdi:update` | Blue |
@@ -96,7 +97,7 @@ alignment: left
 | `sort` | `newest` (default), `oldest` or `alphabetical`, by the displayed name. |
 | `labels` | Include alerts matching any selected label ID; an empty list includes all labels. |
 | `exclude_labels` | Exclude alerts matching any selected label ID; exclusion takes precedence. |
-| `exclude_packs` | Hide alerts from the selected automatic rules before grouping. Use **Automatic rules to hide** in the visual editor. The YAML values are `unavailable`, `connectivity`, `unifi`, `battery`, `execution_errors`, `flapping` and `update_available`. |
+| `exclude_packs` | Hide alerts from the selected automatic rules before grouping. Use **Automatic rules to hide** in the visual editor. The YAML values are `unavailable`, `connectivity`, `unifi`, `battery`, `execution_errors`, `integration_errors`, `flapping` and `update_available`. |
 | `show_age` | Show localized relative activation time next to the message; default `false`. |
 | `group_by_device` | Group matching alerts by device; default `true`. Without a device, each alert remains separate. |
 | `alignment` | `left`, `center` or `right`; default `left`. |

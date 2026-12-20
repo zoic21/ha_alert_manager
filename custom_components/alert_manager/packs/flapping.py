@@ -327,7 +327,7 @@ PACK = AutomaticPack(
     reset_handler=_reset,
     uses_delay=False,
     occurrence_batch_handler=_process_occurrences,
-    occurrence_only=True,
+    state_based=False,
     config_fields=(
         *exception_fields(
             _OCCURRENCES_FIELD, _WINDOW_FIELD, _RECOVERY_FIELD, delay=False

@@ -28,6 +28,7 @@ from .coherence_alert import (
     report_observation,
 )
 from .const import (
+    CATEGORY_BATTERY,
     CATEGORY_FLAPPING,
     CATEGORY_UNAVAILABLE,
     DATA_COHERENCE_RESULT,
@@ -52,6 +53,8 @@ from .packs import (
     PackNeutral,
     PackOccurrence,
     PackRecheck,
+    battery,
+    integration_errors,
     state_packs,
 )
 from .packs.base import AutomaticPack
@@ -84,6 +87,11 @@ _PACK_CONDITION_FALLBACKS = {
         "Source: {source}. Last occurrence: {last_occurrence}"
     ),
     "automatic.battery": "Battery less than or equal to {threshold}%",
+    "automatic.battery_low": "The device reports a low battery",
+    "automatic.integration_setup_error": "Integration setup failed",
+    "automatic.integration_migration_error": "Integration migration failed",
+    "automatic.integration_setup_retry": "Integration is retrying setup",
+    "automatic.integration_failed_unload": "Integration failed to unload",
     "automatic.connectivity": "Connectivity is off",
     "automatic.unavailable": "State is unavailable",
     "automatic.unifi": "UniFi device is away",
@@ -646,6 +654,16 @@ class _RuntimeMixin:
                         lifecycle=lifecycle,
                     ):
                         affected_entities.add(key[2])
+        if (
+            entity_id.startswith(
+                ("sensor.", "binary_sensor.", "vacuum.", "lawn_mower.")
+            )
+            and self.config["automatic"][CATEGORY_BATTERY]["enabled"]
+            and battery.affects_peers(
+                entity_id, event.data.get("old_state"), event.data.get("new_state")
+            )
+        ):
+            affected_entities.update(self._related_batteries(entity_id))
         if self._state_event_affects_source(event, entity_id):
             affected_entities.add(entity_id)
         self._queue_entity_evaluations(affected_entities, collect_occurrences=True)
@@ -654,6 +672,23 @@ class _RuntimeMixin:
         """Remember broken comparisons even if the batch ends on a matching value."""
         if self._runtime_phase is not RuntimePhase.RUNNING:
             return
+        if entity_id.startswith(("sensor.", "binary_sensor.")):
+            key = f"{CATEGORY_BATTERY}:{entity_id}"
+            record = self.records.get(key)
+            if (
+                record
+                and record.status is AlertStatus.PENDING
+                and (
+                    state is None
+                    or battery.PACK.evaluate(
+                        self.hass,
+                        state,
+                        self._pack_settings(CATEGORY_BATTERY, entity_id),
+                    )
+                    is None
+                )
+            ):
+                self._interrupted_pending.add(key)
         for rule in self._rules_by_entity.get(entity_id, ()):
             if rule.source != "value" or not rule.duration:
                 continue
@@ -901,6 +936,8 @@ class _RuntimeMixin:
             and not self._has_nonstatic_templates
         ):
             targets = {new_entity_id}
+            if self.config["automatic"][CATEGORY_BATTERY]["enabled"]:
+                targets.update(self._related_batteries(new_entity_id))
         if not self._registry_evaluation_dirty:
             self._registry_evaluation_entities = targets
         elif self._registry_evaluation_entities is not None:
@@ -1191,11 +1228,32 @@ class _RuntimeMixin:
 
     @callback
     def _config_entry_changed(
-        self, _change: ConfigEntryChange, changed_entry: ConfigEntry
+        self, change: ConfigEntryChange, changed_entry: ConfigEntry
     ) -> None:
-        """Track added, removed and updated prerequisite integration entries."""
+        """Route config-entry changes and HA state notifications by entry ID."""
         if self._runtime_phase is RuntimePhase.STOPPING:
             return
+        if (
+            self.monitoring_enabled
+            and self.config["automatic"][integration_errors.PACK_ID]["enabled"]
+            and self._runtime_phase.can_evaluate
+        ):
+            key = integration_errors.PREFIX + changed_entry.entry_id
+            record = self.records.get(key)
+            failure = integration_errors.failing(changed_entry)
+            if record or failure:
+                if (
+                    record
+                    and record.status is AlertStatus.PENDING
+                    and not failure
+                    and (
+                        change is ConfigEntryChange.REMOVED
+                        or not integration_errors.eligible(changed_entry)
+                        or changed_entry.state not in integration_errors.TRANSIENT
+                    )
+                ):
+                    self._interrupted_pending.add(key)
+                self._queue_entity_evaluations((key,), collect_occurrences=True)
         if changed_entry.domain not in self._pack_prerequisite_domains():
             return
         self._refresh_pack_entry_listeners()
@@ -1418,6 +1476,7 @@ class _RuntimeMixin:
             return False
         self._refresh_custom_tracking()
         self._automatic_tracked_entities.clear()
+        self._battery_devices.clear()
         for index, state in enumerate(self.hass.states.async_all(), 1):
             # Read the current state after each yield, including removals.
             self._update_automatic_tracking_for_entity(
@@ -1428,6 +1487,8 @@ class _RuntimeMixin:
                 if self._unloading or not self._runtime_phase.can_evaluate:
                     return False
         entity_ids = self._evaluation_entity_ids()
+        if self.config["automatic"][integration_errors.PACK_ID]["enabled"]:
+            entity_ids.update(integration_errors.failure_sources(self.hass))
         if self.config.get("coherence_alert_enabled"):
             entity_ids.add(COHERENCE_ENTITY_ID)
         if self._startup_reconciliation_transaction is not None:
@@ -1478,7 +1539,8 @@ class _RuntimeMixin:
             return False
         restored_injected = self._inject_restored_entity_for_reconciliation(entity_id)
         now = dt_util.now()
-        state = self.hass.states.get(entity_id)
+        entry_source = entity_id.startswith(integration_errors.PREFIX)
+        state = None if entry_source else self.hass.states.get(entity_id)
         self._update_automatic_tracking_for_entity(entity_id, state)
         persisted_changed = restored_injected
         immediate_changed = restored_injected
@@ -1518,6 +1580,8 @@ class _RuntimeMixin:
             if state is not None
             else ({}, set())
         )
+        if entry_source:
+            self._add_integration_candidate(entity_id, candidates)
         coherence_preserved = self._add_coherence_candidate(entity_id, candidates)
         preserved_ids = self._preserved_record_ids_for_observation(
             entity_id,
@@ -1531,11 +1595,14 @@ class _RuntimeMixin:
             for alert_id in preserved_ids
             if self._record_monitoring_enabled(self.records[alert_id])
         }
+        if entry_source:
+            # The config entry, not an entity state, determines recovery.
+            preserved_ids.discard(entity_id)
         preserved_ids.discard(COHERENCE_ALERT_ID)
         preserved_ids.update(coherence_preserved)
         persisted_changed |= self._variation_baselines_dirty
         immediate_changed |= self._variation_baselines_dirty
-        collect_occurrences = _new_occurrences is not None
+        collect_occurrences = _new_occurrences is not None and not entry_source
 
         for alert_id, (details, delay) in candidates.items():
             record = self.records.get(alert_id)
@@ -1718,6 +1785,42 @@ class _RuntimeMixin:
                 if emit_events and not administrative:
                     self._fire_resolved(record, now)
         return changed
+
+    def _add_integration_candidate(
+        self, key: str, candidates: dict[str, tuple[AlertDetails, int]]
+    ) -> None:
+        """Use one lifecycle across retries without persisting HA error reasons."""
+        config = self.config["automatic"][integration_errors.PACK_ID]
+        if not config["enabled"]:
+            return
+        entry = self.hass.config_entries.async_get_entry(
+            key.removeprefix(integration_errors.PREFIX)
+        )
+        if not integration_errors.eligible(entry):
+            return
+        if entry.state in integration_errors.TRANSIENT:
+            if record := self.records.get(key):
+                candidates[key] = record.details, record.delay
+            return
+        if not integration_errors.failing(entry):
+            return
+        condition_key, delay = integration_errors.failure(entry, config)
+        message = self._localized_pack_condition(condition_key, {})
+        candidates[key] = (
+            AlertDetails(
+                id=key,
+                type=integration_errors.PACK_ID,
+                entity_id=key,
+                name=entry.title or entry.domain,
+                integration=entry.domain,
+                value=entry.state.value,
+                condition=message,
+                condition_key=condition_key,
+                message=message,
+                labels=list(config["label_ids"]),
+            ),
+            delay,
+        )
 
     def _add_coherence_candidate(
         self, entity_id: str, candidates: dict[str, tuple[AlertDetails, int]]
@@ -2088,6 +2191,36 @@ class _RuntimeMixin:
             )
         return result, indeterminate_ids
 
+    def _related_batteries(self, entity_id: str) -> set[str]:
+        """Retarget sibling checks on a device move, removal or source change."""
+        previous = self._battery_devices.get(entity_id)
+        entry = self._entity_registry.async_get(entity_id)
+        current = entry.device_id if entry else None
+        if not previous and not (
+            current
+            and battery.device_signal(entity_id, self.hass.states.get(entity_id), entry)
+        ):
+            return set()
+        related = set()
+        for device_id in {previous, current}:
+            if device_id:
+                related.update(battery.related_batteries(self.hass, device_id))
+        return related
+
+    def _battery_level_monitored(self, entity_id: str) -> bool:
+        """A neutral observation preserves an existing low percentage alert."""
+        state = self.hass.states.get(entity_id)
+        if not state or not self._is_eligible_automatic_source(entity_id):
+            return False
+        if not self._pack_settings(CATEGORY_BATTERY, entity_id)["enabled"]:
+            return False
+        if state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+            return f"{CATEGORY_BATTERY}:{entity_id}" in self.records
+        return (
+            battery.PACK.applies(self.hass, state)
+            and safe_float(state.state) is not None
+        )
+
     def _add_pack_candidate(
         self,
         result: dict[str, tuple[AlertDetails, int]],
@@ -2105,6 +2238,15 @@ class _RuntimeMixin:
 
         evaluation = pack.evaluate(self.hass, state, config)
         alert_id = f"{pack_id}:{state.entity_id}"
+        if (
+            pack_id == CATEGORY_BATTERY
+            and evaluation is not None
+            and (not isinstance(evaluation, PackNeutral) or alert_id in self.records)
+            and battery.excluded(
+                self.hass, state.entity_id, config, self._battery_level_monitored
+            )
+        ):
+            return False
         if isinstance(evaluation, PackRecheck):
             self._schedule_pack_recheck(pack_id, state.entity_id, evaluation.delay)
         elif not isinstance(evaluation, PackNeutral):
@@ -2330,12 +2472,23 @@ class _RuntimeMixin:
                     details.entity_id,
                 )
             )
+        if details.type == integration_errors.PACK_ID:
+            return self.config["automatic"][details.type]["enabled"] and (
+                integration_errors.eligible(
+                    self.hass.config_entries.async_get_entry(
+                        details.id.removeprefix(integration_errors.PREFIX)
+                    )
+                )
+            )
         if details.type not in PACKS_BY_ID:
             return True
-        return (
-            self._is_eligible_automatic_source(details.entity_id)
-            and self._pack_settings(details.type, details.entity_id)["enabled"]
-            and self._pack_is_available(details.type)
+        if not self._is_eligible_automatic_source(details.entity_id):
+            return False
+        config = self._pack_settings(details.type, details.entity_id)
+        if not config["enabled"] or not self._pack_is_available(details.type):
+            return False
+        return details.type != CATEGORY_BATTERY or not battery.excluded(
+            self.hass, details.entity_id, config, self._battery_level_monitored
         )
 
     def _reconcile_flapping_settings(self) -> None:
@@ -2464,11 +2617,10 @@ class _RuntimeMixin:
     def _refresh_tracking(self) -> None:
         """Refresh tracked-source caches during infrequent full evaluations."""
         self._refresh_custom_tracking()
-        self._automatic_tracked_entities = {
-            state.entity_id
-            for state in self.hass.states.async_all()
-            if self._is_automatically_tracked(state)
-        }
+        self._automatic_tracked_entities.clear()
+        self._battery_devices.clear()
+        for state in self.hass.states.async_all():
+            self._update_automatic_tracking_for_entity(state.entity_id, state)
 
     def _refresh_custom_tracking(self) -> None:
         """Refresh enabled custom rule/entity pairs after config changes."""
@@ -2482,6 +2634,17 @@ class _RuntimeMixin:
         self, entity_id: str, state: State | None
     ) -> None:
         """Update one automatic tracked-source membership in constant time."""
+        battery_config = self.config["automatic"][CATEGORY_BATTERY]
+        if battery_config["enabled"] and battery.device_signal(entity_id, state):
+            entry = self._entity_registry.async_get(entity_id)
+            if entry and entry.device_id:
+                self._battery_devices[entity_id] = entry.device_id
+            else:
+                self._battery_devices.pop(entity_id, None)
+        elif entity_id in self._battery_devices and (
+            state is None or state.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN)
+        ):
+            self._battery_devices.pop(entity_id, None)
         self._set_automatic_tracking(
             entity_id, state is not None and self._is_automatically_tracked(state)
         )

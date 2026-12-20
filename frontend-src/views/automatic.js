@@ -118,6 +118,11 @@ function renderSetting(field, value, id, attributes, t, sparse = false, disabled
   return `<div class="field pack-setting-field"><span class="field-label">${esc(label)}</span>${control}</div>`;
 }
 
+function exceptionSettings(field, row) {
+  return field.fields.filter((setting) => !setting.entity_domains || field.id !== "entity_overrides"
+    || !row.target_id || setting.entity_domains.includes(row.target_id.split(".")[0]));
+}
+
 function exceptionSummary(row, fields, blocked, t) {
   const enabled = row.enabled !== false && !blocked;
   return [t(enabled ? "automatic.monitoring_enabled" : "automatic.monitoring_disabled"),
@@ -144,18 +149,19 @@ export function renderPackField(pack, field, config, context) {
         : entityDisplayName(hass, row.target_id);
       const title = name || row.target_id || t("automatic.new_exception");
       const expanded = configurationDrawer?.expandedExceptions?.has(row) ?? !row.target_id;
+      const settings = exceptionSettings(field, row);
       const renderField = (setting) => renderSetting(setting, row[setting.id], `auto-${pack.id}-${field.id}-${index}-${setting.id}`, { "data-pack-setting": pack.id, "data-pack-field": field.id, "data-pack-index": index, "data-setting-id": setting.id }, t, true, blocked || (setting.id !== "enabled" && row.enabled === false));
       return `<div class="pack-map-row automatic-exception" data-exception-index="${index}">
-        <ha-expansion-panel left-chevron data-pack-exception="${field.id}" data-pack-index="${index}" header="${esc(title)}" secondary="${esc(exceptionSummary(row, field.fields, blocked, t))}" ${expanded ? "expanded" : ""}>
-          <div slot="header" class="automatic-exception-header"><div>${esc(title)}</div><div class="automatic-exception-summary">${esc(exceptionSummary(row, field.fields, blocked, t))}</div></div>
+        <ha-expansion-panel left-chevron data-pack-exception="${field.id}" data-pack-index="${index}" header="${esc(title)}" secondary="${esc(exceptionSummary(row, settings, blocked, t))}" ${expanded ? "expanded" : ""}>
+          <div slot="header" class="automatic-exception-header"><div>${esc(title)}</div><div class="automatic-exception-summary">${esc(exceptionSummary(row, settings, blocked, t))}</div></div>
           <div slot="icons" class="automatic-exception-actions">
-            ${field.fields.filter((setting) => setting.id === "enabled").map(renderField).join("")}
+            ${settings.filter((setting) => setting.id === "enabled").map(renderField).join("")}
             ${renderConfigurationRemove(t("buttons.remove"), "remove-pack-map-row", { "data-pack-id": pack.id, "data-field-id": field.id, "data-index": index })}
           </div>
           <div class="automatic-exception-content">
             <div class="automatic-exception-target"><ha-selector id="auto-${pack.id}-${field.id}-target-${index}"></ha-selector></div>
             ${warning ? `<ha-alert alert-type="info">${esc(t(warning))}</ha-alert>` : ""}
-            <div class="pack-settings-values" ${row.enabled === false || blocked ? "hidden" : ""}>${field.fields.filter((setting) => setting.id !== "enabled").map(renderField).join("")}</div>
+            <div class="pack-settings-values" ${row.enabled === false || blocked ? "hidden" : ""}>${settings.filter((setting) => setting.id !== "enabled").map(renderField).join("")}</div>
           </div>
         </ha-expansion-panel>
       </div>`;
@@ -170,13 +176,14 @@ export function renderAutomaticConfigurationDrawer(context) {
   const settings = draft[pack.id];
   const sourceId = drawer.sourceId ?? "";
   const scope = scopeFor(settings, sourceId);
+  const exceptions = exceptionFields(pack, availablePacks, sourceId);
   const fields = [...(pack.uses_delay === false ? [] : [{ id: "delay", type: "number", translation_key: "trigger_delay", unit: "s", minimum: 0 }]), ...settingFields(pack)];
   const title = t(`packs.${pack.translation_key || pack.id}.name`);
   const content = `<div class="fields configuration-drawer-fields automatic-configuration-fields">
-    ${exclusionOnly(pack) ? "" : `<ha-expansion-panel left-chevron class="field full automatic-exceptions-help" header="${esc(t("automatic.exceptions_help"))}"><small>${esc(t("automatic.inheritance_help"))}</small></ha-expansion-panel>`}
+    ${!exceptions.length || exclusionOnly(pack) ? "" : `<ha-expansion-panel left-chevron class="field full automatic-exceptions-help" header="${esc(t("automatic.exceptions_help"))}"><small>${esc(t("automatic.inheritance_help"))}</small></ha-expansion-panel>`}
     ${sourceField(pack) ? `<div class="field full"><span class="field-label">${esc(t("automatic.source_context"))}</span><ha-selector id="auto-${pack.id}-source-context"></ha-selector></div>` : ""}
     ${sourceId ? `<div class="field full switch-field-row"><span class="field-label">${esc(t("automatic.source_enabled"))}</span><ha-switch id="auto-${pack.id}-source-enabled" aria-label="${esc(t("automatic.source_enabled"))}" ${scope && scope.enabled !== false ? "checked" : ""}></ha-switch></div>` : `<div class="field full"><span class="field-label">${esc(t("automatic.labels"))}</span><ha-selector id="auto-${pack.id}-labels"></ha-selector></div>`}
-    ${scope ? `<div class="automatic-pack-settings">${fields.map((field) => renderSetting(field, scope[field.id], `auto-${pack.id}-${field.id}`, { "data-pack-default": pack.id, "data-setting-id": field.id }, t, Boolean(sourceId))).join("")}</div>` + exceptionFields(pack, availablePacks, sourceId).map((field) => renderPackField(pack, field, settings, context)).join("") : ""}
+    ${scope ? `<div class="automatic-pack-settings">${fields.map((field) => renderSetting(field, scope[field.id], `auto-${pack.id}-${field.id}`, { "data-pack-default": pack.id, "data-setting-id": field.id }, t, Boolean(sourceId))).join("")}</div>` + exceptions.map((field) => renderPackField(pack, field, settings, context)).join("") : ""}
   </div>`;
   return renderConfigurationDrawer({ resizeLabel: t("rules.aria_resize"), title, ariaLabel: t("automatic.close_configuration_aria", { name: title }), headerAction: renderConfigurationYamlMenu(drawer, t), content: renderConfigurationYamlContent(drawer, content, t), saveAction: "save-automatic", saveLabel: t("buttons.save"), busy, bottomSheetTag });
 }
@@ -296,7 +303,7 @@ export function hydrateAutomaticControls() {
     if (drawer?.kind !== "automatic" || drawer.id !== pack.id || drawer.mode === "yaml") continue;
     const scope = scopeFor(draft, drawer.sourceId);
     this._configureSelector(`auto-${pack.id}-labels`, { label: { multiple: true } }, draft.label_ids, (value) => { draft.label_ids = this._multipleSelectorValue(value, draft.label_ids); });
-    this._configureSelector(`auto-${pack.id}-source-context`, { select: { mode: "dropdown", options: [{ value: "all_sources", label: this._t("automatic.all_sources") }, ...this._packs.filter((source) => source.id !== pack.id).map((source) => ({ value: source.id, label: this._t(`packs.${source.translation_key || source.id}.name`) }))] } }, drawer.sourceId || "all_sources", (value) => { captureAutomaticMapValues.call(this); drawer.sourceId = value === "all_sources" ? "" : value; refreshAutomaticConfigurationDrawer.call(this); });
+    this._configureSelector(`auto-${pack.id}-source-context`, { select: { mode: "dropdown", options: [{ value: "all_sources", label: this._t("automatic.all_sources") }, ...this._packs.filter((source) => source.id !== pack.id && source.state_based !== false).map((source) => ({ value: source.id, label: this._t(`packs.${source.translation_key || source.id}.name`) }))] } }, drawer.sourceId || "all_sources", (value) => { captureAutomaticMapValues.call(this); drawer.sourceId = value === "all_sources" ? "" : value; refreshAutomaticConfigurationDrawer.call(this); });
     const sourceEnabled = this.shadowRoot.querySelector(`#auto-${pack.id}-source-enabled`);
     if (sourceEnabled) sourceEnabled.onchange = () => {
       captureAutomaticMapValues.call(this);
@@ -342,7 +349,7 @@ export function hydrateAutomaticControls() {
               drawer.expandedExceptions.delete(row);
               captureAutomaticMapValues.call(this);
               const blocked = expansion.querySelector("ha-switch[data-pack-setting]")?.disabled;
-              expansion.secondary = exceptionSummary(row, field.fields, blocked, (key) => this._t(key));
+              expansion.secondary = exceptionSummary(row, exceptionSettings(field, row), blocked, (key) => this._t(key));
               const summary = expansion.querySelector(".automatic-exception-summary");
               if (summary) summary.textContent = expansion.secondary;
             }

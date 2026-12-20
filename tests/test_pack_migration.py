@@ -67,6 +67,10 @@ def test_conversion_preserves_effective_values_and_sparse_inheritance():
         converted.pop(key)
     config = validate_config(converted)
     for pack_id, pack in config["automatic"].items():
+        if pack_id == "integration_errors":
+            assert not pack["enabled"] and "delay" not in pack
+            assert "entity_overrides" not in pack and "device_overrides" not in pack
+            continue
         if pack_id == "update_available":
             assert pack["delay"] == 0
             assert pack["entity_overrides"] == {}
@@ -102,6 +106,10 @@ def test_exclusions_become_disabled_pack_exceptions_without_registry_writes(hass
     assert config["excluded_labels"] == ["existing"]
     assert "excluded_entities" not in config and "excluded_devices" not in config
     for pack_id, pack in config["automatic"].items():
+        if pack_id == "integration_errors":
+            assert not pack["enabled"] and "delay" not in pack
+            assert "entity_overrides" not in pack and "device_overrides" not in pack
+            continue
         if pack_id == "update_available":
             assert pack["entity_overrides"] == {}
             assert "device_overrides" not in pack
@@ -143,6 +151,10 @@ def test_orphan_exclusions_are_retained_and_override_enabled_exceptions():
     ]["sensor.battery"]["enabled"] = True
     config = migrate_exclusions(converted)
     for pack_id, pack in config["automatic"].items():
+        if pack_id == "integration_errors":
+            assert not pack["enabled"] and "delay" not in pack
+            assert "entity_overrides" not in pack and "device_overrides" not in pack
+            continue
         if pack_id == "update_available":
             assert pack["entity_overrides"] == {}
             assert "device_overrides" not in pack
@@ -262,7 +274,7 @@ def test_failed_startup_migration_keeps_original_store_without_reconciliation(
                 "update.future",
             },
         ),
-        ("battery", {"sensor.future"}),
+        ("battery", {"sensor.future", "binary_sensor.future"}),
         ("connectivity", {"binary_sensor.future"}),
         ("unifi", {"device_tracker.future"}),
         ("execution_errors", {"automation.future", "script.future"}),

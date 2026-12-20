@@ -177,7 +177,7 @@ class AutomaticPack:
     target_filter: dict[str, Any] = field(default_factory=dict)
     exception_targets: tuple[str, ...] = ("device", "entity")
     occurrence_batch_handler: PackOccurrenceBatchHandler | None = None
-    occurrence_only: bool = False
+    state_based: bool = True
 
     @property
     def target_domains(self) -> tuple[str, ...]:
@@ -235,6 +235,8 @@ class AutomaticPack:
             "target_filter": deepcopy(self.target_filter),
             "exception_targets": list(self.exception_targets),
         }
+        if not self.state_based:
+            result["state_based"] = False
         if not self.uses_delay:
             result["uses_delay"] = False
         if self.config_fields:

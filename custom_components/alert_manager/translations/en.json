@@ -131,6 +131,24 @@
         },
         "excluded_update_entities": {
           "label": "Excluded entities"
+        },
+        "setup_delay": {
+          "label": "Setup failure delay"
+        },
+        "migration_delay": {
+          "label": "Migration failure delay"
+        },
+        "retry_delay": {
+          "label": "Setup retry delay"
+        },
+        "unload_delay": {
+          "label": "Unload failure delay"
+        },
+        "exclude_rechargeable": {
+          "label": "Exclude rechargeable devices"
+        },
+        "exclude_home_batteries": {
+          "label": "Exclude home batteries"
         }
       },
       "enable_source_pack": "Enable source pack {name}",
@@ -193,7 +211,12 @@
         "unifi": "UniFi device is away",
         "update_available": "Update available",
         "update_available_version": "Update {latest_version} available",
-        "update_available_version_installed": "Update {latest_version} available (installed: {installed_version})"
+        "update_available_version_installed": "Update {latest_version} available (installed: {installed_version})",
+        "battery_low": "The device reports a low battery",
+        "integration_setup_error": "Integration setup failed",
+        "integration_migration_error": "Integration migration failed",
+        "integration_setup_retry": "Integration is retrying setup",
+        "integration_failed_unload": "Integration unloading failed"
       },
       "fragments": {
         "duration": "for {duration}"
@@ -623,7 +646,7 @@
         "name": "Flapping / Instability"
       },
       "battery": {
-        "description": "Monitors battery sensors at or below their threshold.",
+        "description": "Uses the battery percentage when available. Otherwise, the device’s low battery signal triggers the alert.",
         "name": "Low batteries"
       },
       "connectivity": {
@@ -640,6 +663,10 @@
       },
       "update_available": {
         "name": "Available updates"
+      },
+      "integration_errors": {
+        "description": "Reports one alert per integration entry when setup, migration, retries or unloading fail for too long.",
+        "name": "Integration errors"
       }
     },
     "rules": {
