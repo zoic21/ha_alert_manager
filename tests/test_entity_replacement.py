@@ -708,3 +708,31 @@ def test_socket_cancellation_during_rollback_finishes_restoring(
 
     asyncio.run(run())
     assert all(path.read_text() == "entity_id: light.old\n" for path in paths)
+
+
+def test_preview_preserves_action_text_and_jinja_variables(
+    replacement, tmp_path, coherence_yaml_loader
+):
+    """Only real references are selectable, including inside mixed messages."""
+    original = """notify_room:
+  sequence:
+    - action: camera.snapshot
+      data: {filename: light.old}
+    - action: notify.mobile_app
+      data:
+        title: light.old
+        message: "Old light.old {{ light.old }} {{ states('light.old') }}"
+    - action: script.custom
+      data: {message: light.old}
+"""
+    path = write(tmp_path, "package.yaml", original)
+
+    async def run():
+        preview = await replacement.async_preview("light.old", "light.new")
+        assert [row["line"] for row in preview["replacements"]] == [8, 10]
+        await apply(replacement, preview)
+
+    asyncio.run(run())
+    assert path.read_text() == original.replace(
+        "states('light.old')", "states('light.new')"
+    ).replace("message: light.old", "message: light.new")

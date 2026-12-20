@@ -8,7 +8,7 @@ The detailed documentation is maintained in English. Start with the page that ma
 | --- | --- |
 | [Custom rules](custom-rules.md) | States and attributes, comparisons, Jinja, inactivity, variations, transitions, sequences, rule testing and YAML examples. |
 | [Configuration](configuration.md) | Automatic monitoring packs, delays and exclusions, notification profiles, labels, YAML, configuration backups and diagnostics. |
-| [Configuration coherence](coherence.md) | Reference scans, missing entities and ZHA devices, exclusions, scheduling and the optional coherence alert. |
+| [Configuration coherence](coherence.md) | Missing entities, actions, targets, integration entries, trigger IDs and ZHA devices, exclusions, scheduling and the optional coherence alert. |
 | [Dashboard and history](dashboard-and-history.md) | Overview, dashboard card, filters, acknowledgement, startup behavior, history and recurrence statistics. |
 
 ## Getting started
@@ -19,6 +19,8 @@ The [dashboard and history guide](dashboard-and-history.md) explains how to revi
 
 ## Common tasks
 
+- [Find the source of a missing action or target](coherence.md#read-the-results) after replacing a device.
+- [Check why a coherence alert is still active](coherence.md#why-an-alert-can-remain-after-an-empty-scan) when the latest report is empty.
 - Announce an appliance cycle without an alarm-style message: [informational notifications](configuration.md#informational-neutral-notifications) and [ordered sequences](custom-rules.md#ordered-sequences).
 - Find rules by labels or their configured entities: [rule filters](custom-rules.md#find-and-organize-rules).
 - Understand step progress, notification sends and acknowledgements: [the alert timeline](dashboard-and-history.md#read-the-timeline).

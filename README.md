@@ -33,8 +33,9 @@ and a history of resolved alerts.
   grouped messages and optional informational notifications.
 - **Keep alerts on your dashboard.** The included card groups alerts by device and
   supports custom CSS.
-- **Find broken configuration references.** Review entity renames and preview
-  replacements before applying them.
+- **Find broken references.** Use [Coherence](docs/coherence.md) to spot a
+  notification that still targets your old phone or a condition that uses a
+  renamed trigger. For renamed entities, preview replacements before applying them.
 
 The interface is available in **English and French**, on desktop and mobile.
 
@@ -51,7 +52,9 @@ The panel appears in the sidebar. Open **Configuration → Automatic monitoring*
 to review the enabled packs and their delays, then add custom rules or notification
 profiles as needed.
 
-**To update:** update through HACS, restart Home Assistant and refresh your browser.
+**After updating in HACS**, restart Home Assistant and refresh your browser or
+reopen the Companion App. Select **Coherence → Run scan** to refresh the report
+with the latest checks.
 
 <details>
 <summary>Manual installation</summary>

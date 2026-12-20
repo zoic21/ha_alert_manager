@@ -533,6 +533,43 @@ test("coherence opens the exact Home Assistant target only through the Open butt
   assert.equal(moreInfo, "sensor.template_result");
 });
 
+test("native findings show their type on desktop and mobile and only link to the source", async () => {
+  const { coherenceStatsMarkup } = await import("../frontend-src/views/coherence.js");
+  const panel = new Panel();
+  panel._hass = { user: { is_admin: true } };
+  panel._t = (key) => key;
+  const kinds = ["service", "device_id", "area_id", "label_id", "floor_id", "trigger_id", "config_entry_id"];
+  panel._coherence = {
+    checks: { service: "partial", trigger_id: "partial", area_id: "metadata_error" },
+    results: kinds.map((kind) => ({
+      reference_type: kind, reference: "sensor.old", file: "a.yaml", line: 42,
+      source_type: "automation", link: { type: "navigate", path: "/config/automation/edit/one" },
+      replacement_available: true, correction_target: "sensor.new",
+    })),
+  };
+  const rows = panel._coherenceTableRows();
+  assert.equal(rows.length, kinds.length);
+  for (const [index, row] of rows.entries()) {
+    assert.equal(row.message, `coherence.missing.${kinds[index]}`);
+    assert.ok(row.search_index.includes(row.message));
+    assert.equal(row.selectable, false);
+    assert.equal(row.ignorable, false);
+    assert.equal(row.replaceable, false);
+    const buttons = panel._nativeCoherenceActionCell(row).children;
+    assert.equal(buttons.length, 1);
+    assert.equal(buttons[0].tagName, "HA-ICON-BUTTON");
+    for (const narrow of [false, true]) {
+      const cell = panel._nativeCoherenceEntityCell(row, narrow);
+      assert.equal(cell.children[0].textContent, "sensor.old");
+      assert.equal(cell.children[1].textContent, row.message);
+    }
+  }
+  const stats = coherenceStatsMarkup.call(panel);
+  assert.match(stats, /coherence.metadata_error/);
+  assert.match(stats, /coherence.actions_partial/);
+  assert.match(stats, /coherence.triggers_partial/);
+});
+
 test("coherence keeps legacy entity reports and renders IEEE references with their source link", async () => {
   const { coherenceTableRows, coherenceStatsMarkup } = await import("../frontend-src/views/coherence.js");
   const context = {

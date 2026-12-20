@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Final
 
 from homeassistant.const import Platform
@@ -10,7 +11,8 @@ from homeassistant.util.hass_dict import HassKey
 from .frontend_version import FRONTEND_BUNDLE_HASH
 
 DOMAIN: Final = "alert_manager"
-INTEGRATION_VERSION: Final = "2.11.0"
+JINJA_BLOCK_PATTERN: Final = re.compile(r"{{(.*?)}}|{%(.*?)%}", re.DOTALL)
+INTEGRATION_VERSION: Final = "2.12.0"
 # Build-time identity covers both distributed bundles without import-time I/O.
 FRONTEND_CACHE_VERSION: Final = f"{INTEGRATION_VERSION}.{FRONTEND_BUNDLE_HASH}"
 PLATFORMS: Final = [Platform.BUTTON, Platform.SENSOR, Platform.SWITCH]

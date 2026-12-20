@@ -2,16 +2,40 @@
 
 [Documentation](user-guide.md) · [Custom rules](custom-rules.md) · [Configuration](configuration.md) · [Dashboard and history](dashboard-and-history.md)
 
-**Coherence** finds configuration that still points to an entity or ZHA device that no longer exists. It is useful after renaming or removing entities, replacing equipment or reorganizing automations. It checks references, not whether equipment is currently online.
+**Coherence** finds references that no longer exist in Home Assistant. For example, it can find a notification sent to an old phone or a condition that still uses a renamed trigger. The scan checks configuration even when a device is offline.
 
 ## Run a scan
 
-Open **Coherence** and start an analysis. The results identify the missing reference and its source. When a matching Home Assistant editor or object is available, **Open** takes you there; a finding in a custom rule opens that rule's editor.
+As an administrator, select **Coherence → Run scan**. The Home Assistant button
+`button.alert_manager_check_coherence` runs the same scan.
+
+The latest report survives restarts. After an update, check **Last scan** and
+run a new scan to include the latest checks.
 
 On mobile, the introduction and results scroll together. The detailed explanation
 is collapsed under **About the analysis** to leave more room for the results.
 
-Reports are kept between restarts. Changing the configuration does not itself mean that a stored finding has been checked again: run another scan after correcting the reference.
+## Read the results
+
+Search by identifier, source or message, such as **Action not found**. Use
+**Open** to go to the source when a link is available. If you edit the source
+yourself, save your changes and run another scan.
+
+| Finding | What to check |
+| --- | --- |
+| Action not found | If `notify.mobile_app_old_phone` refers to a phone you replaced, select the new phone’s notification action in the automation or script. |
+| Device, area, floor or label not found | Review the target in the source. For a label attached to an Alert Manager rule, **Open** takes you to the rule editor. |
+| Integration entry not found | If you removed and added an integration again, select its current entry in the action. |
+| Unknown trigger ID in this automation | Compare the condition’s ID with the triggers in that automation. Check spelling and capitalization. |
+
+**Invalid references** counts rows in the report. The **Missing entities**
+sensor (`sensor.alert_manager_coherence_issue`) counts distinct references
+of all types, including actions. If three automations call the same missing
+action, the report shows three rows and the sensor counts one missing action.
+Before the first scan the sensor is unknown. Its `scanned_at` attribute
+records the last scan time.
+
+### Correct missing entities
 
 When a missing entity appears in the retained rename history and its source can be
 edited, the table shows its current **Target entity** and a **Correct** button.
@@ -35,15 +59,42 @@ by default; uncheck any you want to keep.
 
 | Source | Coverage |
 | --- | --- |
-| Automations and scripts | Static entity references, including supported template references. |
-| Dashboards and templates | Static references found by the configuration scanner. |
+| Automations and scripts | Static entity references, action names, device steps, targets and integration entries. Automations also check trigger IDs in conditions. |
+| Dashboards | Entity references, named actions and their targets in tap, hold and double-tap actions. |
+| Templates | Static entity references in supported expressions. |
 | ESPHome | References in the scanned configuration when ESPHome scanning is enabled. |
-| Custom rules | Selected entities and static references in Jinja conditions/messages, including disabled rules. |
+| Custom rules | Selected entities, attached Home Assistant labels and static references in Jinja conditions or messages, including disabled rules. |
 | ZHA event triggers | Static `device_ieee` references in `zha_event` triggers and script/automation `wait_for_trigger` steps. |
 
 Custom rules are checked from an in-memory snapshot and do not increase the scanned-file count. Dynamic references and plain message text are skipped: the scanner does not try to execute a template to guess every entity it might use.
 
+An entity is known if it has a state or a current entry in the entity registry.
+Reloading an integration can temporarily remove its states. Deleted registry entries
+do not count. The option to report disabled entities still takes precedence.
+
+A literal `scene_id` created by a `scene.create` step in an automation or script
+counts even before the first run, including when another file uses it. Disabled
+steps, template-generated names and unresolved inputs do not declare a scene.
+
+In notification text and action filenames, a name such as `camera.jpg` is plain
+text. The scanner and replacement preview still recognize references inside
+templates such as `{{ states('sensor.room') }}` and `{{ states.sensor.room.state }}`.
+A Jinja variable lookup such as `{{ event.address }}` is distinct from the literal
+entity ID `event.address` in a target.
+
 This is a reference check, **not a full configuration validator**. A report without findings does not prove that every automation works or that every dynamically constructed reference is valid.
+
+### Actions, targets and trigger conditions
+
+- **Actions** are checked against the actions currently registered with Home Assistant. Both `action` and the older `service` syntax are supported. If an integration has no loaded entry, a missing action from that integration is left unconfirmed.
+- **Devices, areas, labels and floors** in explicit targets are checked against their registries. A device can be known without any entities. Child devices and old IDs that still work after a device split are recognized.
+- **Integration entries** are checked for explicit `config_entry_id` references and the `entry_id` argument of `homeassistant.reload_config_entry`. A script's custom arguments and arbitrary event data are excluded.
+- **Trigger conditions** use only the IDs declared in the same automation. Names are case sensitive. Triggers without an ID take their position starting at zero, including grouped triggers. Disabled triggers keep their position. Conditions using a list of IDs are checked individually.
+
+These checks skip disabled steps, dynamically generated names and unresolved
+blueprint inputs. The scan checks explicit `condition: trigger` IDs without
+evaluating templates that compare `trigger.id`. **Replace**, **Correct** and
+**Ignore entity** apply only to entity findings.
 
 ### ZHA device checks
 
@@ -55,7 +106,9 @@ Templates, blueprint inputs and malformed IEEE values are skipped; blueprints ar
 
 ## Scheduling and exclusions
 
-In **Configuration → Coherence analysis**, choose manual-only analysis or a **daily, weekly or monthly** schedule. ESPHome scanning can be disabled independently.
+Scans are manual by default. In **Configuration → Coherence analysis**, you can
+schedule a scan at **03:05 local time** every day, every Monday or on the first
+day of each month. ESPHome scanning can be disabled independently.
 
 **Report references to disabled entities** also flags references to entities disabled in Home Assistant. It is off by default, so disabled entities continue to count as present unless you enable it. The setting applies to the next manual or scheduled scan, including references in custom rules, and respects reference exclusions. It is available as `coherence_report_disabled_entities` in configuration YAML.
 
@@ -63,9 +116,14 @@ ESPHome's generated `.esphome` directories are excluded from scans and reference
 
 The `bubble_card` directory and its subdirectories are excluded from file scanning to avoid false positives from module code and example entity references. Dashboard configurations outside that directory are still checked.
 
-Use the reference exclusions for known or intentional references. An exact ZHA IEEE address can be excluded through the same mechanism. These exclusions concern coherence findings; they are separate from the labels and exclusions used by automatic alert monitoring.
+Use **Ignore entity** (eye-off icon) to exclude an entity ID and refresh the
+report. The exclusion survives restarts. If you ignore the entity
+`script.evening`, the scan still checks calls to the action `script.evening`.
 
-Use the **Ignore entity** action (eye-off icon) on a finding to exclude that entity ID from all coherence checks and refresh the report. The exclusion persists between restarts. To include the entity again, remove it from **References ignored by the coherence scan** in **Configuration → Coherence analysis**, save the settings, and run a new scan.
+In **Configuration → Coherence analysis**, **References ignored by the coherence
+scan** accepts exact entity IDs and ZHA IEEE addresses. To include a reference
+again, remove it from the list, save and run a new scan. These exclusions are
+independent of automatic monitoring.
 
 ## Keep an alert while findings remain
 
@@ -73,9 +131,23 @@ Enable **Create an alert for coherence issues** in **Configuration → Coherence
 
 The alert uses the ordinary acknowledgement, history and notification profiles. Continuing findings update the same alert instead of creating one alert per missing reference.
 
-Only a **complete check confirming recovery** resolves it. Failed or incomplete scans cannot clear an existing coherence alert. Enabling the option uses the latest report without starting a scan; disabling removes the alert and reminders without sending a recovery notification.
+Enabling the option uses the latest report without starting a scan. Disabling
+it removes the alert and reminders without sending a recovery notification.
 
-Findings are also exposed through `sensor.alert_manager_coherence_issue` for your own dashboards and automations.
+### Why an alert can remain after an empty scan
+
+An empty report can mean that the scan could not recheck an earlier finding.
+For example, if an integration is still loading, its missing action may disappear
+from the list while the alert stays active. Check the warnings above the results.
+
+- If Home Assistant data is unavailable, wait for the integration to load and
+  run the scan again.
+- If the scanner cannot determine an automation’s trigger list, review its
+  trigger definitions and any included files.
+- If a file was skipped, check its syntax and readability. If the previous
+  finding was in ESPHome, include that folder in the next scan.
+
+The alert clears when a complete scan confirms that no findings remain.
 
 ## Deleted entities
 

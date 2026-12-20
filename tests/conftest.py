@@ -361,6 +361,15 @@ class Registry:
     def async_get_area(self, item_id):
         return self.entries.get(item_id)
 
+    def async_list_areas(self):
+        return self.entries.values()
+
+    def async_list_floors(self):
+        return self.entries.values()
+
+    def async_list_labels(self):
+        return self.labels.values()
+
     def async_get_label_by_name(self, name):
         return self.labels.get(name)
 
@@ -383,6 +392,7 @@ for name, event in (
     ("device_registry", "device_registry_updated"),
     ("label_registry", "label_registry_updated"),
     ("area_registry", "area_registry_updated"),
+    ("floor_registry", "floor_registry_updated"),
 ):
     module = _module(f"homeassistant.helpers.{name}")
     module.EVENT_ENTITY_REGISTRY_UPDATED = event
@@ -499,6 +509,7 @@ class RenderInfo:
 class Template:
     def __init__(self, template, hass):
         self.template = template.strip()
+        self.is_static = not any(marker in template for marker in ("{{", "{%", "{#"))
         self.hass = hass
         self._compiled = None
 
@@ -766,6 +777,9 @@ class FakeStates:
     def async_all(self):
         return list(self.data.values())
 
+    def async_entity_ids(self):
+        return list(self.data)
+
     def set(self, entity_id, state, attributes=None, *, last_updated=None):
         self.data[entity_id] = State(
             entity_id,
@@ -786,6 +800,12 @@ class FakeServices:
 
     def async_remove(self, domain, service):
         self.handlers.pop((domain, service), None)
+
+    def async_services(self):
+        services = defaultdict(dict)
+        for (domain, name), handler in self.handlers.items():
+            services[domain][name] = handler
+        return services
 
     def has_service(self, domain, service):
         return (domain, service) in self.handlers
@@ -844,6 +864,7 @@ class FakeHass:
         self.device_registry = Registry("device")
         self.label_registry = Registry("label")
         self.area_registry = Registry("area")
+        self.floor_registry = Registry("floor")
 
     @property
     def is_running(self):

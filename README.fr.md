@@ -34,8 +34,10 @@ notifications, une carte de dashboard et un historique.
   rappels, des messages groupés et des notifications informatives facultatives.
 - **Afficher les alertes sur votre dashboard.** La carte intégrée les regroupe par
   équipement et accepte du CSS personnalisé.
-- **Retrouver les références cassées.** Consultez les renommages d’entités et
-  prévisualisez les remplacements avant de les appliquer.
+- **Repérer les références manquantes.** Dans [Cohérence](docs/coherence.md),
+  retrouvez par exemple une notification qui vise encore votre ancien téléphone
+  ou une condition qui utilise un déclencheur renommé. Pour les entités renommées,
+  vérifiez les remplacements proposés avant de les appliquer.
 
 L’interface est disponible en **français et en anglais**, sur ordinateur et mobile.
 
@@ -52,8 +54,9 @@ Le panneau apparaît dans la barre latérale. Ouvrez **Configuration → Surveil
 automatique** pour vérifier les packs activés et leurs délais, puis ajoutez des
 règles ou des profils de notification selon vos besoins.
 
-**Mise à jour :** mettez à jour depuis HACS, redémarrez Home Assistant et actualisez
-votre navigateur.
+**Après une mise à jour dans HACS**, redémarrez Home Assistant et actualisez
+votre navigateur ou rouvrez l’application Companion. Pour actualiser le rapport
+avec les nouveaux contrôles, ouvrez **Cohérence → Lancer l’analyse**.
 
 <details>
 <summary>Installation manuelle</summary>

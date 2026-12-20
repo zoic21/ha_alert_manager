@@ -91,6 +91,28 @@ def test_same_reference_in_two_rules_and_recovery(tmp_path):
     assert not scan_configuration(tmp_path, frozenset(), custom_rules=())["results"]
 
 
+def test_missing_rule_label_opens_the_rule_editor(hass, tmp_path):
+    hass.config.path = lambda: str(tmp_path)
+    hass.label_registry.async_create("Existing")
+    hass.data[DATA_MANAGER] = SimpleNamespace(
+        rules=[
+            rule(
+                source="jinja",
+                condition_template="{{ true }}",
+                message=None,
+                label_ids=["existing", "retired"],
+            )
+        ]
+    )
+    report = asyncio.run(async_scan_configuration(hass))
+    assert report["files_scanned"] == 0
+    assert report["missing_entity_count"] == 0
+    (row,) = report["results"]
+    assert row["reference_type"] == "label_id"
+    assert row["reference"] == "retired"
+    assert row["link"] == {"type": "custom_rule", "path": "rule-1"}
+
+
 def test_async_scan_includes_manager_rules(hass, tmp_path):
     hass.config.path = lambda: str(tmp_path)
     hass.data[DATA_MANAGER] = SimpleNamespace(rules=[rule()])
@@ -125,3 +147,23 @@ def test_disabled_entity_option_applies_to_custom_rules(
     assert report["missing_count"] == int(report_disabled_entities)
     if report_disabled_entities:
         assert report["results"][0]["entity_id"] == "sensor.disabled"
+
+
+def test_mixed_rule_message_ignores_plain_mentions(tmp_path):
+    report = scan_configuration(
+        tmp_path,
+        frozenset(),
+        custom_rules=snapshot_rules(
+            [
+                rule(
+                    entity_ids=["sensor.existing"],
+                    condition_template=None,
+                    message="Old sensor.example {{ states('sensor.live') }}",
+                )
+            ]
+        ),
+    )
+    assert [row["entity_id"] for row in report["results"]] == [
+        "sensor.existing",
+        "sensor.live",
+    ]

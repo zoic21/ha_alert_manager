@@ -229,7 +229,7 @@
         "source": "Configuration",
         "type": "Type"
       },
-      "description": "On demand, finds entities that are referenced but absent from automations, scripts, scenes, templates, dashboards and other configuration files. Also checks static IEEE addresses in ZHA triggers when ZHA is loaded, without checking device availability. Alert Manager custom rules are also checked.",
+      "description": "Checks entity references in your configuration and custom rules, and IEEE addresses in ZHA triggers. Also finds missing actions, devices, areas, labels, floors and integration entries, and conditions using an unknown trigger ID. Only explicit references are checked.",
       "export": {
         "button": "Export entities (JSON)",
         "download": "Download",
@@ -281,6 +281,18 @@
         "script": "Script",
         "template": "Template"
       },
+      "missing": {
+        "service": "Action not found",
+        "device_id": "Device not found",
+        "area_id": "Area not found",
+        "label_id": "Label not found",
+        "floor_id": "Floor not found",
+        "trigger_id": "Unknown trigger ID in this automation",
+        "config_entry_id": "Integration entry not found"
+      },
+      "metadata_error": "Incomplete scan. Some Home Assistant data is unavailable. Try scanning again later.",
+      "triggers_partial": "Some conditions could not be checked because the trigger list could not be determined.",
+      "actions_partial": "Some actions could not be checked because their integration is not loaded.",
       "zha_missing": "This ZHA event trigger references a device that is not registered in ZHA.",
       "zha_status": {
         "not_loaded": "ZHA check skipped: integration not fully loaded.",

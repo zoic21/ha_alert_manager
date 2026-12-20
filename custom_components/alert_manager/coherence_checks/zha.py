@@ -12,65 +12,21 @@ import re
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
-from yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
+from yaml.nodes import MappingNode, ScalarNode, SequenceNode
 
 from ..registry_metadata import device_entries
+from .native import literal, mapping
 
 _LOGGER = logging.getLogger(__name__)
 REFERENCE_TYPE = "zha_device_ieee"
-
-
-def _literal(node: Node | None) -> str | None:
-    """Accept only ordinary YAML strings, never custom tags or inputs."""
-    if (
-        isinstance(node, ScalarNode)
-        and node.tag == "tag:yaml.org,2002:str"
-        and "{{" not in node.value
-        and "{%" not in node.value
-    ):
-        return node.value
-    return None
-
-
-def child_scope(
-    scope: str | None,
-    key: str | None,
-    source_kind: str,
-    *,
-    object_root: bool,
-) -> str | None:
-    """Follow only trigger and executable action branches relevant to ZHA.
-
-    Sequence items inherit this scope unchanged. Other mapping branches reset it,
-    so example data and sibling actions cannot become event subscriptions.
-    """
-    if (
-        (object_root and source_kind == "automation" and key in {"trigger", "triggers"})
-        or (scope == "actions" and key == "wait_for_trigger")
-        or (scope == "triggers" and key == "triggers")
-    ):
-        return "triggers"
-    if (
-        (object_root and source_kind == "automation" and key in {"action", "actions"})
-        or (object_root and source_kind == "script" and key == "sequence")
-        or (
-            scope == "actions"
-            and key
-            in {"sequence", "choose", "default", "repeat", "then", "else", "parallel"}
-        )
-    ):
-        return "actions"
-    return None
 
 
 def references(node: MappingNode, scope: str | None) -> tuple[ScalarNode, ...]:
     """Return valid static IEEE nodes only in actual event trigger contexts."""
     if scope != "triggers" or node.tag != "tag:yaml.org,2002:map":
         return ()
-    values = {
-        key.value: value for key, value in node.value if isinstance(key, ScalarNode)
-    }
-    if _literal(values.get("trigger", values.get("platform"))) != "event":
+    values = mapping(node)
+    if literal(values.get("trigger", values.get("platform"))) != "event":
         return ()
     event_type = values.get("event_type")
     if (
@@ -81,17 +37,17 @@ def references(node: MappingNode, scope: str | None) -> tuple[ScalarNode, ...]:
     event_types = (
         event_type.value if isinstance(event_type, SequenceNode) else [event_type]
     )
-    if not event_types or any(_literal(item) is None for item in event_types):
+    if not event_types or any(literal(item) is None for item in event_types):
         return ()
-    if "zha_event" not in [_literal(item) for item in event_types]:
+    if "zha_event" not in [literal(item) for item in event_types]:
         return ()
     data = values.get("event_data")
     if not isinstance(data, MappingNode) or data.tag != "tag:yaml.org,2002:map":
         return ()
     ieee_node = next(
-        (value for key, value in data.value if _literal(key) == "device_ieee"), None
+        (value for key, value in data.value if literal(key) == "device_ieee"), None
     )
-    ieee = _literal(ieee_node)
+    ieee = literal(ieee_node)
     if ieee is None or not re.fullmatch(r"(?:[0-9a-fA-F]{2}:){7}[0-9a-fA-F]{2}", ieee):
         return ()
     return (ieee_node,)

@@ -359,7 +359,8 @@ def test_runtime_checks_pack_applicability_before_should_evaluate(
             else pack
             for pack in PACKS
         )
-        monkeypatch.setattr(manager_runtime, "PACKS", patched_packs)
+        # Exercise the pack's own guard even if the domain index is bypassed.
+        monkeypatch.setattr(manager_runtime, "state_packs", lambda _: patched_packs)
 
         old_state = hass.states.get("sensor.unrelated")
         hass.states.set("sensor.unrelated", "2")
@@ -1677,3 +1678,130 @@ def test_event_checks_one_matching_override_once(hass, entry, monkeypatch):
     manager._state_changed(_state_event(source, old, hass.states.set(source, "410")))
     assert resolve.call_count == 1
     assert not manager._queued_evaluation_entities
+
+
+@pytest.mark.parametrize(
+    ("domain", "specialized"),
+    [
+        ("light", None),
+        ("custom", None),
+        ("sensor", "battery"),
+        ("binary_sensor", "connectivity"),
+        ("automation", "execution_errors"),
+        ("script", "execution_errors"),
+        ("update", "update_available"),
+        ("device_tracker", "unifi"),
+    ],
+)
+def test_state_pack_routing(hass, entry, monkeypatch, domain, specialized):
+    """Filter before settings resolution, without dropping generic packs."""
+    manager = make_manager(hass, entry)
+    state = State(f"{domain}.example", "on")
+    build = Mock(return_value=False)
+    monkeypatch.setattr(manager, "_add_pack_candidate", build)
+    manager._build_candidates(state)
+    expected = ["unavailable"] + ([specialized] if specialized else [])
+    assert [call.args[2] for call in build.call_args_list] == expected
+    available = Mock(return_value=False)
+    monkeypatch.setattr(manager, "_pack_is_available", available)
+    assert not list(manager._applicable_pack_settings(state))
+    assert [call.args[0] for call in available.call_args_list] == expected
+
+
+@pytest.mark.parametrize("value", ["unknown", "unavailable"])
+def test_state_gaps_keep_neutral_observations(hass, entry, value):
+    manager = make_manager(hass, entry)
+    state = State("light.test", value)
+    _, uncertain = manager._build_candidates(state)
+    assert "battery:light.test" in uncertain
+
+
+@pytest.mark.parametrize(
+    ("message", "condition", "targeted"),
+    [
+        ("Fixed message", None, True),
+        ("{{ states('sensor.room') }}", None, False),
+        ("Fixed message", "{{ true }}", False),
+    ],
+)
+def test_registry_fallback_only_for_nonstatic_templates(
+    hass, entry, monkeypatch, message, condition, targeted
+):
+    """Plain messages don't force full reconciliation after a registry edit."""
+    manager = make_manager(hass, entry)
+    run(manager.async_create_rule(_rule(message=message, condition_template=condition)))
+    monkeypatch.setattr(manager, "_schedule_registry_evaluation", lambda: None)
+    manager._registry_changed(Event(data={"action": "update", "entity_id": "light.x"}))
+    assert manager._registry_evaluation_entities == ({"light.x"} if targeted else None)
+
+
+def test_dynamic_template_routing_and_reindex(hass, entry, monkeypatch):
+    manager = make_manager(hass, entry)
+    queued = []
+    monkeypatch.setattr(
+        manager, "_queue_entity_evaluations", lambda ids, **kwargs: queued.extend(ids)
+    )
+    pair = ("rule", "sensor.source")
+    key = ("condition", *pair)
+    normal = Mock(return_value=True)
+    lifecycle = Mock(return_value=True)
+    manager._index_render_info(
+        "condition",
+        pair,
+        _render_info(
+            domains={"light"},
+            domains_lifecycle={"switch"},
+            entities={"fan.exact"},
+            filter=normal,
+            filter_lifecycle=lifecycle,
+        ),
+    )
+
+    def changed(entity, *, added=False):
+        queued.clear()
+        old = None if added else State(entity, "off")
+        manager._state_changed(_state_event(entity, old, State(entity, "on")))
+        return pair[1] in queued
+
+    assert not changed("switch.room")
+    assert not changed("light.room", added=True)
+    assert changed("fan.exact")
+    normal.assert_not_called()
+    lifecycle.assert_not_called()
+    assert changed("light.room")
+    normal.assert_called_once_with("light.room")
+    assert changed("switch.room", added=True)
+    lifecycle.assert_called_once_with("switch.room")
+
+    manager._index_render_info(
+        "condition",
+        pair,
+        _render_info(domains={"sensor"}, all_states=True, filter=normal),
+    )
+    assert changed("sensor.test")
+    assert normal.call_count == 2  # A wildcard must not also match by domain.
+    assert not changed("switch.room", added=True)
+    manager._remove_dependency_key(key)
+    assert not manager._template_domain_dependents
+    assert not changed("fan.exact")
+
+
+def test_failed_dynamic_render_keeps_open_filters(hass, entry, monkeypatch):
+    manager = make_manager(hass, entry)
+    info = _render_info(
+        domains={"sensor"},
+        exception=ValueError(),
+        filter=Mock(return_value=True),
+        filter_lifecycle=Mock(return_value=True),
+    )
+    manager._rule_template_render_info[("rule", "sensor.target")] = info
+    manager._rebuild_template_dependency_index()
+    monkeypatch.setattr(manager, "_queue_entity_evaluations", Mock())
+    state = State("light.other", "on")
+    manager._state_changed(_state_event(state.entity_id, state, state))
+    manager._state_changed(_state_event(state.entity_id, state, None))
+    info.filter.assert_called_once_with(state.entity_id)
+    info.filter_lifecycle.assert_called_once_with(state.entity_id)
+    manager._rule_template_render_info.clear()
+    manager._rebuild_template_dependency_index()
+    assert not manager._template_domain_dependents

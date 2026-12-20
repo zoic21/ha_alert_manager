@@ -52,6 +52,7 @@ from .packs import (
     PackNeutral,
     PackOccurrence,
     PackRecheck,
+    state_packs,
 )
 from .packs.base import AutomaticPack
 from .packs.execution_errors import PACK_ID as EXECUTION_ERRORS_PACK_ID
@@ -633,14 +634,18 @@ class _RuntimeMixin:
         lifecycle = (
             event.data.get("old_state") is None or event.data.get("new_state") is None
         ) and ("old_state" in event.data or "new_state" in event.data)
-        for dependency_key, render_info in tuple(self._template_dynamic_infos.items()):
-            if self._dynamic_dependency_matches(
-                dependency_key,
-                render_info,
-                entity_id,
-                lifecycle=lifecycle,
-            ):
-                affected_entities.add(dependency_key[2])
+        if self._template_domain_dependents:
+            for domain in (None, entity_id.partition(".")[0]):
+                for key in self._template_domain_dependents.get(
+                    (lifecycle, domain), ()
+                ):
+                    if self._dynamic_dependency_matches(
+                        key,
+                        self._template_dynamic_infos[key],
+                        entity_id,
+                        lifecycle=lifecycle,
+                    ):
+                        affected_entities.add(key[2])
         if self._state_event_affects_source(event, entity_id):
             affected_entities.add(entity_id)
         self._queue_entity_evaluations(affected_entities, collect_occurrences=True)
@@ -893,8 +898,7 @@ class _RuntimeMixin:
             not is_rename
             and isinstance(new_entity_id, str)
             and self._runtime_phase is RuntimePhase.RUNNING
-            and not self._rule_templates
-            and not self._rule_message_templates
+            and not self._has_nonstatic_templates
         ):
             targets = {new_entity_id}
         if not self._registry_evaluation_dirty:
@@ -2013,7 +2017,7 @@ class _RuntimeMixin:
                     pack.reset_entity_handler(self.hass, entity_id)
 
         if automatic_eligible:
-            for pack in PACKS:
+            for pack in state_packs(state):
                 if reconciliation and pack.id == EXECUTION_ERRORS_PACK_ID:
                     # Execution evidence belongs exclusively to the event/recheck path.
                     alert_id = f"{pack.id}:{entity_id}"
@@ -2500,7 +2504,7 @@ class _RuntimeMixin:
         """Apply effective exclusions consistently during scans and live events."""
         if state is None:
             return
-        for pack in PACKS:
+        for pack in state_packs(state):
             if not self._pack_is_available(pack.id) or not pack.applies(
                 self.hass, state
             ):

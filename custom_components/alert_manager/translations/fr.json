@@ -229,7 +229,7 @@
         "source": "Configuration",
         "type": "Type"
       },
-      "description": "Recherche à la demande les entités référencées mais absentes dans les automatisations, scripts, scènes, templates, dashboards et autres fichiers de configuration. Vérifie aussi les adresses IEEE statiques des déclencheurs ZHA lorsque ZHA est chargé, sans contrôler la disponibilité des équipements. Les règles personnalisées d’Alert Manager sont également analysées.",
+      "description": "Vérifie les entités référencées dans la configuration et les règles personnalisées, ainsi que les adresses IEEE des déclencheurs ZHA. Repère aussi les actions, appareils, pièces, étiquettes, étages et entrées d’intégration manquants, et les conditions qui utilisent un déclencheur inconnu. Seules les références explicites sont vérifiées.",
       "export": {
         "button": "Exporter les entités (JSON)",
         "download": "Télécharger",
@@ -281,6 +281,18 @@
         "script": "Script",
         "template": "Template"
       },
+      "missing": {
+        "service": "Action introuvable",
+        "device_id": "Appareil introuvable",
+        "area_id": "Pièce introuvable",
+        "label_id": "Étiquette introuvable",
+        "floor_id": "Étage introuvable",
+        "trigger_id": "Déclencheur inconnu dans cette automatisation",
+        "config_entry_id": "Entrée d’intégration introuvable"
+      },
+      "metadata_error": "Analyse partielle. Certaines données de Home Assistant sont indisponibles. Relancez l’analyse plus tard.",
+      "triggers_partial": "Certaines conditions n’ont pas pu être vérifiées car la liste des déclencheurs est indéterminée.",
+      "actions_partial": "Certaines actions n’ont pas pu être vérifiées car leur intégration n’est pas chargée.",
       "zha_missing": "Ce déclencheur ZHA référence un équipement non enregistré dans ZHA.",
       "zha_status": {
         "not_loaded": "Contrôle ZHA non exécuté : intégration pas entièrement chargée.",
