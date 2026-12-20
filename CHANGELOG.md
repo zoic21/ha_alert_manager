@@ -5,6 +5,23 @@ Development, beta and release-candidate entries summarize user-facing changes. I
 implementation details, cosmetic adjustments, temporary experiments and changes reverted
 before a stable release are intentionally omitted.
 
+## 2.12.0 — December 20, 2026
+
+- **Find broken actions and targets.** Coherence now spots missing actions,
+  devices, areas, floors, labels and integration entries. For example, it can
+  flag an automation that still sends notifications to your old phone.
+- **Catch outdated trigger conditions.** If you rename or remove a trigger,
+  Coherence points out conditions that still use its old ID.
+- **See fewer false alarms.** Coherence recognizes entities while integrations
+  reload and scenes created by automations. It also handles filenames and
+  notification text more accurately.
+- **Less work when sensors update frequently.** Alert Manager skips checks
+  unrelated to the entity that changed.
+
+**To update**, install Alert Manager 2.12.0 in the Home Assistant Marketplace
+or HACS, restart Home Assistant, then refresh your browser or reopen the
+Companion App. Open **Coherence** and run a scan to try the new checks.
+
 ## 2.12.0-beta.1 — December 20, 2026
 
 First beta of Alert Manager 2.12.
