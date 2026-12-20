@@ -151,6 +151,7 @@ class AlertManager(
         self._pack_availability: dict[str, bool] = {}
         self._excluded_labels: frozenset[str] = frozenset()
         self._rule_templates: dict[str, Template] = {}
+        self._has_nonstatic_templates = False
         self._rule_template_render_info: dict[tuple[str, str], Any] = {}
         self._rule_message_templates: dict[str, Template] = {}
         self._rule_message_render_info: dict[tuple[str, str], Any] = {}
@@ -158,6 +159,9 @@ class AlertManager(
         self._condition_translations: dict[str, str] = {}
         self._template_dependents: dict[str, set[DependencyKey]] = {}
         self._template_dynamic_infos: dict[DependencyKey, Any] = {}
+        self._template_domain_dependents: dict[
+            tuple[bool, str | None], set[DependencyKey]
+        ] = {}
         self._template_entities_by_key: dict[DependencyKey, frozenset[str]] = {}
         self._template_time_dependencies: set[DependencyKey] = set()
         self._template_time_timer: Callable[[], None] | None = None

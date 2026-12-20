@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Iterator
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -19,6 +20,7 @@ from .const import (
     ALERT_MANAGER_ENTITY_IDS,
     CUSTOM_RULE_ALLOWED_ENTITY_IDS,
     DOMAIN,
+    JINJA_BLOCK_PATTERN,
     TRANSITION_SOURCES,
     VARIATION_SOURCES,
 )
@@ -51,7 +53,6 @@ def _legacy_rule_source(rule: Rule) -> str:
     return "État"
 
 
-_JINJA_BLOCK_PATTERN = re.compile(r"{{(.*?)}}|{%(.*?)%}", re.DOTALL)
 _ENTITY_ID_PATTERN = re.compile(
     r"(?<![a-z0-9_])([a-z_][a-z0-9_]*\.[a-z_][a-z0-9_]*)(?![a-z0-9_])",
     re.IGNORECASE,
@@ -167,6 +168,11 @@ class _TemplatesMixin:
                 message_template = Template(rule.message, self.hass)
                 message_template.ensure_valid()
                 self._rule_message_templates[rule.id] = message_template
+        self._has_nonstatic_templates = any(
+            not template.is_static
+            for templates in (self._rule_templates, self._rule_message_templates)
+            for template in templates.values()
+        )
         valid_render_keys = {
             (rule.id, entity_id)
             for rule in self._rules
@@ -209,6 +215,7 @@ class _TemplatesMixin:
         self._cancel_template_dependency_timers()
         self._template_dependents.clear()
         self._template_dynamic_infos.clear()
+        self._template_domain_dependents.clear()
         self._template_entities_by_key.clear()
         self._template_time_dependencies.clear()
         self._template_rate_limit_until.clear()
@@ -233,6 +240,10 @@ class _TemplatesMixin:
             self._template_dependents.setdefault(entity_id, set()).add(dependency_key)
         if self._render_info_is_dynamic(render_info):
             self._template_dynamic_infos[dependency_key] = render_info
+            for scope in self._dynamic_scopes(render_info):
+                self._template_domain_dependents.setdefault(scope, set()).add(
+                    dependency_key
+                )
             rate_limit = getattr(render_info, "rate_limit", None)
             if isinstance(rate_limit, int | float) and rate_limit > 0:
                 self._template_rate_limit_until[dependency_key] = (
@@ -252,6 +263,22 @@ class _TemplatesMixin:
             or getattr(render_info, "domains_lifecycle", ())
         )
 
+    @staticmethod
+    def _dynamic_scopes(render_info: Any) -> Iterator[tuple[bool, str | None]]:
+        """Index state and lifecycle filters separately. None covers all domains."""
+        for lifecycle, all_states, domains in (
+            (False, "all_states", "domains"),
+            (True, "all_states_lifecycle", "domains_lifecycle"),
+        ):
+            # HA leaves both filters open after a failed render.
+            if getattr(render_info, "exception", None) or getattr(
+                render_info, all_states, False
+            ):
+                yield lifecycle, None
+            else:
+                for domain in getattr(render_info, domains, ()) or ():
+                    yield lifecycle, domain
+
     def _remove_dependency_key(self, dependency_key: DependencyKey) -> None:
         """Remove one template instance from every reverse index and timer."""
         for entity_id in self._template_entities_by_key.pop(dependency_key, ()):
@@ -261,7 +288,12 @@ class _TemplatesMixin:
             dependents.discard(dependency_key)
             if not dependents:
                 self._template_dependents.pop(entity_id, None)
-        self._template_dynamic_infos.pop(dependency_key, None)
+        if (info := self._template_dynamic_infos.pop(dependency_key, None)) is not None:
+            for scope in self._dynamic_scopes(info):
+                keys = self._template_domain_dependents[scope]
+                keys.discard(dependency_key)
+                if not keys:
+                    del self._template_domain_dependents[scope]
         self._template_rate_limit_until.pop(dependency_key, None)
         if cancel := self._template_rate_limit_timers.pop(dependency_key, None):
             cancel()
@@ -689,7 +721,7 @@ class _TemplatesMixin:
         for source in (rule.condition_template, rule.message):
             if not source:
                 continue
-            for match in _JINJA_BLOCK_PATTERN.finditer(source):
+            for match in JINJA_BLOCK_PATTERN.finditer(source):
                 block = match.group(1) if match.group(1) is not None else match.group(2)
                 if block is None:
                     continue

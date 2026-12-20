@@ -71,6 +71,12 @@ registry neither changes descriptors nor maintains a list of pack-specific field
 configuration API exports its `target_filter`, supported exception targets and field
 metadata. Pack-specific behavior remains declared by the pack.
 
+State routing uses the domains declared in `target_filter` to skip unrelated
+packs before resolving settings. Omit the domain for a generic pack. The pack
+still checks mutable device classes and ownership. Declare `occurrence_only=True`
+when a pack consumes only occurrence batches. Unknown and unavailable states
+retain the full evaluation path for neutral results and restored records.
+
 For example, a state pack can declare:
 
 ```python

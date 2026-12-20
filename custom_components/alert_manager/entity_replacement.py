@@ -24,6 +24,7 @@ from .coherence import (
     _compose_yaml_documents,
     _Context,
     _discover_sources,
+    _entity_matches,
     _entity_pattern,
     _is_dynamic_reference,
     _ScanState,
@@ -133,12 +134,12 @@ def _replacement_file(
     replacement = ReplacementFile(source, content)
     seen: set[int] = set()
 
-    def visit(node: ScalarNode, context: _Context, _source: _Source) -> None:
+    def visit(node: ScalarNode, context: _Context, template_only: bool) -> None:
         # Translate marks back into the original text, preserving comments, quotes,
         # multiline templates, CRLF and !include/!secret tags.
         node_start = node.start_mark.index + offset
         raw = content[node_start : node.end_mark.index + offset]
-        for match in pattern.finditer(raw):
+        for match in _entity_matches(pattern, raw, template_only=template_only):
             old_entity_id = match.group(1).lower()
             if old_entity_id not in targets or (
                 node.value.lower() != old_entity_id

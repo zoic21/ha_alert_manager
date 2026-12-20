@@ -15,6 +15,7 @@ from homeassistant.helpers import device_registry as dr
 from yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
 
 from ..registry_metadata import device_entries
+from .actions import is_action_branch
 
 _LOGGER = logging.getLogger(__name__)
 REFERENCE_TYPE = "zha_device_ieee"
@@ -50,15 +51,7 @@ def child_scope(
         or (scope == "triggers" and key == "triggers")
     ):
         return "triggers"
-    if (
-        (object_root and source_kind == "automation" and key in {"action", "actions"})
-        or (object_root and source_kind == "script" and key == "sequence")
-        or (
-            scope == "actions"
-            and key
-            in {"sequence", "choose", "default", "repeat", "then", "else", "parallel"}
-        )
-    ):
+    if is_action_branch(scope == "actions", key, source_kind, object_root=object_root):
         return "actions"
     return None
 

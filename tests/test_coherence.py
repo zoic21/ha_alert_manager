@@ -341,3 +341,151 @@ def test_scan_ignores_function_calls_that_resemble_entity_ids(tmp_path):
 
     assert [row["entity_id"] for row in result["results"]] == ["sensor.gone"]
     assert result["references_checked"] == 1
+
+
+def test_registry_without_states_and_disabled_option(hass, tmp_path, registry_entry):
+    """Reloading registry entries stay known. Deleted entries do not."""
+    hass.config.path = lambda: str(tmp_path)
+    registry_entry(hass, "sensor.reloading")
+    registry_entry(hass, "sensor.disabled", disabled_by="user")
+    hass.states.set("sensor.disabled", "unavailable")
+    hass.states.set("sensor.live", "unknown")
+    hass.entity_registry.deleted_entities["old"] = {"entity_id": "sensor.removed"}
+    _write(
+        tmp_path / "groups.yaml",
+        "entities: [sensor.reloading, sensor.disabled, sensor.live, sensor.removed]",
+    )
+    report = asyncio.run(async_scan_configuration(hass))
+    assert [r["entity_id"] for r in report["results"]] == ["sensor.removed"]
+    report = asyncio.run(async_scan_configuration(hass, report_disabled_entities=True))
+    assert [r["entity_id"] for r in report["results"]] == [
+        "sensor.disabled",
+        "sensor.removed",
+    ]
+
+
+@pytest.mark.parametrize("filename", ["a.yaml", "z.yaml"])
+def test_created_scenes_are_known_across_files_in_either_order(tmp_path, filename):
+    _write(
+        tmp_path / "groups.yaml",
+        "entities: [scene.before_movie, scene.legacy, scene.missing]",
+    )
+    _write(
+        tmp_path / filename,
+        """movie:
+  sequence:
+    - choose:
+        - conditions: []
+          sequence:
+            - action: scene.create
+              data:
+                scene_id: before_movie
+                snapshot_entities: [light.gone]
+    - service: scene.create
+      data_template: {scene_id: legacy}
+""",
+    )
+    report = scan_configuration(tmp_path, frozenset())
+    assert [r["entity_id"] for r in report["results"]] == [
+        "light.gone",
+        "scene.missing",
+    ]
+    assert report["references_checked"] == 4
+
+
+def test_only_literal_scene_creations_in_enabled_action_branches_count(tmp_path):
+    _write(
+        tmp_path / "automations.yaml",
+        """- id: movie
+  triggers: []
+  actions:
+    - variables:
+        example: {action: scene.create, data: {scene_id: example}}
+    - action: scene.create
+      data: {scene_id: enabled}
+    - action: scene.create
+      enabled: false
+      data: {scene_id: disabled}
+    - enabled: false
+      sequence:
+        - action: scene.create
+          data: {scene_id: nested}
+    - action: scene.create
+      data: {scene_id: !input tagged}
+    - action: scene.create
+      data: {scene_id: dynamic}
+      data_template: {scene_id: "{{ name }}"}
+    - action: scene.turn_on
+      target:
+        entity_id: [scene.example, scene.disabled, scene.nested, scene.tagged,
+                    scene.dynamic, scene.enabled]
+""",
+    )
+    report = scan_configuration(tmp_path, frozenset())
+    assert [r["entity_id"] for r in report["results"]] == [
+        "scene.disabled",
+        "scene.dynamic",
+        "scene.example",
+        "scene.nested",
+        "scene.tagged",
+    ]
+
+
+def test_action_text_fields_and_jinja_lookups(tmp_path, coherence_yaml_loader):
+    _write(
+        tmp_path / "scripts.yaml",
+        """notify_room:
+  sequence:
+    - variables:
+        event: {address: here}
+    - action: camera.snapshot
+      data: {filename: camera.jpg}
+    - service: notify.mobile_app
+      data_template:
+        message: "Was sensor.past {{ event.address }} {{ states('sensor.live') }}"
+        title: "sensor.example"
+        data: {tag: sensor.tag}
+    - action: script.run_custom
+      data: {message: sensor.custom_input, filename: sensor.script_file}
+    - action: light.turn_on
+      target: {entity_id: event.address}
+    - condition: template
+      value_template: "{{ event.local or is_state('event.real', 'on') }}"
+    - action: persistent_notification.create
+      data:
+        message: >-
+          sensor.note {% if event.value %} {{ states.sensor.source.state }}
+          {% endif %}
+""",
+    )
+    report = scan_configuration(tmp_path, frozenset())
+    assert [r["entity_id"] for r in report["results"]] == [
+        "event.address",
+        "event.real",
+        "sensor.custom_input",
+        "sensor.live",
+        "sensor.script_file",
+        "sensor.source",
+    ]
+    assert report["references_checked"] == 6
+
+
+def test_dashboard_action_text_keeps_only_template_references(tmp_path):
+    _write(
+        tmp_path / "dashboard.yaml",
+        """views:
+  - cards:
+      - type: button
+        tap_action:
+          action: perform-action
+          perform_action: notify.mobile_app
+          data:
+            message: "Was sensor.past {{ states('sensor.live') }}"
+        hold_action:
+          action: call-service
+          service: notify.mobile_app
+          data: {message: sensor.example}
+""",
+    )
+    report = scan_configuration(tmp_path, frozenset())
+    assert [row["entity_id"] for row in report["results"]] == ["sensor.live"]

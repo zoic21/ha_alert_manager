@@ -6,7 +6,8 @@ from collections.abc import Collection
 from importlib import import_module
 from pkgutil import iter_modules
 
-from homeassistant.core import HomeAssistant
+from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.core import HomeAssistant, State
 
 from .base import (
     AutomaticPack,
@@ -41,6 +42,26 @@ OCCURRENCE_PACKS = tuple(
     pack for pack in PACKS if pack.occurrence_batch_handler is not None
 )
 
+# Preserve discovery order. Device classes and registry ownership can change,
+# so only the domain may rule out an otherwise eligible state pack here.
+_STATE_PACKS = tuple(pack for pack in PACKS if not pack.occurrence_only)
+_GENERIC_PACKS = tuple(pack for pack in _STATE_PACKS if not pack.target_domains)
+_PACKS_BY_DOMAIN = {
+    domain: tuple(
+        pack
+        for pack in _STATE_PACKS
+        if not pack.target_domains or domain in pack.target_domains
+    )
+    for domain in {d for pack in _STATE_PACKS for d in pack.target_domains}
+}
+
+
+def state_packs(state: State) -> tuple[AutomaticPack, ...]:
+    """Preserve all neutral observations during state gaps and restoration."""
+    if state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+        return PACKS
+    return _PACKS_BY_DOMAIN.get(state.entity_id.partition(".")[0], _GENERIC_PACKS)
+
 
 def reset_pack_runtimes(
     hass: HomeAssistant, pack_ids: Collection[str] | None = None
@@ -62,4 +83,5 @@ __all__ = [
     "PackOccurrence",
     "PackRecheck",
     "reset_pack_runtimes",
+    "state_packs",
 ]

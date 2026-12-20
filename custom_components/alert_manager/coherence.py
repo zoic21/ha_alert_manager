@@ -13,8 +13,8 @@ import logging
 import os
 import re
 import time
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable, Iterator
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Final
@@ -30,7 +30,7 @@ from homeassistant.util import dt as dt_util
 from yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
 
 from .coherence_alert import prepare_alert_report
-from .coherence_checks import CHECKS
+from .coherence_checks import CHECKS, actions
 from .coherence_rules import RuleSnapshot, reference_nodes, snapshot_rules
 from .const import (
     COHERENCE_SCHEDULE_HOUR,
@@ -43,6 +43,7 @@ from .const import (
     DATA_MANAGER,
     DEFAULT_COHERENCE_SCAN_ESPHOME,
     DOMAIN,
+    JINJA_BLOCK_PATTERN,
     SIGNAL_COHERENCE_UPDATED,
 )
 
@@ -74,9 +75,6 @@ _IGNORED_DIRECTORIES: Final = frozenset(
 )
 _IGNORED_BRANCH_KEYS: Final = frozenset(
     {"description", "documentation", "example", "event_type", "logger", "url"}
-)
-_ACTION_KEYS: Final = frozenset(
-    {"action", "perform_action", "service", "service_template"}
 )
 _INTENT_KEYS: Final = frozenset({"condition", "trigger"})
 _IGNORED_ENTITY_REFERENCES: Final = frozenset(
@@ -205,7 +203,8 @@ class _ScanState:
     seen: set[tuple[str, str, int]]
     check_snapshots: dict[str, tuple[frozenset[str] | None, str]]
     references_checked: int = 0
-    scalar_visitor: Callable[[ScalarNode, _Context, _Source], None] | None = None
+    created_scenes: set[str] = field(default_factory=set)
+    scalar_visitor: Callable[[ScalarNode, _Context, bool], None] | None = None
     visited_nodes: set[int] | None = None
 
 
@@ -258,6 +257,31 @@ def _is_dynamic_reference(value: str, match: re.Match[str]) -> bool:
     return _is_part_of_concatenation(value, match)
 
 
+def _entity_matches(
+    pattern: re.Pattern[str], value: str, *, template_only: bool
+) -> Iterator[re.Match[str]]:
+    """Match in the original text so previews keep their physical offsets."""
+    if "{{" not in value and "{%" not in value:
+        if not template_only:
+            yield from pattern.finditer(value)
+        return
+
+    blocks = JINJA_BLOCK_PATTERN.finditer(value)
+    block = next(blocks, None)
+    for match in pattern.finditer(value):
+        start = match.start(1)
+        while block is not None and block.end() <= start:
+            block = next(blocks, None)
+        if block is None or start < block.start():
+            if not template_only:
+                yield match
+            continue
+        # A bare event.address is a variable lookup. Quoted IDs and
+        # states.event.address are references, even in the same expression.
+        if match.start() < start or value[start - 1] in ("'", '"'):
+            yield match
+
+
 def _scalar(node: Node | None) -> str | None:
     """Return the textual value of a scalar YAML node."""
     return node.value if isinstance(node, ScalarNode) else None
@@ -282,7 +306,7 @@ def _template_entity(values: dict[str, Node], state: _ScanState) -> str | None:
 
 
 def _derive_context(
-    node: MappingNode,
+    values: dict[str, Node],
     parent: _Context,
     source: _Source,
     state: _ScanState,
@@ -292,7 +316,6 @@ def _derive_context(
     in_template: bool,
 ) -> tuple[_Context, bool]:
     """Identify the closest editable Home Assistant object."""
-    values = _mapping(node)
     platform = _scalar(values.get("platform"))
     template_scope = in_template or platform == "template"
 
@@ -423,17 +446,18 @@ def _record_scalar(
     state: _ScanState,
     *,
     skip_plain_value: bool = False,
+    template_only: bool = False,
 ) -> None:
     """Record missing entity IDs found in one scalar node."""
-    if node.tag.startswith("!"):
+    value = node.value
+    if node.tag.startswith("!") or "." not in value:
         return
     if state.scalar_visitor is not None:
-        state.scalar_visitor(node, context, source)
+        state.scalar_visitor(node, context, template_only)
         return
-    value = node.value
     if skip_plain_value and "{{" not in value and "{%" not in value:
         return
-    for match in state.pattern.finditer(value):
+    for match in _entity_matches(state.pattern, value, template_only=template_only):
         if _is_dynamic_reference(value, match):
             continue
         entity_id = match.group(1).lower()
@@ -524,6 +548,8 @@ def _walk(
     parent_key: str | None = None,
     sequence_index: int | None = None,
     in_template: bool = False,
+    in_actions: bool = False,
+    data_action: str | None = None,
     check_scopes: dict[str, str | None] | None = None,
 ) -> None:
     """Walk YAML/JSON nodes while retaining source locations and object context."""
@@ -533,8 +559,9 @@ def _walk(
         state.visited_nodes.add(id(node))
     check_scopes = check_scopes or {}
     if isinstance(node, MappingNode):
+        values = _mapping(node)
         current, template_scope = _derive_context(
-            node,
+            values,
             context,
             source,
             state,
@@ -543,6 +570,17 @@ def _walk(
             in_template=in_template,
         )
         _record_check_references(node, current, source, state, check_scopes)
+        action = (
+            actions.action_name(values)
+            if "data" in values or "data_template" in values
+            else None
+        )
+        if in_actions:
+            enabled = _scalar(values.get("enabled"))
+            if enabled and enabled.lower() in {"false", "off", "no", "0"}:
+                in_actions = False
+            elif action == "scene.create" and (scene := actions.created_scene(values)):
+                state.created_scenes.add(scene)
         for key_node, value_node in node.value:
             key = _scalar(key_node)
             if isinstance(key_node, ScalarNode):
@@ -565,8 +603,10 @@ def _walk(
                     current,
                     source,
                     state,
+                    template_only=actions.is_text_field(data_action, normalized_key),
                     skip_plain_value=(
-                        normalized_key in _ACTION_KEYS or normalized_key in _INTENT_KEYS
+                        normalized_key in actions.ACTION_KEYS
+                        or normalized_key in _INTENT_KEYS
                     ),
                 )
             else:
@@ -577,6 +617,17 @@ def _walk(
                     state,
                     parent_key=key,
                     in_template=child_template_scope,
+                    in_actions=actions.is_action_branch(
+                        in_actions,
+                        key,
+                        current.kind,
+                        object_root=current is not context,
+                    ),
+                    data_action=(
+                        action or data_action
+                        if key in {"data", "data_template"}
+                        else None
+                    ),
                     check_scopes={
                         check.REFERENCE_TYPE: check.child_scope(
                             check_scopes.get(check.REFERENCE_TYPE),
@@ -603,6 +654,8 @@ def _walk(
                 parent_key=parent_key,
                 sequence_index=index,
                 in_template=in_template,
+                in_actions=in_actions,
+                data_action=data_action,
                 check_scopes=check_scopes,
             )
         return
@@ -759,10 +812,20 @@ def scan_configuration(
 
     for rule in custom_rules:
         context = _Context("custom_rule", rule.name, "custom_rule", rule.id)
-        for field, node in reference_nodes(rule):
-            source = _Source(config_dir, f"alert_manager/rules/{rule.id}/{field}")
-            _walk(node, context, source, state)
+        for field_name, node in reference_nodes(rule):
+            source = _Source(config_dir, f"alert_manager/rules/{rule.id}/{field_name}")
+            if field_name == "message" and isinstance(node, ScalarNode):
+                _record_scalar(node, context, source, state, template_only=True)
+            else:
+                _walk(node, context, source, state)
 
+    # A scene may be created by an action in a later file.
+    if state.created_scenes:
+        state.results = [
+            row
+            for row in state.results
+            if row.get("entity_id") not in state.created_scenes
+        ]
     state.results.sort(
         key=lambda result: (
             result.get("entity_id", result.get("reference", "")).lower(),
@@ -798,12 +861,12 @@ def scan_configuration(
     }
 
 
-def _registry_entries(registry: Any) -> list[Any]:
+def _registry_entries(registry: Any) -> Iterable[Any]:
     """Return entity registry entries across supported HA registry containers."""
     entries = getattr(registry, "entities", None)
     if entries is None:
         entries = getattr(registry, "entries", {})
-    return list(entries.values())
+    return entries.values()
 
 
 def configuration_scan_metadata(
@@ -811,21 +874,16 @@ def configuration_scan_metadata(
 ) -> dict[str, Any]:
     """Snapshot native metadata shared by coherence and entity replacement."""
     registry_entries = _registry_entries(er.async_get(hass))
-    existing_entities = {state.entity_id.lower() for state in hass.states.async_all()}
-    disabled_entities = {
-        entry.entity_id.lower()
-        for entry in registry_entries
-        if getattr(entry, "disabled_by", None) is not None
-    }
-    if report_disabled_entities:
-        existing_entities.difference_update(disabled_entities)
-    else:
-        existing_entities.update(disabled_entities)
-
+    existing_entities = set(hass.states.async_entity_ids())
     template_by_unique_id: dict[str, str] = {}
     template_by_name: dict[str, str] = {}
     template_by_config_entry: dict[str, str] = {}
     for entry in registry_entries:
+        # A registered entity may have no state while its integration reloads.
+        if report_disabled_entities and getattr(entry, "disabled_by", None) is not None:
+            existing_entities.discard(entry.entity_id.lower())
+        else:
+            existing_entities.add(entry.entity_id.lower())
         if getattr(entry, "platform", None) != "template":
             continue
         entity_id = entry.entity_id

@@ -43,6 +43,20 @@ by default; uncheck any you want to keep.
 
 Custom rules are checked from an in-memory snapshot and do not increase the scanned-file count. Dynamic references and plain message text are skipped: the scanner does not try to execute a template to guess every entity it might use.
 
+An entity is known if it has a state or a current entry in the entity registry.
+Reloading an integration can temporarily remove its states. Deleted registry entries
+do not count. The option to report disabled entities still takes precedence.
+
+A literal `scene_id` created by a `scene.create` step in an automation or script
+counts even before the first run, including when another file uses it. Disabled
+steps, template-generated names and unresolved inputs do not declare a scene.
+
+In notification text and action filenames, a name such as `camera.jpg` is plain
+text. The scanner and replacement preview still recognize references inside
+templates such as `{{ states('sensor.room') }}` and `{{ states.sensor.room.state }}`.
+A Jinja variable lookup such as `{{ event.address }}` is distinct from the literal
+entity ID `event.address` in a target.
+
 This is a reference check, **not a full configuration validator**. A report without findings does not prove that every automation works or that every dynamically constructed reference is valid.
 
 ### ZHA device checks

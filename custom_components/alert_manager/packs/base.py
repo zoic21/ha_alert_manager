@@ -177,6 +177,13 @@ class AutomaticPack:
     target_filter: dict[str, Any] = field(default_factory=dict)
     exception_targets: tuple[str, ...] = ("device", "entity")
     occurrence_batch_handler: PackOccurrenceBatchHandler | None = None
+    occurrence_only: bool = False
+
+    @property
+    def target_domains(self) -> tuple[str, ...]:
+        """Return the domain restriction shared by state routing and exceptions."""
+        domains = self.target_filter.get("domain")
+        return (domains,) if isinstance(domains, str) else tuple(domains or ())
 
     def supports_exception_target(self, kind: str, target_id: str) -> bool:
         """Reject structurally impossible targets, retaining absent entities.
@@ -186,12 +193,8 @@ class AutomaticPack:
         """
         if kind not in self.exception_targets:
             return False
-        domains = self.target_filter.get("domain")
-        if kind != "entity" or domains is None:
-            return True
-        if isinstance(domains, str):
-            domains = (domains,)
-        return target_id.partition(".")[0] in domains
+        domains = self.target_domains
+        return kind != "entity" or not domains or target_id.partition(".")[0] in domains
 
     def default_config(self) -> dict[str, Any]:
         """Create independent defaults from this pack's own declarations."""

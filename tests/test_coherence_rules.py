@@ -125,3 +125,23 @@ def test_disabled_entity_option_applies_to_custom_rules(
     assert report["missing_count"] == int(report_disabled_entities)
     if report_disabled_entities:
         assert report["results"][0]["entity_id"] == "sensor.disabled"
+
+
+def test_mixed_rule_message_ignores_plain_mentions(tmp_path):
+    report = scan_configuration(
+        tmp_path,
+        frozenset(),
+        custom_rules=snapshot_rules(
+            [
+                rule(
+                    entity_ids=["sensor.existing"],
+                    condition_template=None,
+                    message="Old sensor.example {{ states('sensor.live') }}",
+                )
+            ]
+        ),
+    )
+    assert [row["entity_id"] for row in report["results"]] == [
+        "sensor.existing",
+        "sensor.live",
+    ]

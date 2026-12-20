@@ -499,6 +499,7 @@ class RenderInfo:
 class Template:
     def __init__(self, template, hass):
         self.template = template.strip()
+        self.is_static = not any(marker in template for marker in ("{{", "{%", "{#"))
         self.hass = hass
         self._compiled = None
 
@@ -765,6 +766,9 @@ class FakeStates:
 
     def async_all(self):
         return list(self.data.values())
+
+    def async_entity_ids(self):
+        return list(self.data)
 
     def set(self, entity_id, state, attributes=None, *, last_updated=None):
         self.data[entity_id] = State(
