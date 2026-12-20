@@ -5,6 +5,81 @@ Development, beta and release-candidate entries summarize user-facing changes. I
 implementation details, cosmetic adjustments, temporary experiments and changes reverted
 before a stable release are intentionally omitted.
 
+## 2.12.0-beta.1 — December 20, 2026
+
+First beta of Alert Manager 2.12.
+
+- **Find actions that no longer exist.** Coherence can spot an automation
+  that still sends notifications to your old phone.
+- **Find broken targets.** Check devices, areas, floors, labels and integration
+  entries. This includes labels attached to your Alert Manager rules.
+- **Catch conditions that can never match.** Coherence flags trigger IDs
+  that no longer exist in the same automation.
+- **See fewer false alarms.** The scan recognizes registered entities while
+  integrations reload and scenes created by automations. It also handles
+  filenames and notification text more accurately.
+- **Less work on frequent sensor updates.** Alert Manager skips unrelated
+  checks when an entity changes.
+
+**To try this beta**, select `2.12.0-beta.1` in HACS, restart Home Assistant,
+then refresh your browser or reopen the Companion App. Open **Coherence**
+and run a scan to see the new checks.
+
+## 2.11.0 — December 17, 2026
+
+- **Recognize the same alert everywhere.** The dashboard card, Overview,
+  alert details and new Companion app notifications now use the same icons
+  and colors. Look for a blue update icon for available updates and an
+  amber battery for low batteries.
+- **See what’s in a grouped notification.** If several batteries run low
+  at once, you’ll see the battery icon. A mix of different alerts uses
+  the red alert icon.
+- **Choose your card colors.** The default setting now follows the alert
+  type. If you picked a specific color for your card, it stays in place.
+
+**To update**, install Alert Manager 2.11.0 in the Home Assistant Marketplace
+or HACS, restart Home Assistant, then refresh your browser or reopen the
+Companion App.
+
+## 2.10.0 — December 14, 2026
+
+- **Open the source of a missing reference.** In Coherence, the link at the
+  end of each row stays fully visible alongside Replace and Ignore.
+- **Use bulk actions on your phone.** When space is tight, Overview, History
+  and Coherence show compact icons. You can see how many items you selected
+  and reach each action without scrolling sideways.
+- **Read the full button labels.** In History and the entity replacement
+  preview, buttons move to a new line when they need more room.
+- **Keep shortcuts in view.** In Configuration, quick access buttons adjust
+  to the space available when you open or resize the editor.
+
+**To update**, install Alert Manager 2.10.0 in the Home Assistant Marketplace
+or HACS, restart Home Assistant, then refresh your browser or reopen the
+Companion App.
+
+## 2.9.0 — December 12, 2026
+
+- **Choose what appears on each dashboard card.** In the card editor, open
+  **Automatic rules to hide** and select **Available updates** or any other
+  category. This only changes that card. Monitoring and notifications stay
+  the same.
+- **Spot alerts at a glance.** Automatic alerts have distinct icons and colors.
+  Available updates now appear in blue. Alert lists have better contrast,
+  and dialogs are easier to use with a keyboard or screen reader.
+- **Fewer false alerts.** If a sensor briefly returns to normal, the waiting
+  period starts over. Temporary acknowledgements now expire on time after
+  you resume monitoring or import settings.
+- **A more responsive Home Assistant.** Alert Manager does less work when
+  sensors update frequently, and large alert histories open faster.
+- **More reliable saves.** If Home Assistant can’t save a settings change,
+  Alert Manager reports the problem and keeps your previous settings.
+- **Private error details.** Shared alerts and notifications still tell you
+  which automation or script failed. Administrators can find the full error
+  in its Home Assistant trace.
+
+**To update**, install Alert Manager 2.9.0 in the Home Assistant Marketplace or
+HACS, restart Home Assistant, then refresh your browser or reopen the Companion App.
+
 ## 2.9.0-beta.2 — December 11, 2026
 
 Second beta of Alert Manager 2.9.

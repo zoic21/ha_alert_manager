@@ -16,26 +16,65 @@ _TEXT_FIELDS = {
 }
 
 
-def is_action_branch(
-    in_actions: bool,
+def child_scope(
+    scope: str | None,
     key: str | None,
     source_kind: str,
     *,
     object_root: bool,
-) -> bool:
-    """Keep action scopes out of variables, event payloads and examples."""
-    return (
-        (object_root and source_kind == "automation" and key in {"action", "actions"})
-        or (object_root and source_kind == "script" and key == "sequence")
-        or (
-            in_actions
-            and key
-            in {"sequence", "choose", "default", "repeat", "then", "else", "parallel"}
+) -> str | None:
+    """Follow executable branches only. Sequences inherit their parent's scope."""
+    if source_kind == "dashboard":
+        return (
+            "dashboard"
+            if key
+            in {
+                "tap_action",
+                "hold_action",
+                "double_tap_action",
+                "icon_tap_action",
+                "icon_hold_action",
+                "icon_double_tap_action",
+            }
+            else None
         )
-    )
+    if object_root and source_kind == "automation":
+        if key in {"trigger", "triggers"}:
+            return "triggers"
+        if key in {"condition", "conditions"}:
+            return "conditions"
+        if key in {"action", "actions"}:
+            return "actions"
+    if object_root and source_kind == "script" and key == "sequence":
+        return "actions"
+    if scope == "triggers" and key == "triggers":
+        return "triggers"
+    if scope == "actions":
+        if key == "wait_for_trigger":
+            return "triggers"
+        if key in {
+            "sequence",
+            "choose",
+            "default",
+            "repeat",
+            "then",
+            "else",
+            "parallel",
+        }:
+            return "actions"
+        if key in {"if", "while", "until"}:
+            return "conditions"
+    if scope in {"conditions", "actions"} and key in {
+        "conditions",
+        "and",
+        "or",
+        "not",
+    }:
+        return "conditions"
+    return None
 
 
-def action_name(values: dict[str, Node]) -> str | None:
+def action_node(values: dict[str, Node]) -> ScalarNode | None:
     """Find a literal action, including dashboard actions under perform_action."""
     for key in ACTION_KEYS:
         node = values.get(key)
@@ -46,7 +85,7 @@ def action_name(values: dict[str, Node]) -> str | None:
             and "{{" not in node.value
             and "{%" not in node.value
         ):
-            return node.value.lower()
+            return node
     return None
 
 

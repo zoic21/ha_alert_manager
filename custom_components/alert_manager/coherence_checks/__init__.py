@@ -2,13 +2,10 @@
 
 Each check exposes REFERENCE_TYPE and these functions:
 - snapshot(hass) -> (identifiers, status), collected once on the event loop;
-- child_scope(scope, key, source_kind, object_root=...) -> scope for a mapping child;
 - references(node, scope) -> literal YAML nodes, inspected in the executor.
 
-Scopes are check-owned strings (or None initially), passed unchanged through
-sequence items. Only the check interprets them and decides which nodes matter.
-Scopes belong to a traversal branch, never shared mutable scan state.
-
+actions.child_scope tracks HA branches in the shared walk. Integration-specific
+checks and the native registry checks use these scopes without rereading files.
 Snapshot identifiers must be immutable, normalized strings; None skips the check.
 Only snapshot may access live HA data.
 The scanner owns exclusions, matching, counts, source context and persistence.

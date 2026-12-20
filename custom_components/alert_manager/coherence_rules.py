@@ -18,6 +18,7 @@ class RuleSnapshot:
     id: str
     name: str
     entity_ids: tuple[str, ...]
+    label_ids: tuple[str, ...]
     condition_template: str | None
     message: str | None
 
@@ -29,6 +30,7 @@ def snapshot_rules(rules: Iterable[Rule]) -> tuple[RuleSnapshot, ...]:
             rule.id,
             rule.name,
             tuple(rule.entity_ids) if rule.source != "jinja" else (),
+            tuple(rule.label_ids),
             rule.condition_template,
             rule.message,
         )
@@ -43,6 +45,8 @@ def reference_nodes(rule: RuleSnapshot) -> Iterator[tuple[str, Node]]:
     comparison values are not entity references. Never evaluate user templates.
     """
     fields = {"entity_ids": list(rule.entity_ids)}
+    if rule.label_ids:
+        fields["label_ids"] = list(rule.label_ids)
     fields.update(
         (field, value)
         for field, value in (

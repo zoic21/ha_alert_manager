@@ -30,7 +30,7 @@ from homeassistant.util import dt as dt_util
 from yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
 
 from .coherence_alert import prepare_alert_report
-from .coherence_checks import CHECKS, actions
+from .coherence_checks import CHECKS, actions, native
 from .coherence_rules import RuleSnapshot, reference_nodes, snapshot_rules
 from .const import (
     COHERENCE_SCHEDULE_HOUR,
@@ -175,6 +175,7 @@ class _Context:
     name: str
     link_type: str | None = None
     link_target: str | None = None
+    trigger_ids: frozenset[str] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -201,7 +202,8 @@ class _ScanState:
     template_by_config_entry: dict[str, str]
     results: list[dict[str, Any]]
     seen: set[tuple[str, str, int]]
-    check_snapshots: dict[str, tuple[frozenset[str] | None, str]]
+    check_snapshots: dict[str, native.Snapshot]
+    unavailable_domains: frozenset[str] = frozenset()
     references_checked: int = 0
     created_scenes: set[str] = field(default_factory=set)
     scalar_visitor: Callable[[ScalarNode, _Context, bool], None] | None = None
@@ -285,13 +287,6 @@ def _entity_matches(
 def _scalar(node: Node | None) -> str | None:
     """Return the textual value of a scalar YAML node."""
     return node.value if isinstance(node, ScalarNode) else None
-
-
-def _mapping(node: MappingNode) -> dict[str, Node]:
-    """Return string-keyed children of a mapping node."""
-    return {
-        key.value: value for key, value in node.value if isinstance(key, ScalarNode)
-    }
 
 
 def _template_entity(values: dict[str, Node], state: _ScanState) -> str | None:
@@ -398,6 +393,7 @@ def _derive_context(
                     if automation_id
                     else None
                 ),
+                native.trigger_ids(values) if state.scalar_visitor is None else None,
             ),
             template_scope,
         )
@@ -491,52 +487,60 @@ def _record_scalar(
         state.results.append(result)
 
 
-def _record_check_references(
-    node: MappingNode,
+def _reference_key(kind: str, value: str) -> str:
+    """Keep local IDs and registry keys case sensitive."""
+    return value.lower() if kind in {"zha_device_ieee", "service"} else value
+
+
+def _record_reference(
+    kind: str,
+    node: ScalarNode,
     context: _Context,
     source: _Source,
     state: _ScanState,
-    check_scopes: dict[str, str | None],
 ) -> None:
-    """Aggregate integration checks using the existing report lifecycle."""
-    for check in CHECKS:
-        existing, _ = state.check_snapshots.get(
-            check.REFERENCE_TYPE, (None, "not_applicable")
-        )
-        if existing is None:
-            continue
-        for reference_node in check.references(
-            node, check_scopes.get(check.REFERENCE_TYPE)
+    """Compare a typed reference with its own registry or automation."""
+    existing = (
+        context.trigger_ids
+        if kind == "trigger_id"
+        else state.check_snapshots.get(kind, (None, "not_applicable"))[0]
+    )
+    if existing is None:
+        if kind == "trigger_id" and context.kind == "automation":
+            state.check_snapshots[kind] = None, "partial"
+        return
+    value = _reference_key(kind, node.value)
+    if kind == "zha_device_ieee" and value in state.ignored_entity_references:
+        return
+    if kind == "service" and value not in existing:
+        domain = value.partition(".")[0]
+        if domain in state.unavailable_domains or (
+            value.startswith("notify.mobile_app_")
+            and "mobile_app" in state.unavailable_domains
         ):
-            reference = reference_node.value
-            normalized = reference.lower()
-            if normalized in state.ignored_entity_references:
-                continue
-            state.references_checked += 1
-            if normalized in existing:
-                continue
-            line = reference_node.start_mark.line + 1
-            column = reference_node.start_mark.column + 1
-            signature = (
-                f"{check.REFERENCE_TYPE}:{normalized}:{column}",
-                source.relative_path,
-                line,
-            )
-            if signature in state.seen:
-                continue
-            state.seen.add(signature)
-            result = {
-                "reference_type": check.REFERENCE_TYPE,
-                "reference": reference,
-                "file": source.relative_path,
-                "line": line,
-                "column": column,
-                "source_type": context.kind,
-                "source_name": context.name,
-            }
-            if context.link_type == "navigate" and context.link_target:
-                result["link"] = {"type": "navigate", "path": context.link_target}
-            state.results.append(result)
+            state.check_snapshots["service"] = existing, "partial"
+            return
+    state.references_checked += 1
+    if value in existing:
+        return
+    line = node.start_mark.line + 1
+    column = node.start_mark.column + 1
+    signature = (f"{kind}:{value}:{column}", source.relative_path, line)
+    if signature in state.seen:
+        return
+    state.seen.add(signature)
+    result = {
+        "reference_type": kind,
+        "reference": node.value,
+        "file": source.relative_path,
+        "line": line,
+        "column": column,
+        "source_type": context.kind,
+        "source_name": context.name,
+    }
+    if context.link_type in {"navigate", "custom_rule"} and context.link_target:
+        result["link"] = {"type": context.link_type, "path": context.link_target}
+    state.results.append(result)
 
 
 def _walk(
@@ -548,18 +552,16 @@ def _walk(
     parent_key: str | None = None,
     sequence_index: int | None = None,
     in_template: bool = False,
-    in_actions: bool = False,
+    scope: str | None = None,
     data_action: str | None = None,
-    check_scopes: dict[str, str | None] | None = None,
 ) -> None:
     """Walk YAML/JSON nodes while retaining source locations and object context."""
     if state.visited_nodes is not None:
         if id(node) in state.visited_nodes:
             return
         state.visited_nodes.add(id(node))
-    check_scopes = check_scopes or {}
     if isinstance(node, MappingNode):
-        values = _mapping(node)
+        values = native.mapping(node)
         current, template_scope = _derive_context(
             values,
             context,
@@ -569,24 +571,59 @@ def _walk(
             sequence_index=sequence_index,
             in_template=in_template,
         )
-        _record_check_references(node, current, source, state, check_scopes)
-        action = (
-            actions.action_name(values)
-            if "data" in values or "data_template" in values
+        object_root = (
+            current is not context
+            and source.kind != "config_entries"
+            and not source.relative_path.casefold().startswith("esphome/")
+        )
+        enabled = _scalar(values.get("enabled"))
+        if scope and enabled and enabled.lower() in {"false", "off", "no", "0"}:
+            scope = None
+        action_node = (
+            actions.action_node(values)
+            if scope in {"actions", "dashboard"}
+            or "data" in values
+            or "data_template" in values
             else None
         )
-        if in_actions:
-            enabled = _scalar(values.get("enabled"))
-            if enabled and enabled.lower() in {"false", "off", "no", "0"}:
-                in_actions = False
-            elif action == "scene.create" and (scene := actions.created_scene(values)):
-                state.created_scenes.add(scene)
+        action = action_node.value.lower() if action_node else None
+        if (
+            scope == "actions"
+            and action == "scene.create"
+            and (scene := actions.created_scene(values))
+        ):
+            state.created_scenes.add(scene)
+        if (
+            scope
+            and state.scalar_visitor is None
+            and node.tag == "tag:yaml.org,2002:map"
+        ):
+            for check in CHECKS:
+                if (
+                    state.check_snapshots.get(check.REFERENCE_TYPE, (None, ""))[0]
+                    is not None
+                ):
+                    for ref in check.references(node, scope):
+                        _record_reference(
+                            check.REFERENCE_TYPE, ref, current, source, state
+                        )
+            for kind, ref in native.references(values, scope, action_node):
+                _record_reference(kind, ref, current, source, state)
         for key_node, value_node in node.value:
             key = _scalar(key_node)
             if isinstance(key_node, ScalarNode):
                 _record_scalar(key_node, current, source, state)
             normalized_key = key.casefold() if key else None
             if normalized_key in _IGNORED_BRANCH_KEYS:
+                continue
+            if normalized_key == "id" and (
+                scope == "triggers"
+                or (
+                    scope in {"actions", "conditions"}
+                    and _scalar(values.get("condition")) == "trigger"
+                )
+            ):
+                # A trigger named like an entity is still a local automation ID.
                 continue
             if (
                 state.scalar_visitor is not None
@@ -617,30 +654,17 @@ def _walk(
                     state,
                     parent_key=key,
                     in_template=child_template_scope,
-                    in_actions=actions.is_action_branch(
-                        in_actions,
+                    scope=actions.child_scope(
+                        scope,
                         key,
                         current.kind,
-                        object_root=current is not context,
+                        object_root=object_root,
                     ),
                     data_action=(
                         action or data_action
                         if key in {"data", "data_template"}
                         else None
                     ),
-                    check_scopes={
-                        check.REFERENCE_TYPE: check.child_scope(
-                            check_scopes.get(check.REFERENCE_TYPE),
-                            key,
-                            current.kind,
-                            object_root=current is not context,
-                        )
-                        for check in CHECKS
-                        if state.check_snapshots.get(
-                            check.REFERENCE_TYPE, (None, "not_applicable")
-                        )[0]
-                        is not None
-                    },
                 )
         return
 
@@ -654,9 +678,8 @@ def _walk(
                 parent_key=parent_key,
                 sequence_index=index,
                 in_template=in_template,
-                in_actions=in_actions,
+                scope=scope,
                 data_action=data_action,
-                check_scopes=check_scopes,
             )
         return
 
@@ -777,8 +800,9 @@ def scan_configuration(
     yaml_dashboards: dict[str, tuple[str, str]] | None = None,
     scan_esphome: bool = DEFAULT_COHERENCE_SCAN_ESPHOME,
     ignored_entity_references: frozenset[str] = frozenset(),
-    check_snapshots: dict[str, tuple[frozenset[str] | None, str]] | None = None,
+    check_snapshots: dict[str, native.Snapshot] | None = None,
     custom_rules: tuple[RuleSnapshot, ...] = (),
+    unavailable_domains: frozenset[str] = frozenset(),
 ) -> dict[str, Any]:
     """Synchronously scan configuration files; intended for an executor thread."""
     started = time.monotonic()
@@ -792,8 +816,11 @@ def scan_configuration(
         template_by_config_entry or {},
         [],
         set(),
-        check_snapshots or {},
+        dict(check_snapshots or {}),
+        unavailable_domains,
     )
+    if service_ids:
+        state.check_snapshots.setdefault("service", (service_ids, "executed"))
     sources = _discover_sources(config_dir, yaml_dashboards, scan_esphome=scan_esphome)
     skipped_files = 0
     for source in sources:
@@ -814,7 +841,10 @@ def scan_configuration(
         context = _Context("custom_rule", rule.name, "custom_rule", rule.id)
         for field_name, node in reference_nodes(rule):
             source = _Source(config_dir, f"alert_manager/rules/{rule.id}/{field_name}")
-            if field_name == "message" and isinstance(node, ScalarNode):
+            if field_name == "label_ids":
+                for kind, ref in native.field_references("label_id", node):
+                    _record_reference(kind, ref, context, source, state)
+            elif field_name == "message" and isinstance(node, ScalarNode):
                 _record_scalar(node, context, source, state, template_only=True)
             else:
                 _walk(node, context, source, state)
@@ -840,7 +870,10 @@ def scan_configuration(
             {
                 (
                     result.get("reference_type", "entity_id"),
-                    result.get("entity_id", result.get("reference", "")).lower(),
+                    _reference_key(
+                        result.get("reference_type", "entity_id"),
+                        result.get("entity_id", result.get("reference", "")),
+                    ),
                 )
                 for result in state.results
             }
@@ -849,10 +882,9 @@ def scan_configuration(
             {result["entity_id"] for result in state.results if "entity_id" in result}
         ),
         "checks": {
-            check.REFERENCE_TYPE: state.check_snapshots.get(
-                check.REFERENCE_TYPE, (None, "not_applicable")
-            )[1]
-            for check in CHECKS
+            **{check.REFERENCE_TYPE: "not_applicable" for check in CHECKS},
+            "trigger_id": "executed",
+            **{kind: status for kind, (_, status) in state.check_snapshots.items()},
         },
         "files_scanned": len(sources) - skipped_files,
         "files_skipped": skipped_files,
@@ -898,7 +930,8 @@ def configuration_scan_metadata(
     service_ids: set[str] = set()
     try:
         services = hass.services.async_services()
-    except AttributeError:
+    except Exception:
+        _LOGGER.exception("Unable to read actions for coherence")
         services = {}
     for domain, domain_services in services.items():
         service_ids.update(f"{domain}.{service}".lower() for service in domain_services)
@@ -943,7 +976,11 @@ async def async_scan_configuration(
     metadata = configuration_scan_metadata(
         hass, report_disabled_entities=report_disabled_entities
     )
-    check_snapshots = {check.REFERENCE_TYPE: check.snapshot(hass) for check in CHECKS}
+    check_snapshots, unavailable = native.snapshots(hass)
+    if not metadata["service_ids"]:
+        check_snapshots["service"] = None, "metadata_error"
+    for check in CHECKS:
+        check_snapshots[check.REFERENCE_TYPE] = check.snapshot(hass)
     manager = hass.data.get(DATA_MANAGER)
     custom_rules = snapshot_rules(manager.rules if manager is not None else ())
     return await hass.async_add_executor_job(
@@ -959,6 +996,7 @@ async def async_scan_configuration(
         ignored_entity_references,
         check_snapshots,
         custom_rules,
+        unavailable,
     )
 
 

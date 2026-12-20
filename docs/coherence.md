@@ -2,7 +2,7 @@
 
 [Documentation](user-guide.md) · [Custom rules](custom-rules.md) · [Configuration](configuration.md) · [Dashboard and history](dashboard-and-history.md)
 
-**Coherence** finds configuration that still points to an entity or ZHA device that no longer exists. It is useful after renaming or removing entities, replacing equipment or reorganizing automations. It checks references, not whether equipment is currently online.
+**Coherence** finds references that no longer exist in Home Assistant. For example, it can find a notification sent to an old phone or a condition that still uses a renamed trigger. The scan checks configuration even when a device is offline.
 
 ## Run a scan
 
@@ -35,10 +35,11 @@ by default; uncheck any you want to keep.
 
 | Source | Coverage |
 | --- | --- |
-| Automations and scripts | Static entity references, including supported template references. |
-| Dashboards and templates | Static references found by the configuration scanner. |
+| Automations and scripts | Static entity references, action names, device steps, targets and integration entries. Automations also check trigger IDs in conditions. |
+| Dashboards | Entity references, named actions and their targets in tap, hold and double-tap actions. |
+| Templates | Static entity references in supported expressions. |
 | ESPHome | References in the scanned configuration when ESPHome scanning is enabled. |
-| Custom rules | Selected entities and static references in Jinja conditions/messages, including disabled rules. |
+| Custom rules | Selected entities, attached Home Assistant labels and static references in Jinja conditions or messages, including disabled rules. |
 | ZHA event triggers | Static `device_ieee` references in `zha_event` triggers and script/automation `wait_for_trigger` steps. |
 
 Custom rules are checked from an in-memory snapshot and do not increase the scanned-file count. Dynamic references and plain message text are skipped: the scanner does not try to execute a template to guess every entity it might use.
@@ -58,6 +59,19 @@ A Jinja variable lookup such as `{{ event.address }}` is distinct from the liter
 entity ID `event.address` in a target.
 
 This is a reference check, **not a full configuration validator**. A report without findings does not prove that every automation works or that every dynamically constructed reference is valid.
+
+### Actions, targets and trigger conditions
+
+- **Actions** are checked against the actions currently registered with Home Assistant. Both `action` and the older `service` syntax are supported. If an integration has no loaded entry, a missing action from that integration is left unconfirmed.
+- **Devices, areas, labels and floors** in explicit targets are checked against their registries. A device can be known without any entities. Child devices and old IDs that still work after a device split are recognized.
+- **Integration entries** are checked for explicit `config_entry_id` references and the `entry_id` argument of `homeassistant.reload_config_entry`. A script's custom arguments and arbitrary event data are excluded.
+- **Trigger conditions** use only the IDs declared in the same automation. Names are case sensitive. Triggers without an ID take their position starting at zero, including grouped triggers. Disabled triggers keep their position. Conditions using a list of IDs are checked individually.
+
+The scan skips disabled steps and leaves dynamically generated names and unresolved
+blueprint inputs alone. It does not evaluate templates to infer trigger IDs. If a
+registry cannot be read, the scan warns you and continues with the other checks.
+Use **Open** when available to fix these references in their source. **Replace**,
+**Correct** and **Ignore entity** apply only to entity findings.
 
 ### ZHA device checks
 
