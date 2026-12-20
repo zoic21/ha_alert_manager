@@ -14,6 +14,10 @@ The **Test** button evaluates the unsaved draft against current values. For each
 
 Home Assistant labels can be attached to a rule. They help organize rules and participate in [notification selection](configuration.md#labels-and-exceptions), alongside entity and device labels. They do **not** dynamically select the entities monitored by the rule.
 
+If you delete a label in Home Assistant, [run a coherence scan](coherence.md#run-a-scan)
+to find rules that still use it, including disabled rules. Select **Open** on
+each finding to remove or replace the label in the rule editor.
+
 ## Find and organize rules
 
 On mobile, the page header scrolls together with the rules table to leave more

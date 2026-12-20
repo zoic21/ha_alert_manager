@@ -195,7 +195,8 @@ investigate, not normal polling behavior.
 | `sensor.alert_manager_main_active` | Active, unacknowledged alert count. |
 | `sensor.alert_manager_main_pending` | Pending alert count. |
 | `sensor.alert_manager_main_acknowledge` | Acknowledged alert count. |
-| `sensor.alert_manager_coherence_issue` | Coherence findings. |
+| `button.alert_manager_check_coherence` | [Run a coherence scan](coherence.md#run-a-scan) on demand. |
+| `sensor.alert_manager_coherence_issue` | [Distinct missing references](coherence.md#read-the-results) in the latest scan. The `scanned_at` attribute gives the scan time. |
 
 Lifecycle events are `alert_manager_alert_started`, `alert_manager_alert_resolved`, `alert_manager_alert_acknowledged` and `alert_manager_alert_unacknowledged`. Acknowledgement actions are `alert_manager.acknowledge` and `alert_manager.unacknowledge`.
 
