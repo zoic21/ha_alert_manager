@@ -356,9 +356,28 @@ test("changing windows removes incompatible steps and subdivisions and restricts
   controls["rule-analysis-window"].change("300");
   assert.deepEqual(controls["rule-analysis-step"].options.map((x) => x.value), ["0"]);
   assert.deepEqual(controls["rule-analysis-parts"].options.map((x) => x.value), ["1"]);
+  const html = panel._renderRuleEditor();
+  assert.doesNotMatch(html, /rule-analysis-step|rule-analysis-parts/);
+  assert.match(html, /rule-analysis-confirmations/);
   assert.equal(panel._editingRule.evaluation_interval, 0);
   controls["rule-analysis-days"].change("30");
   assert.equal(panel._editingRule._historyDays, 30);
+});
+
+test("an interval equal to the window has one end-of-period option and preserves YAML", () => {
+  const panel = historyPanel("fr", "period", { window: 3600 });
+  panel._editingRule.evaluation_interval = 3600;
+  let step;
+  panel._configureSelect = (key, options, value) => {
+    if (key === "rule-analysis-step") step = { options, value };
+  };
+  hydrateAnalysis(panel);
+  assert.equal(step.value, "3600");
+  assert.deepEqual(step.options.filter(({ label }) => label === "Fin de période"),
+    [{ value: "3600", label: "Fin de période" }]);
+  assert.ok(step.options.some(({ value }) => value === "300"));
+  assert.ok(!step.options.some(({ value }) => value === "0"));
+  assert.equal(serializeRuleDraft(panel._editingRule).evaluation_interval, 3600);
 });
 
 test("simulate passes unsaved custom sensitivity through the admin tester separately from history_days", async () => {
@@ -559,7 +578,7 @@ test("the live sentence reflects the draft, escapes user values and never evalua
   assert.match(describe({ source: "value_transition", from_value: "off", to_value: "on" }), /off.*on.*garde cette valeur pendant 10 min/);
   assert.match(describe({ source: "value_sequence", sequence_timeout: 3600, steps: [{}, {enabled:false}, {}] }), /2 étapes actives.*1 h/);
   assert.match(describe({ source: "value_sequence", steps: [{enabled:false}] }), /Aucune alerte possible/);
-  assert.match(describe({ source: "unchanged" }), /ni l’état ni les attributs/);
+  assert.match(describe({ source: "unchanged" }), /l’état et tous les attributs restent inchangés/);
   assert.match(describe({ operator: "unchanged" }), /l’état ne change pas/);
   const template = describe({ source: "jinja", condition_template: "{{ secret }}" });
   assert.match(template, /condition Jinja.*10 min/);

@@ -3060,18 +3060,19 @@ test("attribute input follows the selected rule source without rerendering", () 
   };
   const operator = { addEventListener() {} };
   const entity = { addEventListener() {} };
-  const attribute = { hidden: true };
+  let refreshes = 0;
+  panel._refreshRuleEditor = () => { refreshes++; };
   panel.shadowRoot.querySelector = (query) => ({
     "#rule-source": source,
     "#rule-operator": operator,
     "#rule-entity-ids": entity,
-    ".rule-attribute-field": attribute,
   })[query] ?? null;
 
   panel._hydrateSelectors();
   source.listener({ detail: { value: "value" } });
   assert.equal(panel._editingRule.source, "value");
-  assert.equal(attribute.hidden, false);
+  assert.match(panel._renderRuleEditor(), /class="field rule-attribute-field" >/);
+  assert.equal(refreshes, 0);
   source.listener({ detail: { value: "unchanged" } });
   assert.match(panel._renderRuleEditor(), /class="field rule-attribute-field" hidden/);
   assert.equal(panel._editingRule.attribute, "");
@@ -4025,7 +4026,6 @@ test("custom rule choices use native Home Assistant selects", () => {
     "below",
     "between",
     "outside",
-    "unchanged",
   ]);
 });
 

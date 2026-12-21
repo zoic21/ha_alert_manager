@@ -771,28 +771,30 @@ class _ApiMixin:
         self._validate_config_rule_sources(candidate)
         return import_summary(candidate)
 
-    @_serialize_runtime_mutation
     async def async_reevaluate_alert(self, alert_id: str) -> bool:
         """Reevaluate an alert's entity using the normal lifecycle."""
-        record = self.records.get(alert_id)
-        progress = self._sequence_progress.get(alert_id)
-        if record is None and (progress is None or not progress.is_pending):
-            raise ValueError(f"Unknown or resolved alert id: {alert_id}")
-        if (
-            not self.monitoring_enabled
-            or self._runtime_phase is not RuntimePhase.RUNNING
-            or self.hass.state is not CoreState.running
-        ):
-            raise ValueError("Alert reevaluation requires running monitoring")
-        entity_id = record.details.entity_id if record else alert_id.rsplit(":", 1)[1]
-        if record and record.details.source in HISTORY_SOURCES:
-            await self._async_recheck_analysis(alert_id, entity_id)
-        else:
-            self._cancel_rule_interval(alert_id)
-            await self.async_evaluate_entity(entity_id)
-        return alert_id in self.records or bool(
-            (progress := self._sequence_progress.get(alert_id)) and progress.is_pending
-        )
+        async with self._config_mutation_lock:
+            _ensure_runtime_mutable(self)
+            record = self.records.get(alert_id)
+            progress = self._sequence_progress.get(alert_id)
+            if record is None and (progress is None or not progress.is_pending):
+                raise ValueError(f"Unknown or resolved alert id: {alert_id}")
+            if not self._periodic_check_ready():
+                raise ValueError("Alert reevaluation requires running monitoring")
+            if not record or record.details.source not in HISTORY_SOURCES:
+                entity_id = (
+                    record.details.entity_id if record else alert_id.rsplit(":", 1)[1]
+                )
+                self._cancel_rule_interval(alert_id)
+                await async_finish_non_interruptible(
+                    self.async_evaluate_entity(entity_id)
+                )
+                return alert_id in self.records or bool(
+                    (progress := self._sequence_progress.get(alert_id))
+                    and progress.is_pending
+                )
+        # Never wait for the Recorder queue while holding the mutation lock.
+        return await self._async_recheck_analysis(alert_id, record)
 
     async def async_acknowledge(
         self,

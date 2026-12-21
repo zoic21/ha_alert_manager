@@ -550,7 +550,7 @@ test("choosing Sequence in a new ordinary rule immediately creates two editable 
     _ruleAttributeOptions: () => [], _configureSelector() {},
     _configureSelect(id, options, value, callback) { if (id === "rule-source") chooseSource = callback; },
     _captureRuleDraft() { this._editingRule = captureRuleDraftFromForm({ querySelector: () => null, querySelectorAll: () => [] }, this._editingRule); },
-    _refreshRuleEditor() {}, shadowRoot: { querySelector: () => null },
+    _refreshRuleConditionSection() {}, shadowRoot: { querySelector: () => null },
   };
   hydrateRuleEditorControls.call(panel);
   chooseSource("value_sequence");
@@ -706,6 +706,73 @@ test("sequence switches update only their step and preserve collapsed state", ()
   toggle.checked = true;
   toggle.onchange({ stopPropagation() {} });
   assert.equal(panel._editingRule.steps[0].enabled, true);
+});
+
+function conditionEditor(draft, stateClass) {
+  const controls = {};
+  const panel = {
+    _editingRule: normalizeRuleDraft(draft), _ruleEditorMode: "visual", _t: t, _durationText: String,
+    _hass: { states: { "sensor.temperature": { attributes: { state_class: stateClass } } } },
+    _ruleAttributeOptions: () => [], _configureSelector() {},
+    _configureSelect(id, options, value, change) { controls[id] = { options, value, change }; },
+    _captureRuleDraft() { return this._editingRule; },
+    _refreshRuleEditor() { hydrateRuleEditorControls.call(this); },
+    _refreshRuleConditionSection() { hydrateRuleEditorControls.call(this); },
+    shadowRoot: { querySelector: () => null },
+  };
+  hydrateRuleEditorControls.call(panel);
+  return { controls, draft: panel._editingRule };
+}
+
+test("No change groups both saved forms without changing their target, delay or template", () => {
+  for (const attribute of ["", "temperature"]) {
+    const saved = rule({ operator: "unchanged", attribute, value: "", condition_template: "{{ true }}" });
+    const { controls, draft } = conditionEditor(saved);
+    assert.equal(controls["rule-source"].value, "unchanged");
+    assert.equal(controls["rule-inactivity"].value, "value");
+    assert.ok(controls["rule-operator"].options.every(({ value }) => value !== "unchanged"));
+    for (const mobile of [true, false]) {
+      const html = renderRuleConditionSection({
+        rule: draft, mobile, t, renderTextField: () => "", renderNumberField: () => "",
+      });
+      assert.match(html, /"unchanged" aria-current="true"/);
+      assert.match(html, /id="rule-inactivity"[\s\S]*id="rule-attribute"/);
+      assert.doesNotMatch(html, /id="rule-operator"/);
+    }
+    controls["rule-inactivity"].change("value");
+    assert.deepEqual(serializeRuleDraft(draft), serializeRuleDraft(saved));
+    controls["rule-inactivity"].change("entity");
+    assert.equal(controls["rule-inactivity"].value, "entity");
+    assert.equal(serializeRuleDraft(draft).source, "unchanged");
+    assert.equal(serializeRuleDraft(draft).attribute, null);
+    controls["rule-inactivity"].change("value");
+    assert.equal(draft.source, "value");
+    assert.equal(draft.operator, "unchanged");
+    assert.equal(draft.duration, saved.duration);
+    assert.equal(draft.condition_template, saved.condition_template);
+    controls["rule-source"].change("value");
+    assert.equal(draft.operator, "equals");
+    assert.equal(controls["rule-source"].value, "value");
+  }
+});
+
+test("history defaults follow sensor classes only on entry and compatible settings survive a mode change", () => {
+  for (const [stateClass, metric] of [["measurement", "mean"], ["total_increasing", "change"], [undefined, "change"]]) {
+    const { controls, draft } = conditionEditor(rule(), stateClass);
+    controls["rule-source"].change("period");
+    assert.equal(draft.analysis.metric, metric);
+    Object.assign(draft.analysis, { metric: "duration", target_state: "off", window: 3600, confirmations: 3 });
+    draft.evaluation_interval = 600;
+    controls["rule-source"].change("anomaly");
+    assert.equal(draft.analysis.metric, "duration");
+    assert.equal(draft.analysis.target_state, "off");
+    assert.equal(draft.analysis.window, 3600);
+    assert.equal(draft.analysis.confirmations, 3);
+    assert.equal(draft.evaluation_interval, 0);
+    assert.equal("parts" in draft.analysis, false);
+  }
+  const saved = rule({ source: "period", analysis: { metric: "max", window: 600 } });
+  assert.equal(conditionEditor(saved, "measurement").draft.analysis.metric, "max");
 });
 
 test("the native condition menu and sheet expose the same eight choices in four groups", () => {

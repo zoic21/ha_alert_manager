@@ -30,11 +30,12 @@ export function historySettings(rule, read = () => undefined) {
   return config;
 }
 
-function analysisControls(rule) {
-  const settings = historySettings(rule);
+function analysisControls(rule, settings) {
   const controls = { metric: historyMetrics, window: historyWindows };
   if (rule.source === "period") {
-    controls.step = [0, ...historyWindows.filter((s) => s < settings.window && settings.window % s === 0)];
+    // A stored interval equal to the window also means "end of period".
+    const aligned = rule.evaluation_interval === settings.window ? settings.window : 0;
+    controls.step = [aligned, ...historyWindows.filter((s) => s < settings.window && settings.window % s === 0)];
     if (settings.metric === "change") {
       controls.parts = Array.from({ length: 12 }, (_, i) => i + 1).filter((n) => settings.window % (300 * n) === 0);
     }
@@ -59,13 +60,14 @@ export function hydrateAnalysis(panel, onPreviewChange) {
   const rule = panel._editingRule;
   const settings = historySettings(rule);
   const t = (id, args) => panel._t(`rules.analysis.${id}`, args);
-  for (const [name, values] of Object.entries(analysisControls(rule))) {
+  for (const [name, values] of Object.entries(analysisControls(rule, settings))) {
     const current = name === "days" ? rule._historyDays ?? 7 : name === "step" ? rule.evaluation_interval ?? 0 : settings[name] ?? values[0];
     const options = values.map((value) => ({
       value: String(value),
       label: name === "days" ? t(value === 1 ? "one_day" : "more_days", { count: value })
         : name === "window" && value === 86400 ? t("one_day")
-        : name === "window" || name === "step" ? value ? panel._durationText(value) : t("aligned")
+        : name === "step" && (!value || value === settings.window) ? t("aligned")
+        : name === "window" || name === "step" ? panel._durationText(value)
         : name === "parts" ? value === 1 ? t("none") : t("part_count", { count: value })
         : t(value),
     }));
@@ -110,7 +112,8 @@ function analysisSelect(name, t) {
 export function renderAnalysisFields({ rule, t, renderTextField, renderNumberField, comparison, unit, expanded }) {
   const config = historySettings(rule);
   const label = (name) => t(`rules.analysis.${name}`);
-  const select = (name) => analysisSelect(name, t);
+  const choices = analysisControls(rule, config);
+  const select = (name) => choices[name]?.length > 1 ? analysisSelect(name, t) : "";
   const period = rule.source === "period";
   const slotted = config.reference_mode === "time_slot";
   const daily = config.window === 86400;
@@ -138,8 +141,7 @@ export function renderAnalysisFields({ rule, t, renderTextField, renderNumberFie
       </div>
       ${period || !daily ? `<div class="analysis-grid analysis-settings">
         ${period ? select("step") + confirmation : ""}
-        ${config.parts !== undefined ? select("parts") : ""}
-        ${daily ? "" : select("reference_mode")}
+        ${select("parts")}${select("reference_mode")}
         ${period && slotted ? referencePeriods + select("sensitivity") : ""}
       </div>` : ""}
       ${custom ? `<div class="analysis-grid analysis-three">

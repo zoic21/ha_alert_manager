@@ -74,16 +74,18 @@ attribute comparisons omit the unit.
 
 | Operation | YAML source | Use it to |
 | --- | --- | --- |
-| Current value | `value` | Compare the state or an attribute with an expected value, threshold or range, or check that this specific value has stopped changing. |
+| Current value | `value` | Compare the state or an attribute with an expected value, threshold or range. |
 | Period analysis | `period` | Compare an aggregate over a completed window with a threshold or range. |
 | Unusual behavior | `anomaly` | Detect sustained deviations from earlier measurements. |
 | Variation | `value_variation` | Measure a numeric change from a baseline recorded when a Jinja condition becomes true. |
 | Sequence | `value_sequence` | Recognize 2–20 ordered conditions on the same state or attribute before creating an alert. |
 | Transition | `value_transition` | Observe a specific `from_value` → `to_value` change and resolve the resulting alert after a duration, when the arrival value is left, or when a value condition matches. |
-| No change | `unchanged` | Detect an entity with no state or attribute change for the configured duration. |
+| No change | `unchanged` or `value` with `operator: unchanged` | Detect inactivity for the configured duration on the whole entity, its state or one attribute. |
 | Jinja | `jinja` | Use a template as the complete rule condition. |
 
-Value comparisons include equality, inequality, contains/not contains, above/below and between/outside a range. Text comparisons can use several values. Inactivity can concern the whole entity or only the selected state/attribute: choose the operation that matches the behavior you need to observe.
+Value comparisons include equality, inequality, contains/not contains, above/below and between/outside a range. Text comparisons can use several values.
+
+Under **No change**, choose **Entire entity** to restart the timer whenever the state or any attribute changes (`source: unchanged`). Choose **State or one attribute** to ignore unrelated changes (`source: value` with `operator: unchanged`). Leave the attribute empty to track the state alone. For example, a fridge sensor reporting a new battery level restarts the whole-entity timer, while a timer tracking its temperature state keeps running.
 
 For Current value, Variation, Transition and Sequence, an omitted or empty `attribute` targets the state; a populated `attribute` targets that attribute. Missing attributes never fall back to the state. Nested paths are supported; wildcard paths such as `data.*.key` are limited to regular comparisons.
 
@@ -97,7 +99,7 @@ A Jinja rendering error is indeterminate, **not a recovery**: it preserves exist
 
 ### Period analysis and unusual behavior
 
-Select an entity, choose **Period analysis** or **Unusual behavior**, then choose the measurement and window. Each entity has its own history. No extra helper or automation is required. The optional message can use `{{ value }}` for the computed measurement. These operations use recorded states or statistics, so they omit attribute selection and Jinja conditions. Use **Consecutive checks** (1–12) for confirmation.
+Select an entity, choose **Period analysis** or **Unusual behavior**, then choose the measurement and window. The editor suggests the mean when all selected sensors have `state_class: measurement`. Otherwise it starts with meter consumption. Switching between the two historical modes keeps the measurement and window. Each entity has its own history. No extra helper or automation is required. The optional message can use `{{ value }}` for the computed measurement. These operations use recorded states or statistics, so they omit attribute selection and Jinja conditions. Use **Consecutive checks** (1–12) for confirmation.
 
 | Measurement | Data required from Home Assistant Recorder |
 | --- | --- |
@@ -109,7 +111,7 @@ Select an entity, choose **Period analysis** or **Unusual behavior**, then choos
 
 Choose a window from 5 minutes to 24 hours. Checks run five minutes after a window closes to allow for Recorder processing. Daily checks use local midnight including daylight saving changes. Other checks align to UTC clock boundaries. Whole-hour windows use hourly statistics when the interval and subdivisions allow it. Finer checks require five-minute statistics, which may have shorter retention. Raw metrics need the `recorder.get_history` action. Statistic metrics need `recorder.get_statistics`.
 
-**Period analysis** compares the measurement against a number or range. Choose a shorter calculation interval to use overlapping windows. A zero interval uses consecutive whole windows. For a meter, the optional distribution setting requires positive consumption in each equal section. The following example detects more than 6 litres in two hours on a meter in m³, with consumption in all four half-hours. A single large draw would fail that distribution check.
+**Period analysis** compares the measurement against a number or range. Choose a shorter calculation interval to use overlapping windows. A zero interval or an interval equal to the window uses consecutive whole windows. The editor shows these as **End of period**. For a five-minute window the interval and subdivision controls are hidden as there is only one possible setting. For a meter, the optional distribution setting requires positive consumption in each equal section. The following example detects more than 6 litres in two hours on a meter in m³, with consumption in all four half-hours. A single large draw would fail that distribution check.
 
 ```yaml
 name: Sustained water use

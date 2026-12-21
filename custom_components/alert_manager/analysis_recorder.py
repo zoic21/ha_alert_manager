@@ -145,25 +145,25 @@ async def async_analyze(
 ) -> dict[str, Row]:
     """Batch shared reads and bound the response in memory for many sensors."""
     active = active or {}
-    groups = defaultdict(list)
+    groups = defaultdict(lambda: defaultdict(list))
     for rule in rules:
         plan = make_plan(rule, now, days)
-        raw = rule.analysis["metric"] in RAW_METRICS
+        # Raw history has no bucket size. Different cadences can share the same spans.
+        resolution = None if rule.analysis["metric"] in RAW_METRICS else plan.resolution
+        common = read_ranges(rule, plan)
         for entity in rule.entity_ids:
-            params = active.get(f"rule:{rule.id}:{entity}", {})
-            spans = read_ranges(rule, plan, _slot_cutoff(plan, params))
-            groups[raw, plan.period, spans].append((rule, plan, entity))
+            params = active.get(f"rule:{rule.id}:{entity}")
+            cutoff = _slot_cutoff(plan, params) if params else None
+            spans = read_ranges(rule, plan, cutoff) if cutoff else common
+            groups[resolution, spans][entity].append((rule, plan, entity))
     result = {}
-    for (raw, _, spans), group in groups.items():
-        rows = max(
-            1, sum(end - start for start, end in spans) // group[0][1].resolution
-        )
-        for ids in batched(
-            sorted({s for _, _, s in group}),
-            1 if raw else min(50, max(1, 12000 // rows)),
-            strict=False,
-        ):
-            batch = [job for job in group if job[2] in ids]
+    for (resolution, spans), by_entity in groups.items():
+        batch_size = 1
+        if resolution is not None:
+            rows = max(1, sum(end - start for start, end in spans) // resolution)
+            batch_size = min(50, max(1, 12000 // rows))
+        for ids in batched(sorted(by_entity), batch_size, strict=False):
+            batch = [job for entity in ids for job in by_entity[entity]]
             try:
                 data = await _read(hass, batch, ids, spans[0])
                 # Long incidents need two bounded reads, never the gap in between.

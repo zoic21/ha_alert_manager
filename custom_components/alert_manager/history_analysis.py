@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from bisect import bisect_right
+from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta, tzinfo
@@ -290,7 +291,7 @@ def _raw_values(config: Row, plan: Plan, rows: list[Row]) -> list[float | None]:
                     first = val
                 if metric == "delta":
                     total = val - first
-                elif left >= start and index:
+                elif left >= start and index and state != spans[index - 1][2]:
                     total += val
             cursor = min(right, end)
             index += 1
@@ -338,9 +339,9 @@ def _clock_change(start: int, end: int, zone: tzinfo) -> bool:
     )
 
 
-def _slot_references(
-    rule: Rule, plan: Plan, rows: list[Row], cutoff: int | None
-) -> Callable[[int, int], tuple[Band | None, int]]:
+def _slot_measurements(
+    rule: Rule, plan: Plan, rows: list[Row], cutoff: int | None, uneven: set[int]
+) -> tuple[list[float | None], Callable[[int, int], tuple[Band | None, int]]]:
     """Index comparable local windows once per entity, entirely in the executor."""
     config = rule.analysis
     zone = plan.slot_zone
@@ -361,10 +362,12 @@ def _slot_references(
                 continue
             # At most one observation per local date during a repeated hour.
             windows.setdefault(key, (start, end))
-    history = _measurements(
-        config, replace(plan, ranges=tuple(windows.values())), rows, set()
-    )
-    samples = dict(zip(windows, history, strict=True))
+    # Parse Recorder rows once. Keep current windows first for the parts check,
+    # even when two distinct UTC ranges share the same local time.
+    ranges = tuple(dict.fromkeys((*plan.ranges, *windows.values())))
+    values = _measurements(config, replace(plan, ranges=ranges), rows, uneven)
+    by_range = dict(zip(ranges, values, strict=True))
+    samples = {key: by_range[span] for key, span in windows.items()}
 
     @lru_cache(maxsize=512)
     def lookup(minute: int, last: int) -> tuple[Band | None, int]:
@@ -382,7 +385,7 @@ def _slot_references(
         last = min(day - 1, last - int(minute > latest))
         return lookup(minute, last)
 
-    return reference
+    return values[: len(plan.ranges)], reference
 
 
 def analyze(
@@ -396,21 +399,23 @@ def analyze(
     """Replay chronologically, never learning from the interval under test."""
     config = rule.analysis
     uneven: set[int] = set()
-    values = _measurements(config, plan, rows, uneven)
     slot = None
     if zone := plan.slot_zone:
         if active and cutoff is None:
             cutoff = plan.ranges[0][0]
-        slot = _slot_references(rule, plan, rows, cutoff)
+        values, slot = _slot_measurements(rule, plan, rows, cutoff, uneven)
         for i, (start, end) in enumerate(plan.ranges):
             if _clock_change(start, end, zone):
                 values[i] = None
+    else:
+        values = _measurements(config, plan, rows, uneven)
     confirm = config["confirmations"]
     reference = config.get("reference_periods", 0)
     direction = config.get(
         "direction", {"above": "up", "below": "down"}.get(rule.operator, "both")
     )
-    episodes = []
+    episodes: deque[Row] = deque(maxlen=100)
+    episode_count = 0
     valid = learning = missing = 0
     for i in range(plan.first, len(values)):
         start, end = plan.ranges[i]
@@ -461,6 +466,7 @@ def analyze(
                     cutoff = limit
                 else:
                     frozen = band
+                episode_count += 1
                 episodes.append(event)
             elif active and not match:
                 if episodes:
@@ -479,6 +485,6 @@ def analyze(
         "valid": valid,
         "missing": missing,
         "learning": learning,
-        "count": len(episodes),
-        "episodes": episodes[-100:][::-1],
+        "count": episode_count,
+        "episodes": list(reversed(episodes)),
     }

@@ -160,6 +160,19 @@ def test_state_intersections_boundaries_and_gaps(metric, expected):
     assert analyze(rule, plan, rows)["match"] is None
 
 
+def test_sum_counts_only_changes_including_a_return_to_a_previous_value():
+    rule = Rule.create(payload("sum"))
+    plan = Plan(((0, HOUR),), 0, NOW, HOUR)
+    rows = [
+        row(-1, 0, state="4"),
+        row(0, 900, state="4"),
+        row(900, 1800, state="6"),
+        row(1800, 2700, state="6"),
+        row(2700, HOUR, state="4"),
+    ]
+    assert analyze(rule, plan, rows)["value"] == 10
+
+
 def test_entry_exactly_on_left_edge():
     rule = Rule.create(payload("count", target_state="on"))
     rows = [row(-1, 0, state="off"), row(0, 3600, state="on")]
@@ -336,6 +349,84 @@ def test_live_lifecycle_manual_checks_and_recorder_outage(
     assert manager._analysis_due
     run(manager.async_unload())
     assert manager._analysis_cancel is None
+
+
+def test_manual_history_check_is_targeted_and_does_not_block_edits(
+    hass, entry, recorder, monkeypatch
+):
+    calls, values = recorder
+    hass.states.set("sensor.other", "0")
+    manager = AlertManager(hass, entry)
+    original = hass.services.async_call
+
+    async def scenario():
+        await manager.async_setup()
+        rule = await manager.async_create_rule(
+            {**payload(), "entity_ids": [ID, "sensor.other"]}
+        )
+        key = f"rule:{rule['id']}:{ID}"
+        other = f"rule:{rule['id']}:sensor.other"
+        await tick(manager, hass)
+        assert key in manager.records and other in manager.records
+        values.append(1)
+        assert not await manager.async_reevaluate_alert(key)
+        assert calls[-1]["statistic_ids"] == [ID]
+        assert other in manager.records
+
+        async def delete_while_reading(*args, **kwargs):
+            await manager.async_delete_rule(rule["id"])
+            return await original(*args, **kwargs)
+
+        values.append(30)
+        monkeypatch.setattr(hass.services, "async_call", delete_while_reading)
+        assert not await asyncio.wait_for(
+            manager.async_reevaluate_alert(other), timeout=2
+        )
+        assert calls[-1]["statistic_ids"] == ["sensor.other"]
+        assert (
+            not manager.records
+            and not manager._analysis_ready
+            and not manager._analysis_due
+        )
+
+    asyncio.run(scenario())
+
+
+def test_overlapping_history_rules_share_reads_across_batches(hass, recorder):
+    calls, _ = recorder
+    targets = [f"sensor.meter_{i:02}" for i in range(51)]
+    rules = [
+        Rule.create({**payload(), "entity_ids": targets[:50]}),
+        Rule.create({**payload(), "entity_ids": targets[49:]}),
+    ]
+    results = asyncio.run(async_analyze(hass, rules, NOW))
+    assert [call["statistic_ids"] for call in calls] == [targets[:50], targets[50:]]
+    assert len(results) == 52
+    for rule in rules:
+        assert results[f"rule:{rule.id}:{targets[49]}"]["match"]
+
+
+def test_raw_history_shares_matching_windows_across_cadences(hass, monkeypatch):
+    calls = []
+
+    async def history(domain, service, data, **kwargs):
+        assert service == "get_history"
+        calls.append(data)
+        start = data["start_time"].timestamp()
+        end = data["end_time"].timestamp()
+        return {
+            "history": {
+                ID: [row(start, end - 60, state="3"), row(end - 60, end, state="5")]
+            }
+        }
+
+    monkeypatch.setattr(hass.services, "async_call", history)
+    total = Rule.create(payload("sum"))
+    delta = Rule.create({**payload("delta"), "evaluation_interval": 300})
+    results = asyncio.run(async_analyze(hass, [total, delta], NOW.replace(minute=6)))
+    assert len(calls) == 1
+    assert results[f"rule:{total.id}:{ID}"]["value"] == 5
+    assert results[f"rule:{delta.id}:{ID}"]["value"] == 2
 
 
 def test_stale_query_cannot_activate_a_deleted_rule(hass, entry, recorder, monkeypatch):

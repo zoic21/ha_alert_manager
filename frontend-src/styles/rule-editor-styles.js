@@ -356,7 +356,7 @@ export const ruleEditorStyles = `
   .rule-preview strong { font-weight: var(--ha-font-weight-bold, 700); }
   .rule-preview > div { min-width: 0; }
   .fields.rule-condition-fields { margin-top: 0; gap: 12px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .rule-condition-fields > .duration-field { grid-column: 1 / -1; }
+  .rule-condition-fields > .duration-field, .rule-condition-fields > .rule-attribute-field { grid-column: 1 / -1; }
   .rule-condition-fields > .field:has(+ .rule-values-field) {
     grid-column: 1 / -1;
   }

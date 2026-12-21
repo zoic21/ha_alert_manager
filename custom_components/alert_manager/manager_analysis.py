@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -14,7 +15,8 @@ from homeassistant.util import dt as dt_util
 
 from .analysis_recorder import async_analyze
 from .history_analysis import HISTORY_SOURCES, Row, make_plan
-from .models import AlertDetails, Rule
+from .models import AlertDetails, AlertRecord, Rule
+from .transactions import async_finish_non_interruptible
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -75,39 +77,42 @@ class _AnalysisMixin:
             self.hass, due, min(self._analysis_due.values())
         )
 
-    def _active_analysis(self) -> dict[str, Row]:
-        return {
-            key: record.details.condition_params or {}
-            for key, record in self.records.items()
-            if record.details.source in HISTORY_SOURCES
-        }
-
     async def _async_run_analysis(self, generation: int) -> None:
-        """Never hold the configuration lock while waiting for Recorder."""
-        async with self._config_mutation_lock:
-            if (
-                generation != self._analysis_generation
-                or not self._periodic_check_ready()
-            ):
-                return
-            now = dt_util.now()
-            rules = [
-                r
-                for r in self._rules
-                if r.id in self._analysis_due
-                and self._analysis_due[r.id] <= now.astimezone(UTC)
-            ]
-            active = self._active_analysis()
+        """Serialize reads with manual checks, never with configuration changes."""
         async with self._analysis_lock:
-            if generation != self._analysis_generation:
-                return
+            async with self._config_mutation_lock:
+                if (
+                    generation != self._analysis_generation
+                    or not self._periodic_check_ready()
+                ):
+                    return
+                now = dt_util.now()
+                utcnow = now.astimezone(UTC)
+                rules = [
+                    r
+                    for r in self._rules
+                    if r.id in self._analysis_due and self._analysis_due[r.id] <= utcnow
+                ]
+                active = {}
+                for rule in rules:
+                    for entity_id in rule.entity_ids:
+                        key = f"rule:{rule.id}:{entity_id}"
+                        record = self.records.get(key)
+                        if record and record.details.source == rule.source:
+                            active[key] = record.details.condition_params or {}
             results = await async_analyze(self.hass, rules, now, active=active)
+            await self._async_apply_analysis(generation, now, rules, results)
+
+    async def _async_apply_analysis(
+        self, generation: int, now: datetime, rules: list[Rule], results: dict[str, Row]
+    ) -> None:
         async with self._config_mutation_lock:
             if (
                 generation != self._analysis_generation
                 or not self._periodic_check_ready()
             ):
                 return
+            timestamp = now.timestamp()
             retry = dt_util.utcnow() + timedelta(minutes=5)
             for rule in rules:
                 next_run = make_plan(rule, now).next_run
@@ -127,7 +132,7 @@ class _AnalysisMixin:
                     if observation["value"] is None:
                         # Give late Recorder buckets one extra attempt, not a
                         # five-minute polling loop for an unsupported daily sensor.
-                        if now.timestamp() < observation["end"] + 600:
+                        if timestamp < observation["end"] + 600:
                             next_run = min(next_run, retry)
                         continue
                     if observation["match"] is None:
@@ -202,26 +207,46 @@ class _AnalysisMixin:
         details.unit = unit or None
         return details
 
-    async def _async_recheck_analysis(self, key: str, entity_id: str) -> None:
-        """A manual check reads the latest closed window, never the raw index."""
-        rule = next(
-            r
-            for r in self._rules_by_entity[entity_id]
-            if r.id == self.records[key].details.rule_id
-        )
+    async def _async_recheck_analysis(self, key: str, record: AlertRecord) -> bool:
+        """Read only the requested target and discard stale manual results."""
+        entity_id = record.details.entity_id
         async with self._analysis_lock:
+            async with self._config_mutation_lock:
+                if (
+                    self.records.get(key) is not record
+                    or not self._periodic_check_ready()
+                ):
+                    return key in self.records
+                generation = self._analysis_generation
+                rule = next(
+                    r
+                    for r in self._rules_by_entity[entity_id]
+                    if r.id == record.details.rule_id
+                )
+                target = replace(rule, entity_ids=[entity_id])
+                active = {key: record.details.condition_params or {}}
             results = await async_analyze(
-                self.hass, [rule], dt_util.now(), active=self._active_analysis()
+                self.hass, [target], dt_util.now(), active=active
             )
-        sample = results[key]
-        if sample.get("error"):
-            raise ValueError("Recorder history unavailable")
-        if sample["match"] is not None:
-            self._analysis_ready[key] = sample
-            try:
-                await self.async_evaluate_entity(entity_id, _rule_rechecks={key})
-            finally:
-                self._analysis_ready.pop(key, None)
+            async with self._config_mutation_lock:
+                if (
+                    generation != self._analysis_generation
+                    or self.records.get(key) is not record
+                    or not self._periodic_check_ready()
+                ):
+                    return key in self.records
+                sample = results[key]
+                if sample.get("error"):
+                    raise ValueError("Recorder history unavailable")
+                if sample["match"] is not None:
+                    self._analysis_ready[key] = sample
+                    try:
+                        await async_finish_non_interruptible(
+                            self.async_evaluate_entity(entity_id, _rule_rechecks={key})
+                        )
+                    finally:
+                        self._analysis_ready.pop(key, None)
+                return key in self.records
 
     async def _async_test_analysis(self, rule: Rule, days: int) -> dict[str, Any]:
         """Run an isolated preview. Never touch live timers, records or baselines."""
