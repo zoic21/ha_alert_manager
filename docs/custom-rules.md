@@ -18,6 +18,30 @@ If you delete a label in Home Assistant, [run a coherence scan](coherence.md#run
 to find rules that still use it, including disabled rules. Select **Open** on
 each finding to remove or replace the label in the rule editor.
 
+## Limit repeated evaluations
+
+Use **Minimum evaluation interval** beside the trigger delay for expensive conditions
+or frequently updated sensors. Zero (the default) keeps the usual event-driven
+behavior. In YAML, both settings are in whole seconds.
+
+```yaml
+evaluation_interval: 600
+duration: 2700
+```
+
+With these settings each entity is checked immediately on setup. Changes during
+the next ten minutes are combined into one check of the latest state at the end
+of that window. Further changes do not push the deadline back. Outside the window
+the next change is evaluated immediately. No extra polling loop is created.
+
+The 45-minute trigger delay starts when an evaluation detects the anomaly.
+Alert Manager checks the condition again at the activation deadline even if the
+interval has not elapsed. **Test** and manual reevaluation also run immediately.
+
+A short anomaly or recovery between checks can be missed. Leave the interval at
+zero when every change matters. Transitions and sequences always observe events
+and do not offer this setting.
+
 ## Find and organize rules
 
 On mobile, the page header scrolls together with the rules table to leave more

@@ -92,6 +92,8 @@ class _ConfigurationSnapshot:
     unverified_restored_alert_ids: set[str]
     rule_template_render_info: dict[tuple[str, str], Any]
     rule_message_render_info: dict[tuple[str, str], Any]
+    rule_next_evaluation: dict[str, datetime]
+    rule_rechecks: set[str]
     storage_durability: StorageDurabilitySnapshot
 
 
@@ -628,6 +630,7 @@ class _ApiMixin:
             self._resume_pending_alerts(dt_util.now())
         else:
             self._freeze_pending_alerts(dt_util.now())
+            self._clear_rule_intervals()
             self._clear_sequences()
             self._transition_observations.clear()
             self._transition_confirmed.clear()
@@ -778,6 +781,7 @@ class _ApiMixin:
         ):
             raise ValueError("Alert reevaluation requires running monitoring")
         entity_id = record.details.entity_id if record else alert_id.rsplit(":", 1)[1]
+        self._cancel_rule_interval(alert_id)
         await self.async_evaluate_entity(entity_id)
         return alert_id in self.records or bool(
             (progress := self._sequence_progress.get(alert_id)) and progress.is_pending
@@ -1476,6 +1480,8 @@ class _ApiMixin:
             unverified_restored_alert_ids=set(self._unverified_restored_alert_ids),
             rule_template_render_info=dict(self._rule_template_render_info),
             rule_message_render_info=dict(self._rule_message_render_info),
+            rule_next_evaluation=dict(self._rule_next_evaluation),
+            rule_rechecks=set(self._rule_recheck_timers),
             storage_durability=self.storage.durability_snapshot(),
         )
 
@@ -1510,6 +1516,11 @@ class _ApiMixin:
         self._rebuild_rule_index()
         self._refresh_tracking()
         self._reschedule_record_timers()
+        self._clear_rule_intervals()
+        if not self._unloading and self._runtime_phase is not RuntimePhase.STOPPING:
+            self._rule_next_evaluation = snapshot.rule_next_evaluation
+            for alert_id in snapshot.rule_rechecks:
+                self._schedule_rule_recheck(alert_id)
         self._cancel_pack_recheck(backups.PACK_ID, backups.AUTOMATIC)
         if self._health_enabled(backups.AUTOMATIC):
             self._queue_entity_evaluations((backups.AUTOMATIC,))

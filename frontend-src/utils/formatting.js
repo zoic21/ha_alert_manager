@@ -24,6 +24,7 @@ const newRuleDefaults = () => ({
   operator: "equals",
   value: [""],
   duration: 900,
+  evaluation_interval: 0,
   auto_resolve: 1,
   message: "",
   update_message_when_active: false,
@@ -55,6 +56,10 @@ export function normalizeRuleTarget(rule) {
   const attribute = Object.hasOwn(legacy, source) && !source.startsWith("attribute")
     ? null : rule.attribute;
   return { ...rule, source: legacy[source] ?? source, attribute };
+}
+
+export function supportsEvaluationInterval(source) {
+  return !TRANSITION_RULE_SOURCES.has(source) && source !== "value_sequence";
 }
 
 const ruleToYaml = (rule) => {
@@ -102,6 +107,7 @@ const ruleToYaml = (rule) => {
   }
   lines.push(
     `duration: ${yamlValue(source === "value_sequence" ? 0 : rule.duration)}`,
+    ...(supportsEvaluationInterval(source) ? [`evaluation_interval: ${yamlValue(rule.evaluation_interval ?? 0)}`] : []),
     `message: ${yamlValue(rule.message)}`,
     `update_message_when_active: ${yamlValue(rule.update_message_when_active ?? false)}`,
     `condition_template: ${yamlValue(source === "value_sequence" ? null : rule.condition_template)}`,

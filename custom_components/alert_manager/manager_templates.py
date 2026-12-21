@@ -135,7 +135,17 @@ class _TemplatesMixin:
         """Cache enabled rules and rebuild template dependency indexes."""
         self._public_snapshot_dirty = True
         self._refresh_config_caches()
+        previous = {rule.id: rule for rule in self._rules if rule.evaluation_interval}
         self._rules = [Rule.from_dict(rule) for rule in self.config.get("rules", [])]
+        if self._rule_next_evaluation:
+            unchanged = {
+                f"rule:{rule.id}:{entity_id}"
+                for rule in self._rules
+                if rule.enabled and rule == previous.get(rule.id)
+                for entity_id in rule.entity_ids
+            }
+            for alert_id in self._rule_next_evaluation.keys() - unchanged:
+                self._cancel_rule_interval(alert_id)
         self._live_message_rule_ids = {
             rule.id
             for rule in self._rules

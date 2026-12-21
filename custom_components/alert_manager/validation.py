@@ -69,6 +69,7 @@ _RULE_CLIENT_KEYS = {
     "attribute",
     "operator",
     "value",
+    "evaluation_interval",
     "duration",
     "message",
     "update_message_when_active",
@@ -488,8 +489,14 @@ def _validate_pack_number(
 def merge_rule_update(
     existing: dict[str, Any], changes: dict[str, Any]
 ) -> dict[str, Any]:
-    """Retain partial updates, dropping sequence-only fields on a source change."""
+    """Retain partial updates and drop incompatible settings on source changes."""
     merged = {**existing, **changes}
+    if (
+        "source" in changes
+        and "evaluation_interval" not in changes
+        and normalize_rule_source(merged)["source"] in TRANSITION_SOURCES
+    ):
+        merged.pop("evaluation_interval", None)
     if (
         existing.get("source") == "value_sequence"
         and changes.get("source", "value_sequence") != "value_sequence"
