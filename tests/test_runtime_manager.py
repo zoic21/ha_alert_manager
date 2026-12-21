@@ -1182,12 +1182,7 @@ def test_config_update_work_matches_changed_values(
         monkeypatch.setattr(manager.storage._store, "async_save", save)
         # The UI includes unchanged detection fields in a general settings save.
         await manager.async_update_config(
-            {
-                **automatic_settings(
-                    delay=manager.config["automatic"]["unavailable"]["delay"]
-                ),
-                **changes,
-            }
+            {"automatic": manager.get_config()["automatic"], **changes}
         )
         assert evaluate.await_count == evaluations
         assert visibility.call_count == presentation

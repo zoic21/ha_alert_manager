@@ -72,7 +72,7 @@ def test_conversion_preserves_effective_values_and_sparse_inheritance():
             assert "entity_overrides" not in pack and "device_overrides" not in pack
             continue
         if pack_id == "update_available":
-            assert pack["delay"] == 0
+            assert pack["delay"] == 300
             assert pack["entity_overrides"] == {}
             continue
         if pack_id == "flapping":

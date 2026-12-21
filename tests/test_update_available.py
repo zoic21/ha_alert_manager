@@ -53,11 +53,11 @@ def test_exclusions_and_pack_labels_round_trip():
             }
         }
     )
-    assert config["automatic"][PACK.id]["delay"] == 0
+    assert config["automatic"][PACK.id]["delay"] == 300
     assert parse_config_yaml(dump_config_yaml(config)) == config
 
 
-def test_event_routing_metadata_and_neutral_lifecycle(hass, entry):
+def test_event_routing_metadata_and_neutral_lifecycle(hass, entry, set_now):
     async def scenario():
         hass.states.set(ENTITY, "off")
         manager = AlertManager(hass, entry)
@@ -76,9 +76,17 @@ def test_event_routing_metadata_and_neutral_lifecycle(hass, entry):
         for _ in range(3):
             await asyncio.sleep(0)
         record = manager.records[ALERT]
+        start = record.detected_at
+        assert record.due_at == start + timedelta(minutes=5)
+        set_now(start + timedelta(seconds=299))
+        await manager.async_evaluate_entity(ENTITY)
+        assert record.status is AlertStatus.PENDING
+        set_now(start + timedelta(minutes=5))
+        manager._timer_due(ALERT)
+        for _ in range(3):
+            await asyncio.sleep(0)
         assert record.status is AlertStatus.ACTIVE
         assert record.details.labels == ["maintenance"]
-        start = record.detected_at
         await manager.async_acknowledge(ALERT, None)
         old = new
         new = hass.states.set(
@@ -182,12 +190,15 @@ def test_active_update_survives_restart_with_uncertain_availability(hass, entry,
         hass.states.set(ENTITY, "on")
         first = AlertManager(hass, entry)
         await first.async_setup()
+        await first.async_update_config({"automatic": {PACK.id: {"delay": 0}}})
+        assert first.records[ALERT].status is AlertStatus.ACTIVE
         detected_at = first.records[ALERT].detected_at
         await first.async_unload()
         hass.states.set(ENTITY, state)
         restored = AlertManager(hass, entry)
         await restored.async_setup()
         await restored._async_finish_startup_reconciliation()
+        assert restored.config["automatic"][PACK.id]["delay"] == 0
         assert restored.records[ALERT].detected_at == detected_at
         assert restored.records[ALERT].status is AlertStatus.ACTIVE
         await restored.async_unload()

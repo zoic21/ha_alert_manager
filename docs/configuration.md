@@ -19,7 +19,7 @@ Open **Configuration → Automatic monitoring** to enable and configure the pack
 | Home Assistant backups | An automatic backup fails, is incomplete or becomes overdue. Optionally checks for a remote destination. Disabled by default. |
 | System health | Home Assistant or Supervisor reports a system fault or a restart that is still required. Disabled by default. |
 | UniFi | A UniFi network `device_tracker` remains away from `home`. |
-| Available updates | A Home Assistant `update` entity is `on`. |
+| Available updates | An update remains available for 5 minutes by default. Existing delay settings are preserved. |
 | Automation and script errors | Home Assistant rejects the configuration or an execution finishes with an error. |
 | Flapping / instability | The same anomaly recurs within a detection window. |
 
