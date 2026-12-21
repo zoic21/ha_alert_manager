@@ -95,9 +95,10 @@ export class AlertManagerApi {
     }
   }
 
-  testRule(rule, ruleId = "") {
+  testRule(rule, ruleId = "", historyDays) {
     return this.call({
       type: "alert_manager/rules/test",
+      ...(historyDays !== undefined ? { history_days: historyDays } : {}),
       rule,
       ...(ruleId ? { rule_id: ruleId } : {}),
     });

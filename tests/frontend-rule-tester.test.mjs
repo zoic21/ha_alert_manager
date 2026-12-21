@@ -275,3 +275,133 @@ for (const language of ["en", "fr"]) {
     assert.equal((markup.match(/<ha-expansion-panel/g) ?? []).length, 2);
   });
 }
+
+const { AlertManagerApi } = await import("../frontend-src/api/transport.js");
+const { normalizeRuleDraft, serializeRuleDraft, captureRuleDraftFromForm } =
+  await import("../frontend-src/components/rule-editor.js");
+const { hydrateAnalysis } = await import("../frontend-src/components/history-rule.js");
+const { ruleToYaml } = await import("../frontend-src/utils/formatting.js");
+
+function historyPanel(language, source, analysis = {}) {
+  const panel = new AlertManagerPanel();
+  panel._language = language;
+  const { config_panel: strings } = JSON.parse(readFileSync(new URL(
+    `../custom_components/alert_manager/translations/${language}.json`, import.meta.url,
+  )));
+  panel._t = (key, vars = {}) => {
+    const template = key.split(".").reduce((o, k) => o?.[k], strings) ?? key;
+    return template.replace(/\{(\w+)\}/g, (_, name) => String(vars[name] ?? ""));
+  };
+  panel._editingRule = normalizeRuleDraft(draft({ source, analysis }));
+  return panel;
+}
+
+test("both historical modes use native fields, with appropriate comparison and confirmation controls", () => {
+  for (const language of ["en", "fr"]) {
+    const period = historyPanel(language, "period");
+    const markup = period._renderRuleEditor();
+    assert.match(markup, /ha-select id="rule-analysis-metric"/);
+    assert.match(markup, /rule-analysis-parts/);
+    assert.match(markup, /rule-analysis-step/);
+    assert.match(markup, /rule-operator/);
+    assert.doesNotMatch(markup, /rule-condition-template|data-field="duration"|rules\.analysis\./);
+    const anomaly = historyPanel(language, "anomaly", { metric: "duration", sensitivity: "custom" });
+    const adaptive = anomaly._renderRuleEditor();
+    assert.match(adaptive, /data-field="rule-analysis-target_state"/);
+    assert.match(adaptive, /rule-analysis-reference_periods/);
+    assert.match(adaptive, /rule-analysis-min_absolute/);
+    assert.match(adaptive, /rule-analysis-deviations/);
+    assert.match(adaptive, language === "fr" ? /Simuler/ : /Simulate/);
+    assert.doesNotMatch(adaptive, /rule-analysis-step|rule-analysis-parts|rule-operator|rules\.analysis\./);
+  }
+});
+
+test("period settings survive form capture and YAML without the preview range", () => {
+  const panel = historyPanel("en", "period");
+  const rule = panel._editingRule;
+  const form = formFor(rule);
+  const fields = {
+    "rule-analysis-step": "600", "rule-analysis-window": "7200",
+    "rule-analysis-parts": "4", "rule-analysis-days": "30",
+    "rule-analysis-confirmations": "3",
+  };
+  const lookup = form.querySelector;
+  form.querySelector = (selector) => {
+    const key = selector.match(/^\[data-field="([^"]+)"\]$/)?.[1];
+    return key in fields ? { value: fields[key] } : lookup(selector);
+  };
+  const draft = captureRuleDraftFromForm(form, rule);
+  assert.equal(draft._historyDays, 30);
+  const dto = serializeRuleDraft(draft);
+  assert.equal(dto.evaluation_interval, 600);
+  assert.deepEqual(dto.analysis, { metric: "change", window: 7200, parts: 4, confirmations: 3 });
+  assert.equal(dto.duration, 0);
+  assert.equal(dto.condition_template, null);
+  assert.equal("_historyDays" in dto, false);
+  assert.match(ruleToYaml(dto), /"parts": 4/);
+  assert.doesNotMatch(ruleToYaml(dto), /history_days|_historyDays/);
+  assert.equal("analysis" in serializeRuleDraft({ ...draft, source: "value" }), false);
+});
+
+test("changing windows removes incompatible steps and subdivisions and restricts new choices", () => {
+  const panel = historyPanel("fr", "period", { window: 7200, parts: 4 });
+  panel._editingRule.evaluation_interval = 600;
+  panel._captureRuleDraft = () => panel._editingRule;
+  const controls = {};
+  panel._configureSelect = (key, options, value, change) => { controls[key] = { options, value, change }; };
+  panel._refreshRuleConditionSection = () => hydrateAnalysis(panel);
+  hydrateAnalysis(panel);
+  assert.equal(controls["rule-analysis-step"].value, "600");
+  controls["rule-analysis-window"].change("300");
+  assert.deepEqual(controls["rule-analysis-step"].options.map((x) => x.value), ["0"]);
+  assert.deepEqual(controls["rule-analysis-parts"].options.map((x) => x.value), ["1"]);
+  assert.equal(panel._editingRule.evaluation_interval, 0);
+  controls["rule-analysis-days"].change("30");
+  assert.equal(panel._editingRule._historyDays, 30);
+});
+
+test("simulate passes unsaved custom sensitivity through the admin tester separately from history_days", async () => {
+  const panel = historyPanel("fr", "anomaly", { metric: "mean", sensitivity: "custom", min_absolute: 0.02 });
+  panel._editingRule._historyDays = 30;
+  panel._editingRule.id = "rule-1";
+  let request;
+  panel._api = new AlertManagerApi(() => ({
+    callWS: async (message) => {
+      request = message;
+      return { history_days: 30, results: [] };
+    },
+  }));
+  await panel._testRule(formFor(panel._editingRule));
+  assert.equal(request.type, "alert_manager/rules/test");
+  assert.equal(request.rule_id, "rule-1");
+  assert.equal(request.history_days, 30);
+  assert.equal(request.rule.analysis.confirmations, 2);
+  assert.equal(request.rule.analysis.min_absolute, 0.02);
+  assert.equal(request.rule.evaluation_interval, 0);
+  assert.doesNotMatch(ruleToYaml(request.rule), /operator:|evaluation_interval:|_historyDays/);
+  await panel._api.testRule(draft());
+  assert.equal("history_days" in request, false);
+});
+
+test("historical results localize dates, warn about gaps and escape dynamic data", () => {
+  const panel = historyPanel("fr", "anomaly");
+  panel._hass = { config: { time_zone: "Europe/Paris" } };
+  const event = { start: 1767225900, end: null, value: 30.5, band: [20, 16, 24] };
+  const item = { ...event, end: 1767225600, entity_id: "sensor.<script>", unit: "<img>",
+    count: 1, missing: 1, learning: 3, valid: 5, episodes: [event] };
+  const markup = panel._renderRuleTestResult({ history_days: 7, results: [item] });
+  assert.match(markup, /1 alerte.*7 j/);
+  assert.match(markup, /01:05/);
+  assert.match(markup, /En cours en fin de simulation/);
+  assert.match(markup, /30,5/);
+  assert.match(markup, /Médiane/);
+  assert.match(markup, /Historique partiel/);
+  assert.doesNotMatch(markup, /<img>|<script>|NaN|undefined|rules\.analysis\./);
+  const missing = panel._renderRuleTestResult({ history_days: 1, results: [
+    { ...item, valid: 0, count: 0, value: null, episodes: [] },
+    { entity_id: "sensor.x", error: "recorder_history_truncated" },
+  ] });
+  assert.match(missing, /Données insuffisantes/);
+  assert.match(missing, /Trop de changements/);
+  assert.doesNotMatch(missing, /0 alerte|NaN|Invalid Date/);
+});

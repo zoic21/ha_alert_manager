@@ -461,6 +461,7 @@ async def websocket_rules_list(
 @websocket_api.websocket_command(
     {
         vol.Required("type"): "alert_manager/rules/test",
+        vol.Optional("history_days"): vol.In([1, 7, 30]),
         vol.Required("rule"): dict,
         vol.Optional("rule_id"): str,
     }
@@ -472,7 +473,11 @@ async def websocket_rule_test(
     if (manager := _manager(hass, connection, msg["id"])) is None:
         return
     try:
-        result = await manager.async_test_rule(msg["rule"], rule_id=msg.get("rule_id"))
+        result = await manager.async_test_rule(
+            msg["rule"],
+            rule_id=msg.get("rule_id"),
+            **({"history_days": msg["history_days"]} if "history_days" in msg else {}),
+        )
     except ValueError as err:
         connection.send_error(msg["id"], ERR_VALIDATION, str(err))
         return

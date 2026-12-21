@@ -23,6 +23,7 @@ from homeassistant.util import dt as dt_util
 from .coherence import schedule_coherence_scans
 from .entity_replacement import EntityReplacement
 from .health import HealthSources
+from .manager_analysis import _AnalysisMixin
 from .manager_api import _ApiMixin
 from .manager_recovery import _RecoveryMixin
 from .manager_runtime import _RuntimeMixin
@@ -59,6 +60,7 @@ _STOPPING_CORE_STATES = frozenset(
 class AlertManager(
     _RuntimeMixin,
     _TemplatesMixin,
+    _AnalysisMixin,
     _ApiMixin,
     _RecoveryMixin,
     _StateMixin,
@@ -106,6 +108,12 @@ class AlertManager(
         self._device_registry = dr.async_get(hass)
         self._area_registry = ar.async_get(hass)
         self._config_mutation_lock = asyncio.Lock()
+        self._analysis_lock = asyncio.Lock()
+        self._analysis_preview_lock = asyncio.Lock()
+        self._analysis_cancel: Callable[[], None] | None = None
+        self._analysis_generation = 0
+        self._analysis_due: dict[str, datetime] = {}
+        self._analysis_ready: dict[str, dict[str, Any]] = {}
         self._deferred_bus_events: list[tuple[str, dict[str, Any]]] | None = None
         self._history_archive_lock = asyncio.Lock()
         self.config: dict[str, Any] = {}
