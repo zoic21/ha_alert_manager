@@ -43,7 +43,7 @@ from .const import (
 )
 from .history_statistics import aggregate_history
 from .models import AlertHistoryEntry, AlertRecord, AlertStatus, Rule, calculate_due_at
-from .packs import PACKS, PACKS_BY_ID, reset_pack_runtimes
+from .packs import PACKS, PACKS_BY_ID, backups, integration_errors, reset_pack_runtimes
 from .rule_evaluation import transition_value
 from .runtime_phase import RuntimePhase
 from .sequences import SequenceProgress
@@ -710,7 +710,12 @@ class _ApiMixin:
 
     def get_packs(self) -> list[dict[str, Any]]:
         """Return backend-owned pack metadata with current availability."""
-        return [pack.as_public_dict(self.hass) for pack in PACKS]
+        packs = [pack.as_public_dict(self.hass) for pack in PACKS]
+        for pack in packs:
+            for field in pack.get("config_fields", ()):
+                if field["type"] == "config_entries":
+                    field["options"] = integration_errors.entry_options(self.hass)
+        return packs
 
     async def async_validate_rule_yaml(
         self, raw_yaml: str, *, rule_id: str | None = None
@@ -1505,6 +1510,9 @@ class _ApiMixin:
         self._rebuild_rule_index()
         self._refresh_tracking()
         self._reschedule_record_timers()
+        self._cancel_pack_recheck(backups.PACK_ID, backups.AUTOMATIC)
+        if self._health_enabled(backups.AUTOMATIC):
+            self._queue_entity_evaluations((backups.AUTOMATIC,))
         for alert_id, progress in self._sequence_progress.items():
             self._schedule_sequence(alert_id, alert_id.rsplit(":", 1)[1], progress)
 

@@ -5576,7 +5576,10 @@ def test_unload_reload_cleans_listeners_and_timers(hass, entry):
         await asyncio.sleep(0)
         await asyncio.sleep(0)
         assert reloaded.records
-        assert sum(len(items) for items in hass.bus.listeners.values()) == 5
+        assert sum(len(items) for items in hass.bus.listeners.values()) == 7
+        assert len(hass.bus.listeners["component_loaded"]) == 1
+        assert len(hass.bus.listeners["repairs_issue_registry_updated"]) == 1
+        assert len(hass.dispatchers["system_state_updated"]) == 1
         assert len(hass.dispatchers[SIGNAL_NOTIFICATION_LIFECYCLE]) == 1
 
     run(scenario())

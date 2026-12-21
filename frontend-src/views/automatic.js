@@ -9,7 +9,7 @@ const EXCEPTION_FIELDS = ["device_overrides", "entity_overrides"];
 const exclusionField = (field) => field.id === "entity_overrides" && field.fields?.length === 1
   && field.fields[0].id === "enabled" && field.fields[0].options?.length === 1 && field.fields[0].options[0] === false;
 const exclusionOnly = (pack) => (pack.config_fields ?? []).some(exclusionField);
-const settingFields = (pack) => (pack.config_fields ?? []).filter((field) => ["number", "boolean", "text", "select"].includes(field.type));
+const settingFields = (pack) => (pack.config_fields ?? []).filter((field) => ["number", "boolean", "text", "select", "config_entries"].includes(field.type));
 const sourceField = (pack) => (pack.config_fields ?? []).find((field) => field.id === "source_packs");
 const exceptionCount = (settings) => EXCEPTION_FIELDS.reduce((count, key) => count + (settings?.[key]?.length ?? 0), 0);
 const totalExceptions = (settings) => exceptionCount(settings) + Object.values(settings?.source_packs ?? {}).reduce((count, source) => count + exceptionCount(source), 0);
@@ -33,6 +33,7 @@ function automaticContext(panel) {
 }
 
 function formatSetting(value, field, t) {
+  if (field.type === "config_entries") return String(value?.length ?? 0);
   if (field.type === "boolean") return t(field.id === "enabled" ? value ? "automatic.monitoring_enabled" : "automatic.monitoring_disabled" : value ? "automatic.boolean_true" : "automatic.boolean_false");
   if (field.unit === "s") {
     if (value && value % 3600 === 0) return `${value / 3600} ${t("automatic.hours_short")}`;
@@ -108,7 +109,7 @@ function renderSetting(field, value, id, attributes, t, sparse = false, disabled
     const label = t("automatic.monitor_target");
     return `<ha-switch id="${id}" ${attrs} aria-label="${esc(label)}" title="${esc(label)}" ${value !== false ? "checked" : ""}></ha-switch>`;
   }
-  const control = ["boolean", "select"].includes(field.type)
+  const control = ["boolean", "select", "config_entries"].includes(field.type)
     ? `<ha-selector id="${id}" ${attrs} aria-label="${esc(label)}"></ha-selector>`
     : field.type === "text"
       ? `<ha-input id="${id}" type="text" value="${esc(value ?? "")}" ${attrs} aria-label="${esc(label)}"></ha-input>`
@@ -264,6 +265,18 @@ export function refreshAutomaticConfigurationDrawer(revealSelector) {
 export function updateAutomaticConfigurationCount() { /* Counts refresh with the saved page. */ }
 
 function hydratePackChoice(panel, id, field, values, sparse) {
+  if (field.type === "config_entries") {
+    const current = values[field.id] ?? [];
+    const options = [...(field.options ?? [])];
+    const available = new Set(options.map((option) => option.value));
+    // Keep an excluded entry removable after it was disabled or deleted.
+    for (const value of current) if (!available.has(value)) options.push({ value, label: value });
+    panel._configureSelector(id, { select: { mode: "dropdown", multiple: true, options } }, current, (selected) => {
+      captureAutomaticMapValues.call(panel);
+      values[field.id] = [...new Set(panel._multipleSelectorValue(selected, values[field.id] ?? []))];
+    });
+    return;
+  }
   if (field.id === "enabled") {
     const control = panel.shadowRoot.querySelector(`#${id}`);
     if (control) control.onchange = () => {
@@ -312,7 +325,7 @@ export function hydrateAutomaticControls() {
       refreshAutomaticConfigurationDrawer.call(this);
     };
     if (scope) {
-      for (const setting of settingFields(pack).filter((setting) => ["boolean", "select"].includes(setting.type))) {
+      for (const setting of settingFields(pack).filter((setting) => ["boolean", "select", "config_entries"].includes(setting.type))) {
         hydratePackChoice(this, `auto-${pack.id}-${setting.id}`, setting, scope, Boolean(drawer.sourceId));
       }
     }

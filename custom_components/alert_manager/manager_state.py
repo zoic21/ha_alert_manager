@@ -39,6 +39,7 @@ from .models import (
     calculate_due_at,
 )
 from .packs.base import PackGeneratedAlert
+from .packs.execution_errors import LOAD_ERROR
 from .packs.execution_errors import PACK_ID as EXECUTION_ERRORS_PACK_ID
 from .runtime_phase import RuntimePhase
 from .storage import sort_history
@@ -198,7 +199,11 @@ class _StateMixin:
         if not direct and not derived:
             return details
 
-        key = "automatic.execution_errors"
+        key = (
+            LOAD_ERROR
+            if direct and details.condition_key == LOAD_ERROR
+            else "automatic.execution_errors"
+        )
         generic = self._localized_pack_condition(key, {})
         params = dict(details.condition_params or {})
         params.pop("error", None)

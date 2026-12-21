@@ -23,7 +23,8 @@ and a history of resolved alerts.
 
 - **Monitor common problems automatically.** Detect unavailable entities, connection
   failures, low batteries, missing UniFi devices, available updates, automation/script
-  errors, integration failures and repeated instability.
+  errors, integration failures and repeated instability. Enable optional monitoring
+  for [Home Assistant backups and system health](docs/configuration.md#home-assistant-backups).
 - **Create your own rules.** Watch a temperature, unusual power consumption, a sensor
   that stops changing or the end of an appliance cycle. Use the visual editor or YAML.
 - **Follow each alert.** See active, upcoming and acknowledged alerts, inspect their

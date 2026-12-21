@@ -97,7 +97,7 @@ alignment: left
 | `sort` | `newest` (default), `oldest` or `alphabetical`, by the displayed name. |
 | `labels` | Include alerts matching any selected label ID; an empty list includes all labels. |
 | `exclude_labels` | Exclude alerts matching any selected label ID; exclusion takes precedence. |
-| `exclude_packs` | Hide alerts from the selected automatic rules before grouping. Use **Automatic rules to hide** in the visual editor. The YAML values are `unavailable`, `connectivity`, `unifi`, `battery`, `execution_errors`, `integration_errors`, `flapping` and `update_available`. |
+| `exclude_packs` | Hide alerts from the selected automatic rules before grouping. Use **Automatic rules to hide** in the visual editor. The YAML values are `unavailable`, `connectivity`, `unifi`, `battery`, `execution_errors`, `integration_errors`, `backups`, `system_health`, `flapping` and `update_available`. |
 | `show_age` | Show localized relative activation time next to the message; default `false`. |
 | `group_by_device` | Group matching alerts by device; default `true`. Without a device, each alert remains separate. |
 | `alignment` | `left`, `center` or `right`; default `left`. |
@@ -108,6 +108,8 @@ alignment: left
 <img src="assets/screenshots/card%20configuration.png" alt="Native visual editor for card tile limits, sorting, labels and grouping">
 
 These settings belong to each card and are also available in the native visual editor. They do not change monitoring, notifications, global counters or History. Label and automatic rule filters run before grouping. A filtered-out alert never contributes to a group, its count, age or sorting.
+
+Backup alerts use a blue backup icon. System health alerts use a red heart with a pulse. Administrators can open the corresponding Home Assistant page from the alert details.
 
 With automatic colors, a tile containing a single type has a lightly tinted background. A mixed tile keeps the theme background and shows one colored icon per type.
 

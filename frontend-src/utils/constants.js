@@ -79,6 +79,8 @@ export const AUTOMATIC_ALERT_APPEARANCE = Object.freeze({
   unifi: { icon: "mdi:router-wireless", color: "teal" },
   battery: { icon: "mdi:battery-low", color: "amber" },
   integration_errors: { icon: "mdi:puzzle-remove-outline", color: "red" },
+  backups: { icon: "mdi:backup-restore", color: "blue" },
+  system_health: { icon: "mdi:heart-pulse", color: "red" },
   execution_errors: { icon: "mdi:script-text-outline", color: "purple" },
   flapping: { icon: "mdi:pulse", color: "pink" },
   update_available: { icon: "mdi:update", color: "blue" },

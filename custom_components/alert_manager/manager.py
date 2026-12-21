@@ -22,6 +22,7 @@ from homeassistant.util import dt as dt_util
 
 from .coherence import schedule_coherence_scans
 from .entity_replacement import EntityReplacement
+from .health import HealthSources
 from .manager_api import _ApiMixin
 from .manager_recovery import _RecoveryMixin
 from .manager_runtime import _RuntimeMixin
@@ -125,6 +126,7 @@ class AlertManager(
         self._variation_baselines_dirty = False
         self._pack_runtime: dict[str, dict[str, Any]] = {}
         self._unsubscribers: list[Callable[[], None]] = []
+        self._health = HealthSources(hass, self._health_changed)
         self._pack_entry_unsubscribers: dict[str, Callable[[], None]] = {}
         self._timers: dict[str, Callable[[], None]] = {}
         self._pack_recheck_timers: dict[tuple[str, str], Callable[[], None]] = {}
@@ -296,6 +298,8 @@ class AlertManager(
             # registry or pack workers against a restored snapshot.
             self._runtime_phase = RuntimePhase.STARTUP_GRACE
 
+        self._unsubscribers.append(self._health.stop)
+        self._health.start()
         self._unsubscribers.extend(
             (
                 self.hass.bus.async_listen(EVENT_STATE_CHANGED, self._state_changed),

@@ -22,6 +22,7 @@ from .base import (
 )
 
 PACK_ID = "execution_errors"
+LOAD_ERROR = "automatic.execution_load_error"
 _SUPPORTED_DOMAINS = ("automation", "script")
 _TRACE_RECHECK_DELAY = 0.1
 _TRACE_RECHECK_LIMIT = 5

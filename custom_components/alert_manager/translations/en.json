@@ -61,7 +61,9 @@
       "notifications_reminder": "Reminders",
       "sequence_progress": "{count}/{total} steps completed",
       "sequence_progress_label": "Sequence progress",
-      "timeline_notification_started_resolved": "Activation and resolution notification sent"
+      "timeline_notification_started_resolved": "Activation and resolution notification sent",
+      "open_backup": "Open backups",
+      "open_repairs": "Open repairs"
     },
     "automatic": {
       "aria_enable": "Enable {name}",
@@ -149,6 +151,18 @@
         },
         "exclude_home_batteries": {
           "label": "Exclude home batteries"
+        },
+        "excluded_entries": {
+          "label": "Excluded integration entries"
+        },
+        "backup_max_age": {
+          "label": "Maximum age (0 for automatic)"
+        },
+        "backup_check_offsite": {
+          "label": "Warn if all destinations are local"
+        },
+        "restart_delay": {
+          "label": "Wait before reporting a required restart"
         }
       },
       "enable_source_pack": "Enable source pack {name}",
@@ -216,7 +230,26 @@
         "integration_setup_error": "Integration setup failed",
         "integration_migration_error": "Integration migration failed",
         "integration_setup_retry": "Integration is retrying setup",
-        "integration_failed_unload": "Integration unloading failed"
+        "integration_failed_unload": "Integration unloading failed",
+        "integration_reauth": "Sign in again to restore the integration",
+        "execution_load_error": "Home Assistant could not load this automation or script",
+        "backup_name": "Home Assistant backups",
+        "backup_failed": "Automatic backup creation failed",
+        "backup_upload": "Automatic backup could not be sent to all destinations",
+        "backup_partial": "Automatic backup is incomplete",
+        "backup_partial_upload": "Automatic backup is incomplete and some transfers failed",
+        "backup_overdue": "The last successful automatic backup is too old",
+        "backup_local_only": "Automatic backups are only stored locally",
+        "system_name": "System health",
+        "system_disk_space": "Low disk space",
+        "system_disk_wear": "Storage device nearing end of life",
+        "system_clock": "System clock synchronization failed",
+        "system_storage": "Home Assistant detected corrupt storage",
+        "system_supervisor": "Supervisor reports an unhealthy system",
+        "system_app_start": "Application failed to start",
+        "system_database": "Critical Recorder database error",
+        "system_restart": "Home Assistant still needs a restart",
+        "system_reboot": "The host still needs a reboot"
       },
       "fragments": {
         "duration": "for {duration}"
@@ -638,7 +671,7 @@
     },
     "packs": {
       "execution_errors": {
-        "description": "Monitors automations and scripts whose execution ends with an error.",
+        "description": "Reports automations and scripts that fail to load or run. The consecutive failure threshold only applies to runs.",
         "name": "Automation and script errors"
       },
       "flapping": {
@@ -665,8 +698,16 @@
         "name": "Available updates"
       },
       "integration_errors": {
-        "description": "Reports one alert per integration entry when setup, migration, retries or unloading fail for too long.",
+        "description": "One alert per integration entry for repeated retries, setup, migration or unload failures, or a request to sign in again.",
         "name": "Integration errors"
+      },
+      "backups": {
+        "name": "Home Assistant backups",
+        "description": "Reports failed, incomplete or overdue automatic backups. Automatic age limit is 2 days for daily backups and 8 days otherwise."
+      },
+      "system_health": {
+        "name": "System health",
+        "description": "Reports storage, database, Supervisor, application startup and clock faults, and outstanding restart requests."
       }
     },
     "rules": {

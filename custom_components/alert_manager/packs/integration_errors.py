@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
@@ -35,6 +36,24 @@ def eligible(entry: ConfigEntry | None) -> bool:
     )
 
 
+def entry_options(hass: HomeAssistant) -> list[dict[str, str]]:
+    """Offer individual config entries only to the admin pack editor."""
+    options = [
+        {
+            "value": entry.entry_id,
+            "label": f"{entry.title or entry.domain} ({entry.domain})",
+        }
+        for entry in hass.config_entries.async_entries()
+        if eligible(entry)
+    ]
+    options.sort(key=lambda option: option["label"].casefold())
+    counts = Counter(option["label"] for option in options)
+    for option in options:
+        if counts[option["label"]] > 1:
+            option["label"] += f" - {option['value'][-8:]}"
+    return options
+
+
 def failing(entry: ConfigEntry) -> bool:
     return entry.state in _FAILURES and eligible(entry)
 
@@ -65,8 +84,11 @@ PACK = AutomaticPack(
     state_based=False,
     applies=lambda *_: False,
     evaluate=lambda *_: None,
-    config_fields=tuple(
-        PackConfigField(field, "number", field, seconds, 0, MAX_DELAY, 1, "s")
-        for field, seconds in _FAILURES.values()
+    config_fields=(
+        *(
+            PackConfigField(field, "number", field, seconds, 0, MAX_DELAY, 1, "s")
+            for field, seconds in _FAILURES.values()
+        ),
+        PackConfigField("excluded_entries", "config_entries", "excluded_entries", []),
     ),
 )
