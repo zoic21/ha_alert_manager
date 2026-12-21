@@ -159,7 +159,8 @@
           "label": "Maximum age (0 for automatic)"
         },
         "backup_check_offsite": {
-          "label": "Warn if all destinations are local"
+          "label": "Alert me if no external backup is configured",
+          "help": "This alert appears when only the Home Assistant drive is selected, with no NAS or cloud storage."
         },
         "restart_delay": {
           "label": "Wait before reporting a required restart"

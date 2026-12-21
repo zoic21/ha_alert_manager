@@ -10,6 +10,8 @@ const exclusionField = (field) => field.id === "entity_overrides" && field.field
   && field.fields[0].id === "enabled" && field.fields[0].options?.length === 1 && field.fields[0].options[0] === false;
 const exclusionOnly = (pack) => (pack.config_fields ?? []).some(exclusionField);
 const settingFields = (pack) => (pack.config_fields ?? []).filter((field) => ["number", "boolean", "text", "select", "config_entries"].includes(field.type));
+// Sparse overrides also need the third choice, "inherit".
+const usesPackSwitch = (field, sparse) => field.type === "boolean" && (!sparse || field.id === "enabled");
 const sourceField = (pack) => (pack.config_fields ?? []).find((field) => field.id === "source_packs");
 const exceptionCount = (settings) => EXCEPTION_FIELDS.reduce((count, key) => count + (settings?.[key]?.length ?? 0), 0);
 const totalExceptions = (settings) => exceptionCount(settings) + Object.values(settings?.source_packs ?? {}).reduce((count, source) => count + exceptionCount(source), 0);
@@ -105,9 +107,15 @@ function renderSetting(field, value, id, attributes, t, sparse = false, disabled
   if (disabled) attributes = { ...attributes, disabled: "" };
   const label = t(`automatic.fields.${field.translation_key}.label`);
   const attrs = Object.entries(attributes).map(([key, value]) => `${key}="${esc(value)}"`).join(" ");
-  if (field.id === "enabled" && attributes["data-pack-setting"]) {
-    const label = t("automatic.monitor_target");
-    return `<ha-switch id="${id}" ${attrs} aria-label="${esc(label)}" title="${esc(label)}" ${value !== false ? "checked" : ""}></ha-switch>`;
+  if (usesPackSwitch(field, sparse)) {
+    if (field.id === "enabled" && attributes["data-pack-setting"]) {
+      const target = esc(t("automatic.monitor_target"));
+      return `<ha-switch id="${id}" ${attrs} aria-label="${target}" title="${target}" ${value !== false ? "checked" : ""}></ha-switch>`;
+    }
+    const help = field.translation_key === "backup_check_offsite" ? t("automatic.fields.backup_check_offsite.help") : "";
+    return `<ha-switch id="${id}" ${attrs} ${(value ?? field.default) ? "checked" : ""}>
+      <span class="field"><span class="field-label">${esc(label)}</span>${help ? `<small>${esc(help)}</small>` : ""}</span>
+    </ha-switch>`;
   }
   const control = ["boolean", "select", "config_entries"].includes(field.type)
     ? `<ha-selector id="${id}" ${attrs} aria-label="${esc(label)}"></ha-selector>`
@@ -179,6 +187,8 @@ export function renderAutomaticConfigurationDrawer(context) {
   const scope = scopeFor(settings, sourceId);
   const exceptions = exceptionFields(pack, availablePacks, sourceId);
   const fields = [...(pack.uses_delay === false ? [] : [{ id: "delay", type: "number", translation_key: "trigger_delay", unit: "s", minimum: 0 }]), ...settingFields(pack)];
+  // Keep the side-by-side inputs together before the full-width switches.
+  if (!sourceId) fields.sort((a, b) => Number(a.type === "boolean") - Number(b.type === "boolean"));
   const title = t(`packs.${pack.translation_key || pack.id}.name`);
   const content = `<div class="fields configuration-drawer-fields automatic-configuration-fields">
     ${!exceptions.length || exclusionOnly(pack) ? "" : `<ha-expansion-panel left-chevron class="field full automatic-exceptions-help" header="${esc(t("automatic.exceptions_help"))}"><small>${esc(t("automatic.inheritance_help"))}</small></ha-expansion-panel>`}
@@ -277,13 +287,13 @@ function hydratePackChoice(panel, id, field, values, sparse) {
     });
     return;
   }
-  if (field.id === "enabled") {
+  if (usesPackSwitch(field, sparse)) {
     const control = panel.shadowRoot.querySelector(`#${id}`);
     if (control) control.onchange = () => {
       if (control.disabled || control.hasAttribute?.("disabled")) return;
       captureAutomaticMapValues.call(panel);
-      values.enabled = control.checked;
-      refreshAutomaticConfigurationDrawer.call(panel);
+      values[field.id] = control.checked;
+      if (field.id === "enabled") refreshAutomaticConfigurationDrawer.call(panel);
     };
     return;
   }

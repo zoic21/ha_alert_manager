@@ -66,7 +66,7 @@ Enable **Home Assistant backups** to monitor automatic backups, including those 
 
 - One alert covers creation failures, missing folders or apps, failed transfers to a destination such as a NAS, and overdue backups. A failure reported in Repairs takes priority over age.
 - **Maximum age** (`max_age` in seconds) defaults to `0` for automatic timing. The limit is 48 hours for a daily schedule and 8 days otherwise. Set a longer limit for less frequent backups. The age check needs a configured destination and a successful automatic backup timestamp from Home Assistant.
-- **Warn if all destinations are local** (`check_offsite`, off by default) raises a separate alert when all configured destinations are local. It checks the destination list. It does not verify that a remote copy is readable.
+- **Alert me if no external backup is configured** (`check_offsite`, off by default) raises a separate alert when only the Home Assistant drive is selected. Adding a NAS or cloud destination prevents this alert. This check uses the configured destinations and cannot verify that a remote copy is readable. Transfer failures are reported separately.
 
 The checks run at startup, on backup and destination events, and at the age deadline. If Home Assistant emits no event after editing only the backup schedule or destinations, the new settings take effect on the next evaluation. Administrators can open **Backups** from an alert.
 

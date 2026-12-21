@@ -159,7 +159,8 @@
           "label": "Âge maximal (0 pour automatique)"
         },
         "backup_check_offsite": {
-          "label": "Alerter si toutes les destinations sont locales"
+          "label": "Alerter en l’absence de copie externe",
+          "help": "L’alerte apparaît si seul le disque de Home Assistant est choisi, sans NAS ni cloud."
         },
         "restart_delay": {
           "label": "Délai avant de signaler un redémarrage requis"
