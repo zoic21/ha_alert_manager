@@ -201,8 +201,8 @@ class _AnalysisMixin:
             labels=rule.label_ids,
             message=self._render_rule_message(rule, state, value),
             source=rule.source,
-            operator=rule.operator if rule.source == "period" else None,
-            comparison_value=rule.value if rule.source == "period" else None,
+            operator=rule.operator if rule.has_comparison else None,
+            comparison_value=rule.value if rule.has_comparison else None,
         )
         details.unit = unit or None
         return details

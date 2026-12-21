@@ -493,6 +493,13 @@ def merge_rule_update(
 ) -> dict[str, Any]:
     """Retain partial updates and drop incompatible settings on source changes."""
     merged = {**existing, **changes}
+    # A full anomaly draft without a threshold clears any previous comparison.
+    if changes.get("source") == "anomaly" and (
+        "analysis" in changes or existing.get("source") != "anomaly"
+    ):
+        for key in ("operator", "value"):
+            if key not in changes:
+                merged.pop(key, None)
     if (
         "source" in changes
         and "analysis" not in changes

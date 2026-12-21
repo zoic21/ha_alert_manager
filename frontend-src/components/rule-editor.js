@@ -4,7 +4,7 @@ import { durationFieldValue, hydrateDurationFields } from "./duration-field.js";
 import { TRANSITION_RULE_SOURCES, ATTRIBUTE_RULE_SOURCES, CUSTOM_RULE_EXCLUDED_ENTITY_IDS, MAX_DURATION_SECONDS, MDI_CLOSE, MDI_DOTS_VERTICAL, MDI_PLUS, RANGE_RULE_OPERATORS, TEXT_RULE_OPERATORS, VARIATION_RULE_OPERATORS, VARIATION_RULE_SOURCES } from "../utils/constants.js";
 import { integrationEntityId } from "../utils/integration-entities.js";
 import { esc } from "../utils/escaping.js";
-import { durationText, isAnalysisSource, newRuleDefaults, normalizeRuleTarget, ruleToYaml, supportsEvaluationInterval } from "../utils/formatting.js";
+import { comparisonFreeRule, durationText, isAnalysisSource, newRuleDefaults, normalizeRuleTarget, ruleToYaml, supportsEvaluationInterval } from "../utils/formatting.js";
 import { hydrateConfigurationSorting, renderSideDrawer, renderConfigurationRemove, renderDrawerResizeHandle, replaceBottomSheetContent } from "./configuration-drawer.js";
 import { confirmDiscard } from "./confirmation-dialog.js";
 
@@ -64,7 +64,7 @@ export function captureRuleDraftFromForm(form, currentRule = {}, selectorValues 
         : raw === "" ? null : Number(raw);
     };
     const source = value("source") ?? currentRule.source ?? "value";
-    const comparisonFree = ["jinja", "unchanged", "anomaly"].includes(source);
+    const comparisonFree = comparisonFreeRule(source, currentRule.operator);
     const selectedOperator = value("operator") ?? currentRule.operator ?? "equals";
     const operator = comparisonFree ? "equals" : selectedOperator;
     const valueInputs = Array.from(form.querySelectorAll?.("[data-rule-value-index]") ?? []);
@@ -112,7 +112,7 @@ export function captureRuleDraftFromForm(form, currentRule = {}, selectorValues 
       resolve_mode: value("resolve_mode") ?? currentRule.resolve_mode ?? "duration",
       resolve_condition: captureResolutionCondition(form, currentRule.resolve_condition),
       duration: Number(value("duration") ?? currentRule.duration ?? 900),
-      evaluation_interval: Number(value(source === "period" ? "rule-analysis-step" : "evaluation_interval") ?? currentRule.evaluation_interval ?? 0),
+      evaluation_interval: Number(value(isAnalysisSource(source) ? "rule-analysis-step" : "evaluation_interval") ?? currentRule.evaluation_interval ?? 0),
       message: String(selectorValues.message || currentRule.message || ""),
       update_message_when_active: Boolean(
         form.querySelector?.("#rule-update-message-when-active")?.checked
@@ -172,7 +172,7 @@ function preserveSequenceValue(previous, captured) {
 
 export function serializeRuleDraft(draft) {
     const source = draft.source;
-    const comparisonFree = ["jinja", "unchanged", "anomaly"].includes(source);
+    const comparisonFree = comparisonFreeRule(source, draft.operator);
     const operator = comparisonFree ? "equals" : draft.operator;
     const comparisonValue = comparisonFree || operator === "unchanged"
       ? ""
@@ -190,8 +190,7 @@ export function serializeRuleDraft(draft) {
       attribute: ATTRIBUTE_RULE_SOURCES.has(source)
         ? String(draft.attribute ?? "").trim() || null
         : null,
-      operator,
-      value: comparisonValue,
+      ...(source === "anomaly" && comparisonFree ? {} : { operator, value: comparisonValue }),
       ...(TRANSITION_RULE_SOURCES.has(source) ? { from_value: draft.from_value, to_value: draft.to_value, auto_resolve: Number(draft.auto_resolve ?? 1), resolve_mode: draft.resolve_mode ?? "duration" } : {}),
       ...(source === "value_sequence" ? {
         steps: (draft.steps ?? []).map(({ _expanded, ...step }) => ({ ...step, value: Array.isArray(step.value) ? [...step.value] : step.value })),
@@ -203,7 +202,7 @@ export function serializeRuleDraft(draft) {
         ? { resolve_condition: { ...draft.resolve_condition } } : {}),
       ...(isAnalysisSource(source) ? { analysis: historySettings(draft) } : {}),
       duration: source === "value_sequence" || isAnalysisSource(source) ? 0 : Number(draft.duration),
-      evaluation_interval: supportsEvaluationInterval(source) ? Number(draft.evaluation_interval ?? 0) : 0,
+      evaluation_interval: supportsEvaluationInterval(source, draft.analysis) ? Number(draft.evaluation_interval ?? 0) : 0,
       message: String(draft.message ?? "").trim() || null,
       update_message_when_active: Boolean(draft.update_message_when_active),
       condition_template: source === "value_sequence" || isAnalysisSource(source) ? null : String(draft.condition_template ?? "").trim() || null,
@@ -710,7 +709,7 @@ export function renderRuleConditionSection(context) {
     const unchanged = ruleConditionType(rule) === "unchanged";
     const transition = TRANSITION_RULE_SOURCES.has(rule.source);
     const sequence = rule.source === "value_sequence";
-    const comparisonFree = jinjaOnly || unchanged || transition || sequence || rule.source === "anomaly";
+    const comparisonFree = unchanged || transition || sequence || comparisonFreeRule(rule.source, rule.operator);
     const historical = isAnalysisSource(rule.source);
     const requiredTemplate = jinjaOnly || variation;
     const templateKey = jinjaOnly ? "rules.condition_template_only" : variation ? "rules.condition_template_variation" : "rules.condition_template";
@@ -756,7 +755,7 @@ export function renderRuleValues({ rule, t, unit = "", inset = false }) {
       const range = RANGE_RULE_OPERATORS.has(rule.operator);
       const values = ruleValueList(rule.value);
       return (range ? ["lower-bound", "upper-bound"] : ["value"]).map((name, index) => {
-        const label = esc(t(rule.source === "period" && !range ? "rules.analysis.threshold" : `rules.${name.replace("-", "_")}`));
+        const label = esc(t(isAnalysisSource(rule.source) && !range ? "rules.analysis.threshold" : `rules.${name.replace("-", "_")}`));
         return `<div class="field${!range && !inset ? " full" : ""}">
           ${inset ? "" : `<span class="field-label">${label}</span>`}
           <ha-input data-field="${name}" ${range ? "" : 'name="value"'} type="number" step="any" value="${esc(values[index] ?? "")}" required aria-label="${label}" ${inset ? `inset-label label="${label}" without-spin-buttons` : ""}>${inset ? `<span slot="end" ${isAnalysisSource(rule.source) ? "" : "data-comparison-unit"}>${esc(unit)}</span>` : ""}</ha-input>
@@ -1143,7 +1142,7 @@ export function hydrateRuleEditorControls() {
     closeLabel: this._t("rules.aria_close"),
     sourceOptions: ruleSourceOptions((key) => this._t(key)),
     operatorOptions: [
-      ...(variation || this._editingRule.source === "period" ? [] : TEXT_RULE_OPERATORS),
+      ...(variation || isAnalysisSource(this._editingRule.source) ? [] : TEXT_RULE_OPERATORS),
       ...VARIATION_RULE_OPERATORS,
     ].map((value) => ({ value, label: this._t(`operators.${value}`) })),
     attributeOptions: this._ruleAttributeOptions(),
@@ -1187,20 +1186,30 @@ export function hydrateRuleEditorControls() {
       }
       const wasHistorical = isAnalysisSource(previousSource);
       const historical = isAnalysisSource(value);
-      if (wasHistorical || historical) this._editingRule.evaluation_interval = 0;
+      if (wasHistorical && !historical) this._editingRule.evaluation_interval = 0;
       if (historical) {
-        // Keep compatible settings when switching between historical modes.
-        const { entity_ids: ids, analysis } = this._editingRule;
-        const measurements = ids?.length && ids.every((id) =>
-          this._hass?.states?.[id]?.attributes?.state_class === "measurement");
-        this._editingRule.analysis = historySettings({
-          source: value,
-          analysis: wasHistorical ? analysis : { metric: measurements ? "mean" : "change" },
-        });
-        this._editingRule.duration = 0;
-        this._editingRule.operator = "above";
-        this._editingRule.value = "";
-        this._editingRule.condition_template = "";
+        const rule = this._editingRule;
+        if (!wasHistorical) {
+          const ids = rule.entity_ids;
+          const measurements = ids?.length && ids.every((id) =>
+            this._hass?.states?.[id]?.attributes?.state_class === "measurement");
+          rule.analysis = { metric: measurements ? "mean" : "change" };
+          rule.evaluation_interval = 0;
+        } else if (value === "anomaly" && rule.evaluation_interval > 0
+          && rule.evaluation_interval < rule.analysis.window && rule.analysis.window < 86400) {
+          // A rolling baseline must use the same local time on earlier days.
+          rule.analysis.reference_mode = "time_slot";
+        }
+        const hasThreshold = wasHistorical && VARIATION_RULE_OPERATORS.has(rule.operator)
+          && [rule.value].flat().some((item) => String(item ?? "").trim());
+        if (!hasThreshold) {
+          rule.operator = value === "period" ? "above" : "equals";
+          rule.value = "";
+        }
+        rule.analysis = historySettings(rule);
+        if (!supportsEvaluationInterval(value, rule.analysis)) rule.evaluation_interval = 0;
+        rule.duration = 0;
+        rule.condition_template = "";
       }
       if (value === "value_sequence" && (this._editingRule.steps?.length ?? 0) < 2) {
         this._editingRule.steps = [newSequenceStep(), newSequenceStep()];

@@ -183,7 +183,7 @@ def rule_to_yaml_data(
         result["analysis"] = data.get("analysis")
     if result["source"] in ATTRIBUTE_SOURCES:
         result["attribute"] = data.get("attribute")
-    if result["source"] not in ("jinja", "unchanged", "anomaly", *TRANSITION_SOURCES):
+    if source not in ("jinja", "unchanged", *TRANSITION_SOURCES) and "operator" in data:
         result["operator"] = data.get("operator")
         if result["operator"] != "unchanged":
             result["value"] = data.get("value")

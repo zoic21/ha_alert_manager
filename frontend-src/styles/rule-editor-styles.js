@@ -383,7 +383,7 @@ export const ruleEditorStyles = `
     grid-template-columns: repeat(2, minmax(0, 1fr));
     align-items: start;
   }
-  .analysis-settings > .field:last-child:nth-child(odd), .analysis-measure > .analysis-target, .analysis-grid > .full { grid-column: 1 / -1; }
+  .analysis-detection > .analysis-reference_mode, .analysis-settings > .field:last-child:nth-child(odd), .analysis-measure > .analysis-target, .analysis-grid > .full { grid-column: 1 / -1; }
   .analysis-detection, .analysis-settings { margin-top: 12px; }
   .analysis-advanced .analysis-three { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.17fr); margin-top: 6px; }
   .analysis-advanced {

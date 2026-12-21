@@ -14,7 +14,7 @@ For example, **Current value** can alert when a fridge stays above 9.5 °C for 4
 
 Expand the rule name to edit its name, entities or labels. **Advanced settings** holds optional fields such as the attribute, additional Jinja condition and minimum evaluation interval. Historical rules keep their message under **Message and options**. Changes to the switch in the editor take effect when you save.
 
-For period analysis and unusual behavior, choose the measurement and window first. Expand **Advanced settings** to adjust the check interval and confirmations for period analysis or to select a matching time slot when available. Select **Custom** sensitivity to edit the minimum gaps and spread multiplier under **Advanced settings**. The collapsed row keeps all three values visible. Choose a history range and select **Simulate** to see results directly below the controls. The range is only used for the simulation.
+For period analysis and unusual behavior, choose the measurement and window first. Use **Period analysis** for a fixed threshold. Use **Unusual behavior** to compare with past measurements, optionally requiring a fixed threshold as well. Choose the comparison directly below the window for periods shorter than 24 hours. Select **Custom** sensitivity to edit the minimum gaps and spread multiplier under **Advanced settings**. The collapsed row keeps all three values visible. Choose a history range and select **Simulate** to see results directly below the controls. The range is only used for the simulation.
 
 Each selected entity is evaluated independently and has its own alert. A configuration supports up to **500 rules**, with **50 entities per rule**. Rules can be enabled, disabled, duplicated and edited without writing an automation.
 
@@ -76,7 +76,7 @@ attribute comparisons omit the unit.
 | --- | --- | --- |
 | Current value | `value` | Compare the state or an attribute with an expected value, threshold or range. |
 | Period analysis | `period` | Compare an aggregate over a completed window with a threshold or range. |
-| Unusual behavior | `anomaly` | Detect sustained deviations from earlier measurements. |
+| Unusual behavior | `anomaly` | Compare with previous periods or the same hours on earlier days. Optionally require a threshold too. |
 | Variation | `value_variation` | Measure a numeric change from a baseline recorded when a Jinja condition becomes true. |
 | Sequence | `value_sequence` | Recognize 2–20 ordered conditions on the same state or attribute before creating an alert. |
 | Transition | `value_transition` | Observe a specific `from_value` → `to_value` change and resolve the resulting alert after a duration, when the arrival value is left, or when a value condition matches. |
@@ -126,7 +126,7 @@ analysis:
   parts: 4
 ```
 
-**Unusual behavior** compares non-overlapping windows with the previous 7–90 periods (default 30). At least seven complete reference values are needed. The reference excludes the current window and the entire confirmation sequence. A daily rule with two confirmations can therefore first trigger after nine complete days. By default, short windows compare adjacent periods.
+By default, **Unusual behavior** compares non-overlapping windows with the previous 7–90 periods (default 30). At least seven complete reference values are needed. The reference excludes the current window and the entire confirmation sequence. A daily rule with two confirmations can therefore first trigger after nine complete days. By default, short windows compare adjacent periods.
 
 The normal range is centred on the median. Its half-width is the largest of the absolute floor, the percentage of the absolute median, and a multiplier times 1.4826 times the median absolute deviation. High, normal and low sensitivity use 10% and 2, 20% and 3, or 35% and 4 respectively. Choose custom sensitivity for an absolute floor, especially near zero. All confirmations must fall outside the range on the same permitted side. In this mode an open alert keeps its original reference until a valid reading no longer matches.
 
@@ -147,12 +147,17 @@ analysis:
 
 Missing or incomplete windows cannot open or clear an alert. Check the entity's Recorder inclusion, statistics support and retention if the preview shows gaps. Very busy raw histories are split into bounded reads. If Recorder still truncates a response, reduce the preview range or use a statistical measurement. Monitoring checks the most recent closed window on startup or resume. It does not send missed historical notifications.
 
+#### Require a threshold as well
+
+In **Unusual behavior → Advanced settings**, turn on **Also require a threshold** to add a numeric comparison. Every confirmation must satisfy both the selected direction of the anomaly and the comparison. For example, a normal evening peak above your limit will not trigger a high-usage alert. A statistically unusual but tiny increase below your limit will not trigger it either.
+
+In YAML, set `operator` and `value` together at the top level, or omit both to use the anomaly alone. If you omit `analysis.direction`, `above` defaults to `up`, `below` to `down` and other cases to `both`. A meter can also require positive consumption in each subdivision, with or without a threshold.
+
 #### Compare the same time of day
 
-In either historical operation, choose a window shorter than 24 hours and select **Comparison → Same time of day**. A check covering 19:10–21:10 uses that exact interval on previous days in Home Assistant's local time zone. The analysis window sets the slot length. With a rolling interval of ten minutes, the next check learns from 19:20–21:20. The five-minute Recorder delay does not shift these times.
+In **Unusual behavior**, choose a window shorter than 24 hours and select **Comparison → Same time of day**. A check covering 19:10–21:10 uses that exact interval on previous days in Home Assistant's local time zone. The analysis window sets the slot length. With a rolling interval of ten minutes, the next check learns from 19:20–21:20. The five-minute Recorder delay does not shift these times.
 
-- **Period analysis** still requires the threshold, any meter subdivisions and all confirmations. An above rule also needs an unusually high value for that slot. A below rule needs an unusually low value. Range comparisons accept either direction outside the learned band.
-- **Unusual behavior** retains its direction and sensitivity and learns each slot independently. Choose **Previous periods** to restore the usual adjacent-window comparison.
+- Choose **Previous periods** for adjacent, non-overlapping windows. Only **Same time of day** allows a shorter calculation interval in an anomaly rule.
 - Set **Reference days** to 7–90. At least seven complete observations of each slot are needed. All days of the week contribute. A repeated hour counts at most once per date, and a missing hour or a window crossing a clock change is skipped.
 - Each consecutive check uses its own slot. No part of the confirmation sequence contributes to its baseline. During an open alert, each new slot uses observations from before that sequence, including after a restart.
 
@@ -161,7 +166,7 @@ This example requires a consumption above 5.9 litres over two hours on a meter i
 ```yaml
 name: Unusual sustained water use
 entity_ids: [sensor.water_meter]
-source: period
+source: anomaly
 operator: above
 value: 0.0059
 evaluation_interval: 600
@@ -171,11 +176,12 @@ analysis:
   parts: 4
   confirmations: 11
   reference_mode: time_slot
+  direction: up
   reference_periods: 14
   sensitivity: normal
 ```
 
-In YAML, omit `reference_mode` to keep the default behavior. For a threshold-only rule, also omit the reference and sensitivity settings. **Simulate** shows the slot, the number of comparable days and the learned range for the latest window and each activation. A seven-day replay needs at least seven usable days *before* the first check to cover the full replay, plus any confirmation and measurement lookback. With shorter retention, early checks may still be learning. This is especially relevant to rolling meters that need five-minute statistics.
+Use `source: anomaly` with `analysis.reference_mode: time_slot` for this comparison. With `source: period`, omit all reference, direction and sensitivity fields. **Simulate** shows the slot, the number of comparable days and the learned range for the latest window and each activation. A seven-day replay needs at least seven usable days *before* the first check to cover the full replay, plus any confirmation and measurement lookback. With shorter retention, early checks may still be learning. This is especially relevant to rolling meters that need five-minute statistics.
 
 ### Variations
 

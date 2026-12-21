@@ -1,5 +1,5 @@
 import { RANGE_RULE_OPERATORS, TEXT_RULE_OPERATORS, TRANSITION_RULE_SOURCES, VARIATION_RULE_SOURCES } from "../utils/constants.js";
-import { durationText, isAnalysisSource } from "../utils/formatting.js";
+import { comparisonFreeRule, durationText, isAnalysisSource } from "../utils/formatting.js";
 import { esc } from "../utils/escaping.js";
 import { historySettings, analysisUnit } from "./history-rule.js";
 
@@ -25,7 +25,8 @@ function historyPreview(rule, unit, tr, duration, format) {
   const state = String(config.target_state ?? "").trim();
   if (config.target_state !== undefined && !state) return [];
   const subject = tr(config.metric, { state });
-  const condition = rule.source === "anomaly"
+  const hasThreshold = !comparisonFreeRule(rule.source, rule.operator);
+  const condition = !hasThreshold
     ? tr(config.direction, { subject })
     : previewComparison(rule, subject, analysisUnit(config, unit), tr, format);
   const count = config.confirmations;
@@ -40,7 +41,8 @@ function historyPreview(rule, unit, tr, duration, format) {
   details.push(daily ? tr("midnight") : step && step < config.window
     ? tr("rolling", { duration: duration(step) }) : tr("settle"));
   return [
-    slot && rule.source === "period" ? tr("also_unusual", { condition }) : condition,
+    config.direction && hasThreshold
+      ? tr(`also_${config.direction}`, { condition }) : condition,
     tr(count === 1 ? "once" : daily ? "consecutive_days" : "checks", { count }),
     details,
   ];

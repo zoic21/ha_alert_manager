@@ -87,6 +87,12 @@ def test_yaml_and_storage_round_trip(data):
         payload(anomaly=True, sensitivity="high", min_percent=0),
         {**payload(), "duration": 10},
         {**payload(), "operator": "equals"},
+        {**payload(anomaly=True), "operator": "above"},
+        {**payload(anomaly=True), "value": 0},
+        {**payload(anomaly=True), "operator": "above", "value": "NaN"},
+        {**payload(anomaly=True), "operator": "equals", "value": 1},
+        {**payload(anomaly=True), "operator": "outside", "value": [7, 6]},
+        {**payload(anomaly=True), "operator": "unchanged"},
         {**payload(), "attribute": "power"},
         {**payload(), "condition_template": "{{true}}"},
         {**payload(), "evaluation_interval": 7200},
@@ -662,3 +668,34 @@ def test_slot_reference_restored_and_preview_cannot_change_active_rule(
     assert restored.records[key].details.condition_params["slot_cutoff"] == cutoff
     assert restored._analysis_due == due
     assert len(calls) == 3
+
+
+def test_toggle_threshold_on_existing_anomaly_in_yaml_and_live_monitoring(
+    hass, entry, recorder
+):
+    manager = AlertManager(hass, entry)
+    calls, values = recorder
+    values[:] = [10] * 8 + [20]
+
+    async def scenario():
+        await manager.async_setup()
+        data = payload(anomaly=True, confirmations=1, reference_periods=7)
+        rule = await manager.async_create_rule(
+            {**data, "operator": "above", "value": 25}
+        )
+        key = f"rule:{rule['id']}:{ID}"
+        await tick(manager, hass)
+        assert calls and key not in manager.records
+        updated = await manager.async_update_rule(rule["id"], {"value": 15})
+        assert updated["operator"] == "above"
+        await tick(manager, hass)
+        assert manager.records[key].details.comparison_value == 15
+        plain = await manager.async_update_rule_yaml(
+            rule["id"], dump_rule_yaml(Rule.create(data))
+        )
+        assert "operator" not in plain and "value" not in plain
+        await tick(manager, hass)
+        assert manager.records[key].details.operator is None
+        assert manager.records[key].details.comparison_value is None
+
+    asyncio.run(scenario())

@@ -58,30 +58,36 @@ def validate_analysis(rule: Rule) -> None:
         config.setdefault("confirmations", 2 if rule.source == "anomaly" else 1), 1, 12
     ):
         raise ValueError("Invalid history confirmations")
+    anomaly = rule.source == "anomaly"
     slot = config.get("reference_mode") == "time_slot"
     if "reference_mode" in config:
-        if not slot or window == DAY:
+        if not anomaly or not slot or window == DAY:
             raise ValueError("Invalid history reference mode")
         allowed.add("reference_mode")
-    if rule.source == "period":
-        if rule.operator not in ("above", "below", "between", "outside"):
-            raise ValueError("Invalid history comparison")
-        if rule.evaluation_interval and (
-            rule.evaluation_interval not in WINDOWS or window % rule.evaluation_interval
-        ):
-            raise ValueError("Invalid history interval")
-        if metric == "change":
-            allowed.add("parts")
-            parts = config.get("parts", 1)
-            if not _integer(parts, 1, 12) or window % (300 * parts):
-                raise ValueError("Invalid history parts")
-    else:
-        if rule.evaluation_interval:
-            raise ValueError("Invalid history interval")
+    if rule.has_comparison and rule.operator not in (
+        "above",
+        "below",
+        "between",
+        "outside",
+    ):
+        raise ValueError("Invalid history comparison")
+    # Adjacent-period baselines must never overlap the window under test.
+    if rule.evaluation_interval and (
+        (anomaly and not slot)
+        or rule.evaluation_interval not in WINDOWS
+        or window % rule.evaluation_interval
+    ):
+        raise ValueError("Invalid history interval")
+    if metric == "change":
+        allowed.add("parts")
+        parts = config.get("parts", 1)
+        if not _integer(parts, 1, 12) or window % (300 * parts):
+            raise ValueError("Invalid history parts")
+    if anomaly:
         allowed.add("direction")
-        if config.setdefault("direction", "both") not in ("both", "up", "down"):
+        direction = {"above": "up", "below": "down"}.get(rule.operator, "both")
+        if config.setdefault("direction", direction) not in ("both", "up", "down"):
             raise ValueError("Invalid anomaly settings")
-    if slot or rule.source == "anomaly":
         allowed.update({"reference_periods", "sensitivity"})
         sensitivity = config.setdefault("sensitivity", "normal")
         if not _integer(
@@ -411,9 +417,7 @@ def analyze(
         values = _measurements(config, plan, rows, uneven)
     confirm = config["confirmations"]
     reference = config.get("reference_periods", 0)
-    direction = config.get(
-        "direction", {"above": "up", "below": "down"}.get(rule.operator, "both")
-    )
+    direction = config.get("direction", "both")
     episodes: deque[Row] = deque(maxlen=100)
     episode_count = 0
     valid = learning = missing = 0
@@ -443,8 +447,8 @@ def analyze(
             learning += 1
         else:
             valid += 1
-            match = rule.source == "anomaly" or all(
-                j not in uneven and rule.matches(values[j]) for j in checks
+            match = (not uneven or uneven.isdisjoint(checks)) and (
+                not rule.has_comparison or all(rule.matches(values[j]) for j in checks)
             )
             if match and reference:
                 sides = [

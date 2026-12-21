@@ -653,8 +653,14 @@ function isAnalysisSource(source) {
   return source === "period" || source === "anomaly";
 }
 
-function supportsEvaluationInterval(source) {
-  return !TRANSITION_RULE_SOURCES.has(source) && source !== "value_sequence" && source !== "anomaly";
+function comparisonFreeRule(source, operator) {
+  return source === "jinja" || source === "unchanged"
+    || (source === "anomaly" && !VARIATION_RULE_OPERATORS.has(operator));
+}
+
+function supportsEvaluationInterval(source, analysis) {
+  if (source === "anomaly") return analysis?.reference_mode === "time_slot";
+  return !TRANSITION_RULE_SOURCES.has(source) && source !== "value_sequence";
 }
 
 const ruleToYaml = (rule) => {
@@ -671,7 +677,7 @@ const ruleToYaml = (rule) => {
   if (ATTRIBUTE_RULE_SOURCES.has(source)) {
     lines.push(`attribute: ${yamlValue(rule.attribute)}`);
   }
-  if (!["jinja", "unchanged", "anomaly"].includes(source) && !TRANSITION_RULE_SOURCES.has(source) && source !== "value_sequence") {
+  if (!comparisonFreeRule(source, rule.operator) && !TRANSITION_RULE_SOURCES.has(source) && source !== "value_sequence") {
     lines.push(`operator: ${yamlValue(rule.operator)}`);
     if (rule.operator !== "unchanged") {
       lines.push(Array.isArray(rule.value)
@@ -708,7 +714,7 @@ const ruleToYaml = (rule) => {
   }
   lines.push(
     `duration: ${yamlValue(source === "value_sequence" || isAnalysisSource(source) ? 0 : rule.duration)}`,
-    ...(supportsEvaluationInterval(source) ? [`evaluation_interval: ${yamlValue(rule.evaluation_interval ?? 0)}`] : []),
+    ...(supportsEvaluationInterval(source, rule.analysis) ? [`evaluation_interval: ${yamlValue(rule.evaluation_interval ?? 0)}`] : []),
     `message: ${yamlValue(rule.message)}`,
     `update_message_when_active: ${yamlValue(rule.update_message_when_active ?? false)}`,
     `condition_template: ${yamlValue(source === "value_sequence" || isAnalysisSource(source) ? null : rule.condition_template)}`,
@@ -4832,9 +4838,10 @@ function historySettings(rule, read = () => undefined) {
     confirmations: Number(get("confirmations", anomaly ? 2 : 1)),
   };
   if (["count", "duration"].includes(metric)) config.target_state = get("target_state", "on");
-  if (config.window < 86400 && get("reference_mode") === "time_slot") config.reference_mode = "time_slot";
-  if (anomaly) config.direction = get("direction", "both");
-  if (anomaly || config.reference_mode) {
+  if (anomaly) {
+    if (config.window < 86400 && get("reference_mode") === "time_slot") config.reference_mode = "time_slot";
+    const direction = rule.operator === "above" ? "up" : rule.operator === "below" ? "down" : "both";
+    config.direction = get("direction", direction);
     config.sensitivity = get("sensitivity", "normal");
     config.reference_periods = Number(get("reference_periods", config.reference_mode ? 14 : 30));
     if (config.sensitivity === "custom") {
@@ -4843,7 +4850,7 @@ function historySettings(rule, read = () => undefined) {
       config.deviations = Number(get("deviations", 3));
     }
   }
-  if (!anomaly && metric === "change") {
+  if (metric === "change") {
     config.parts = Number(get("parts", 1));
   }
   return config;
@@ -4851,20 +4858,19 @@ function historySettings(rule, read = () => undefined) {
 
 function analysisControls(rule, settings) {
   const controls = { metric: historyMetrics, window: historyWindows };
-  if (rule.source === "period") {
+  if (supportsEvaluationInterval(rule.source, settings)) {
     // A stored interval equal to the window also means "end of period".
     const aligned = rule.evaluation_interval === settings.window ? settings.window : 0;
     controls.step = [aligned, ...historyWindows.filter((s) => s < settings.window && settings.window % s === 0)];
-    if (settings.metric === "change") {
-      controls.parts = Array.from({ length: 12 }, (_, i) => i + 1).filter((n) => settings.window % (300 * n) === 0);
-    }
-  } else {
+  }
+  if (settings.metric === "change") {
+    controls.parts = Array.from({ length: 12 }, (_, i) => i + 1).filter((n) => settings.window % (300 * n) === 0);
+  }
+  if (rule.source === "anomaly") {
+    if (settings.window < 86400) controls.reference_mode = ["previous", "time_slot"];
     controls.direction = ["both","up","down"];
+    controls.sensitivity = ["high","normal","low","custom"];
   }
-  if (settings.window < 86400) {
-    controls.reference_mode = [rule.source === "period" ? "threshold_only" : "previous", "time_slot"];
-  }
-  if (settings.sensitivity) controls.sensitivity = ["high","normal","low","custom"];
   controls.days = [1,7,30];
   return controls;
 }
@@ -4879,6 +4885,23 @@ function hydrateAnalysis(panel, onPreviewChange) {
   const rule = panel._editingRule;
   const settings = historySettings(rule);
   const t = (id, args) => panel._t(`rules.analysis.${id}`, args);
+  const threshold = panel.shadowRoot?.querySelector?.("#rule-analysis-threshold");
+  if (threshold) {
+    threshold.checked = !comparisonFreeRule(rule.source, rule.operator);
+    threshold.onchange = async () => {
+      panel._captureRuleDraft();
+      const draft = panel._editingRule;
+      draft.operator = threshold.checked ? (draft.analysis.direction === "down" ? "below" : "above") : "equals";
+      draft.value = "";
+      panel._ruleDirty = true;
+      panel._clearRuleEditorError();
+      panel._clearRuleTestResult();
+      panel._refreshRuleConditionSection({ openAdvanced: true });
+      const next = panel.shadowRoot.querySelector("#rule-analysis-threshold");
+      await next?.updateComplete;
+      if (next?.isConnected) next.focus({ preventScroll: true });
+    };
+  }
   for (const [name, values] of Object.entries(analysisControls(rule, settings))) {
     const current = name === "days" ? rule._historyDays ?? 7 : name === "step" ? rule.evaluation_interval ?? 0 : settings[name] ?? values[0];
     const options = values.map((value) => ({
@@ -4899,6 +4922,7 @@ function hydrateAnalysis(panel, onPreviewChange) {
       }
       if (name === "step") draft.evaluation_interval = Number(value);
       else draft.analysis[name] = typeof values[0] === "number" ? Number(value) : value;
+      if (name === "reference_mode" && value === "previous") draft.evaluation_interval = 0;
       if (name === "window") {
         draft.evaluation_interval = 0;
         delete draft.analysis.parts;
@@ -4944,32 +4968,34 @@ function renderAnalysisFields({ rule, t, renderTextField, renderNumberField, com
   const info = [
     label(`help_${config.metric}`), period && label("period_help"),
     slotted ? label("slot_help") : !period && label("anomaly_help"),
-    slotted && period && label("slot_threshold"), daily && label("slot_daily"),
+    !period && label("threshold_help"), !period && daily && label("slot_daily"),
   ].filter(Boolean).join(" ");
   const confirmation = numeric("confirmations", 1, 12, label(config.confirmations === 1 ? "check_unit" : "checks_unit"), "confirmation", "confirmations");
   const referencePeriods = config.sensitivity
     ? numeric("reference_periods", 7, 90, label(reference), "reference", slotted || daily ? "reference_days" : "reference_periods")
     : "";
   const custom = config.sensitivity === "custom";
-  const advanced = period || custom || !daily ? `
+  const settings = select("step") + (period ? confirmation : "") + select("parts");
+  const advanced = `
     <ha-expansion-panel class="analysis-advanced" ${expanded ? "expanded" : ""}>
       <div slot="header" class="analysis-advanced-title">
         <ha-icon icon="mdi:tune-variant" aria-hidden="true"></ha-icon>
         <span>${esc(label("advanced"))}</span>
         ${custom ? `<small data-analysis-margins>${esc(analysisMargins(config, unit, t))}</small>` : ""}
       </div>
-      ${period || !daily ? `<div class="analysis-grid analysis-settings">
-        ${period ? select("step") + confirmation : ""}
-        ${select("parts")}${select("reference_mode")}
-        ${period && slotted ? referencePeriods + select("sensitivity") : ""}
-      </div>` : ""}
+      ${settings ? `<div class="analysis-grid analysis-settings">${settings}</div>` : ""}
+      ${period ? "" : `<div class="switch-field-row">
+        <span class="field-label">${esc(label("require_threshold"))}</span>
+        <ha-switch id="rule-analysis-threshold" aria-label="${esc(label("require_threshold"))}" ${comparison ? "checked" : ""}></ha-switch>
+      </div>
+      ${comparison ? `<div class="analysis-grid analysis-threshold">${comparison}</div>` : ""}`}
       ${custom ? `<div class="analysis-grid analysis-three">
         ${numeric("min_percent", 0, 10000, "%")}
         ${numeric("min_absolute", 0, 1e12, analysisUnit(config, unit))}
         ${numeric("deviations", 0, 20, "")}
       </div>
       <small>${esc(label("advanced_help"))}</small>` : ""}
-    </ha-expansion-panel>` : "";
+    </ha-expansion-panel>`;
   const help = `<ha-icon-button data-analysis-help aria-label="${esc(label("help"))}" title="${esc(label("help"))}" aria-expanded="false" aria-controls="analysis-help">
     <ha-icon icon="mdi:help-circle-outline"></ha-icon>
   </ha-icon-button>`;
@@ -4979,7 +5005,7 @@ function renderAnalysisFields({ rule, t, renderTextField, renderNumberField, com
       ${config.target_state !== undefined ? renderTextField("rule-analysis-target_state", label("target_state"), config.target_state, true, "name", "analysis-target", true) : ""}
     </div>
     <div class="analysis-grid analysis-detection">
-      ${period ? comparison : select("direction") + select("sensitivity") + referencePeriods + confirmation}
+      ${period ? comparison : select("reference_mode") + select("direction") + select("sensitivity") + referencePeriods + confirmation}
     </div>`;
   return { fields, advanced, help };
 }
@@ -4999,8 +5025,10 @@ function analysisSummary(rule, t) {
   const settings = historySettings(rule);
   const mode = settings.reference_mode ? ` · ${t("rules.analysis.time_slot")}` : "";
   const base = `${t(`rules.analysis.${settings.metric}`)} · ${durationText.call({ _t: t }, settings.window)}${mode}`;
-  if (rule.source === "anomaly") return `${base} · ${t(`rules.analysis.${settings.direction}`)}`;
-  return `${base} · ${t(`operators.${rule.operator}`)} ${[rule.value].flat().join(" / ")}`;
+  const direction = rule.source === "anomaly" ? ` · ${t(`rules.analysis.${settings.direction}`)}` : "";
+  const threshold = comparisonFreeRule(rule.source, rule.operator)
+    ? "" : ` · ${t(`operators.${rule.operator}`)} ${[rule.value].flat().join(" / ")}`;
+  return base + direction + threshold;
 }
 
 function renderAnalysisResult(result, { t, language, timeZone }) {
@@ -5061,7 +5089,8 @@ function historyPreview(rule, unit, tr, duration, format) {
   const state = String(config.target_state ?? "").trim();
   if (config.target_state !== undefined && !state) return [];
   const subject = tr(config.metric, { state });
-  const condition = rule.source === "anomaly"
+  const hasThreshold = !comparisonFreeRule(rule.source, rule.operator);
+  const condition = !hasThreshold
     ? tr(config.direction, { subject })
     : previewComparison(rule, subject, analysisUnit(config, unit), tr, format);
   const count = config.confirmations;
@@ -5076,7 +5105,8 @@ function historyPreview(rule, unit, tr, duration, format) {
   details.push(daily ? tr("midnight") : step && step < config.window
     ? tr("rolling", { duration: duration(step) }) : tr("settle"));
   return [
-    slot && rule.source === "period" ? tr("also_unusual", { condition }) : condition,
+    config.direction && hasThreshold
+      ? tr(`also_${config.direction}`, { condition }) : condition,
     tr(count === 1 ? "once" : daily ? "consecutive_days" : "checks", { count }),
     details,
   ];
@@ -5186,7 +5216,7 @@ function captureRuleDraftFromForm(form, currentRule = {}, selectorValues = {}) {
         : raw === "" ? null : Number(raw);
     };
     const source = value("source") ?? currentRule.source ?? "value";
-    const comparisonFree = ["jinja", "unchanged", "anomaly"].includes(source);
+    const comparisonFree = comparisonFreeRule(source, currentRule.operator);
     const selectedOperator = value("operator") ?? currentRule.operator ?? "equals";
     const operator = comparisonFree ? "equals" : selectedOperator;
     const valueInputs = Array.from(form.querySelectorAll?.("[data-rule-value-index]") ?? []);
@@ -5234,7 +5264,7 @@ function captureRuleDraftFromForm(form, currentRule = {}, selectorValues = {}) {
       resolve_mode: value("resolve_mode") ?? currentRule.resolve_mode ?? "duration",
       resolve_condition: captureResolutionCondition(form, currentRule.resolve_condition),
       duration: Number(value("duration") ?? currentRule.duration ?? 900),
-      evaluation_interval: Number(value(source === "period" ? "rule-analysis-step" : "evaluation_interval") ?? currentRule.evaluation_interval ?? 0),
+      evaluation_interval: Number(value(isAnalysisSource(source) ? "rule-analysis-step" : "evaluation_interval") ?? currentRule.evaluation_interval ?? 0),
       message: String(selectorValues.message || currentRule.message || ""),
       update_message_when_active: Boolean(
         form.querySelector?.("#rule-update-message-when-active")?.checked
@@ -5294,7 +5324,7 @@ function preserveSequenceValue(previous, captured) {
 
 function serializeRuleDraft(draft) {
     const source = draft.source;
-    const comparisonFree = ["jinja", "unchanged", "anomaly"].includes(source);
+    const comparisonFree = comparisonFreeRule(source, draft.operator);
     const operator = comparisonFree ? "equals" : draft.operator;
     const comparisonValue = comparisonFree || operator === "unchanged"
       ? ""
@@ -5312,8 +5342,7 @@ function serializeRuleDraft(draft) {
       attribute: ATTRIBUTE_RULE_SOURCES.has(source)
         ? String(draft.attribute ?? "").trim() || null
         : null,
-      operator,
-      value: comparisonValue,
+      ...(source === "anomaly" && comparisonFree ? {} : { operator, value: comparisonValue }),
       ...(TRANSITION_RULE_SOURCES.has(source) ? { from_value: draft.from_value, to_value: draft.to_value, auto_resolve: Number(draft.auto_resolve ?? 1), resolve_mode: draft.resolve_mode ?? "duration" } : {}),
       ...(source === "value_sequence" ? {
         steps: (draft.steps ?? []).map(({ _expanded, ...step }) => ({ ...step, value: Array.isArray(step.value) ? [...step.value] : step.value })),
@@ -5325,7 +5354,7 @@ function serializeRuleDraft(draft) {
         ? { resolve_condition: { ...draft.resolve_condition } } : {}),
       ...(isAnalysisSource(source) ? { analysis: historySettings(draft) } : {}),
       duration: source === "value_sequence" || isAnalysisSource(source) ? 0 : Number(draft.duration),
-      evaluation_interval: supportsEvaluationInterval(source) ? Number(draft.evaluation_interval ?? 0) : 0,
+      evaluation_interval: supportsEvaluationInterval(source, draft.analysis) ? Number(draft.evaluation_interval ?? 0) : 0,
       message: String(draft.message ?? "").trim() || null,
       update_message_when_active: Boolean(draft.update_message_when_active),
       condition_template: source === "value_sequence" || isAnalysisSource(source) ? null : String(draft.condition_template ?? "").trim() || null,
@@ -5832,7 +5861,7 @@ function renderRuleConditionSection(context) {
     const unchanged = ruleConditionType(rule) === "unchanged";
     const transition = TRANSITION_RULE_SOURCES.has(rule.source);
     const sequence = rule.source === "value_sequence";
-    const comparisonFree = jinjaOnly || unchanged || transition || sequence || rule.source === "anomaly";
+    const comparisonFree = unchanged || transition || sequence || comparisonFreeRule(rule.source, rule.operator);
     const historical = isAnalysisSource(rule.source);
     const requiredTemplate = jinjaOnly || variation;
     const templateKey = jinjaOnly ? "rules.condition_template_only" : variation ? "rules.condition_template_variation" : "rules.condition_template";
@@ -5878,7 +5907,7 @@ function renderRuleValues({ rule, t, unit = "", inset = false }) {
       const range = RANGE_RULE_OPERATORS.has(rule.operator);
       const values = ruleValueList(rule.value);
       return (range ? ["lower-bound", "upper-bound"] : ["value"]).map((name, index) => {
-        const label = esc(t(rule.source === "period" && !range ? "rules.analysis.threshold" : `rules.${name.replace("-", "_")}`));
+        const label = esc(t(isAnalysisSource(rule.source) && !range ? "rules.analysis.threshold" : `rules.${name.replace("-", "_")}`));
         return `<div class="field${!range && !inset ? " full" : ""}">
           ${inset ? "" : `<span class="field-label">${label}</span>`}
           <ha-input data-field="${name}" ${range ? "" : 'name="value"'} type="number" step="any" value="${esc(values[index] ?? "")}" required aria-label="${label}" ${inset ? `inset-label label="${label}" without-spin-buttons` : ""}>${inset ? `<span slot="end" ${isAnalysisSource(rule.source) ? "" : "data-comparison-unit"}>${esc(unit)}</span>` : ""}</ha-input>
@@ -6265,7 +6294,7 @@ function hydrateRuleEditorControls() {
     closeLabel: this._t("rules.aria_close"),
     sourceOptions: ruleSourceOptions((key) => this._t(key)),
     operatorOptions: [
-      ...(variation || this._editingRule.source === "period" ? [] : TEXT_RULE_OPERATORS),
+      ...(variation || isAnalysisSource(this._editingRule.source) ? [] : TEXT_RULE_OPERATORS),
       ...VARIATION_RULE_OPERATORS,
     ].map((value) => ({ value, label: this._t(`operators.${value}`) })),
     attributeOptions: this._ruleAttributeOptions(),
@@ -6309,20 +6338,30 @@ function hydrateRuleEditorControls() {
       }
       const wasHistorical = isAnalysisSource(previousSource);
       const historical = isAnalysisSource(value);
-      if (wasHistorical || historical) this._editingRule.evaluation_interval = 0;
+      if (wasHistorical && !historical) this._editingRule.evaluation_interval = 0;
       if (historical) {
-        // Keep compatible settings when switching between historical modes.
-        const { entity_ids: ids, analysis } = this._editingRule;
-        const measurements = ids?.length && ids.every((id) =>
-          this._hass?.states?.[id]?.attributes?.state_class === "measurement");
-        this._editingRule.analysis = historySettings({
-          source: value,
-          analysis: wasHistorical ? analysis : { metric: measurements ? "mean" : "change" },
-        });
-        this._editingRule.duration = 0;
-        this._editingRule.operator = "above";
-        this._editingRule.value = "";
-        this._editingRule.condition_template = "";
+        const rule = this._editingRule;
+        if (!wasHistorical) {
+          const ids = rule.entity_ids;
+          const measurements = ids?.length && ids.every((id) =>
+            this._hass?.states?.[id]?.attributes?.state_class === "measurement");
+          rule.analysis = { metric: measurements ? "mean" : "change" };
+          rule.evaluation_interval = 0;
+        } else if (value === "anomaly" && rule.evaluation_interval > 0
+          && rule.evaluation_interval < rule.analysis.window && rule.analysis.window < 86400) {
+          // A rolling baseline must use the same local time on earlier days.
+          rule.analysis.reference_mode = "time_slot";
+        }
+        const hasThreshold = wasHistorical && VARIATION_RULE_OPERATORS.has(rule.operator)
+          && [rule.value].flat().some((item) => String(item ?? "").trim());
+        if (!hasThreshold) {
+          rule.operator = value === "period" ? "above" : "equals";
+          rule.value = "";
+        }
+        rule.analysis = historySettings(rule);
+        if (!supportsEvaluationInterval(value, rule.analysis)) rule.evaluation_interval = 0;
+        rule.duration = 0;
+        rule.condition_template = "";
       }
       if (value === "value_sequence" && (this._editingRule.steps?.length ?? 0) < 2) {
         this._editingRule.steps = [newSequenceStep(), newSequenceStep()];
@@ -11721,7 +11760,7 @@ const ruleEditorStyles = `
     grid-template-columns: repeat(2, minmax(0, 1fr));
     align-items: start;
   }
-  .analysis-settings > .field:last-child:nth-child(odd), .analysis-measure > .analysis-target, .analysis-grid > .full { grid-column: 1 / -1; }
+  .analysis-detection > .analysis-reference_mode, .analysis-settings > .field:last-child:nth-child(odd), .analysis-measure > .analysis-target, .analysis-grid > .full { grid-column: 1 / -1; }
   .analysis-detection, .analysis-settings { margin-top: 12px; }
   .analysis-advanced .analysis-three { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.17fr); margin-top: 6px; }
   .analysis-advanced {
@@ -11917,9 +11956,8 @@ const responsiveStyles = `
     .analysis-simulation-row { grid-template-columns: minmax(0, 1fr) auto; }
     .analysis-simulation-row > :first-child { grid-column: 1 / -1; }
     .analysis-grid { gap: 10px; }
-    .analysis-settings > .field:first-child:has(+ .analysis-reference_mode),
-    .analysis-measure > .analysis-metric, .analysis-settings > .analysis-reference_mode,
-    .analysis-settings > .analysis-parts, .analysis-settings > .analysis-sensitivity {
+    .analysis-measure > .analysis-metric, .analysis-settings > .analysis-step:has(+ .analysis-parts),
+    .analysis-settings > .analysis-parts {
       grid-column: 1 / -1;
     }
     .analysis-measure > .analysis-window:last-child { grid-column: 1 / -1; }

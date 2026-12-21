@@ -661,15 +661,12 @@ class _TemplatesMixin:
                 ("source", rule.source),
                 (
                     "operator",
-                    None
-                    if rule.source in ("jinja", "unchanged", "anomaly")
-                    else rule.operator,
+                    None if not rule.has_comparison else rule.operator,
                 ),
                 (
                     "comparison_value",
                     None
-                    if rule.source in ("jinja", "unchanged", "anomaly")
-                    or rule.operator == "unchanged"
+                    if not rule.has_comparison or rule.operator == "unchanged"
                     else rule.value,
                 ),
                 ("attribute", rule.attribute),

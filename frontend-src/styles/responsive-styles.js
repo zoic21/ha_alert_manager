@@ -19,9 +19,8 @@ export const responsiveStyles = `
     .analysis-simulation-row { grid-template-columns: minmax(0, 1fr) auto; }
     .analysis-simulation-row > :first-child { grid-column: 1 / -1; }
     .analysis-grid { gap: 10px; }
-    .analysis-settings > .field:first-child:has(+ .analysis-reference_mode),
-    .analysis-measure > .analysis-metric, .analysis-settings > .analysis-reference_mode,
-    .analysis-settings > .analysis-parts, .analysis-settings > .analysis-sensitivity {
+    .analysis-measure > .analysis-metric, .analysis-settings > .analysis-step:has(+ .analysis-parts),
+    .analysis-settings > .analysis-parts {
       grid-column: 1 / -1;
     }
     .analysis-measure > .analysis-window:last-child { grid-column: 1 / -1; }

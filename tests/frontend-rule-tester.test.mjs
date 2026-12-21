@@ -293,7 +293,9 @@ function historyPanel(language, source, analysis = {}) {
     const template = key.split(".").reduce((o, k) => o?.[k], strings) ?? key;
     return template.replace(/\{(\w+)\}/g, (_, name) => String(vars[name] ?? ""));
   };
-  panel._editingRule = normalizeRuleDraft(draft({ source, analysis }));
+  panel._editingRule = normalizeRuleDraft(draft({
+    source, analysis, ...(source === "anomaly" ? { operator: undefined, value: undefined } : {}),
+  }));
   return panel;
 }
 
@@ -426,42 +428,55 @@ test("historical results localize dates, warn about gaps and escape dynamic data
   assert.doesNotMatch(missing, /0 alerte|NaN|Invalid Date/);
 });
 
-test("period learning is optional and round trips alongside rolling water settings", () => {
+test("periods are threshold-only and anomaly drafts toggle thresholds independently of the baseline", () => {
   for (const language of ["en", "fr"]) {
-    const panel = historyPanel(language, "period", { window: 7200, parts: 4, confirmations: 11 });
+    const period = historyPanel(language, "period", { window: 7200, parts: 4, confirmations: 11 });
+    const simple = period._renderRuleEditor();
+    assert.match(simple, /rule-operator/);
+    assert.doesNotMatch(simple, /rule-analysis-(reference_mode|reference_periods|sensitivity|threshold|direction)/);
+    const panel = historyPanel(language, "anomaly", {
+      window: 7200, parts: 4, confirmations: 11, reference_mode: "time_slot", direction: "up",
+    });
     const rule = panel._editingRule;
     rule.evaluation_interval = 600;
-    rule.operator = "above";
-    rule.value = "0.0059";
     const original = serializeRuleDraft(rule);
-    const controls = {};
+    const controls = {}, toggle = {};
+    panel.shadowRoot.querySelector = (selector) => selector === "#rule-analysis-threshold" ? toggle : null;
     panel._captureRuleDraft = () => rule;
+    panel._clearRuleEditorError = panel._clearRuleTestResult = () => {};
     panel._configureSelect = (key, options, value, change) => { controls[key] = { options, value, change }; };
     panel._refreshRuleConditionSection = () => hydrateAnalysis(panel);
     hydrateAnalysis(panel);
     const mode = "rule-analysis-reference_mode";
-    assert.equal(controls[mode].value, "threshold_only");
-    assert.deepEqual(controls[mode].options.map((item) => item.value), ["threshold_only", "time_slot"]);
+    assert.equal(controls[mode].value, "time_slot");
+    assert.deepEqual(controls[mode].options.map((item) => item.value), ["previous", "time_slot"]);
     assert.equal(controls[mode].options[1].label, language === "fr" ? "Même créneau horaire" : "Same time of day");
-    assert.doesNotMatch(panel._renderRuleEditor(), /rule-analysis-reference_periods/);
-    controls[mode].change("time_slot");
     const markup = panel._renderRuleEditor();
-    assert.match(markup, /ha-select id="rule-analysis-reference_mode"/);
+    assert.match(markup, /rule-analysis-reference_mode[\s\S]*rule-analysis-direction[\s\S]*rule-analysis-sensitivity[\s\S]*analysis-advanced[\s\S]*ha-switch id="rule-analysis-threshold"/);
     assert.match(markup, language === "fr" ? /Jours de référence/ : /Reference days/);
-    assert.match(markup, /rule-analysis-sensitivity/);
-    assert.doesNotMatch(markup, /rule-analysis-direction|rules\.analysis\./);
-    assert.deepEqual(serializeRuleDraft(rule).analysis, {
-      ...original.analysis, reference_mode: "time_slot", reference_periods: 14, sensitivity: "normal",
-    });
+    assert.doesNotMatch(markup, /rule-operator|rules\.analysis\./);
+    assert.equal(toggle.checked, false);
+    assert.equal(original.analysis.reference_periods, 14);
+    assert.equal(original.analysis.sensitivity, "normal");
+    toggle.checked = true;
+    toggle.onchange();
+    assert.equal(rule.operator, "above");
+    rule.value = "0.0059";
+    assert.match(panel._renderRuleEditor(), /rule-analysis-threshold[^>]*checked[\s\S]*rule-operator/);
+    assert.match(ruleToYaml(serializeRuleDraft(rule)), /operator: "above"[\s\S]*value: "0.0059"[\s\S]*"reference_mode": "time_slot"[\s\S]*evaluation_interval: 600/);
+    toggle.checked = false;
+    toggle.onchange();
+    assert.deepEqual(serializeRuleDraft(rule), original);
+    assert.doesNotMatch(ruleToYaml(original), /operator:|value:/);
     controls["rule-analysis-sensitivity"].change("custom");
     rule.analysis.min_absolute = 0.003;
     const dto = serializeRuleDraft(normalizeRuleDraft(rule));
     assert.equal(dto.evaluation_interval, 600);
     assert.equal(dto.analysis.min_absolute, 0.003);
-    assert.match(ruleToYaml(dto), /"reference_mode": "time_slot"/);
-    controls[mode].change("threshold_only");
-    assert.deepEqual(serializeRuleDraft(rule), original);
-    assert.doesNotMatch(ruleToYaml(serializeRuleDraft(rule)), /reference_mode|threshold_only|reference_periods|sensitivity/);
+    controls[mode].change("previous");
+    assert.equal(rule.evaluation_interval, 0);
+    assert.doesNotMatch(panel._renderRuleEditor(), /rule-analysis-step/);
+    assert.doesNotMatch(ruleToYaml(serializeRuleDraft(rule)), /reference_mode|evaluation_interval/);
   }
 });
 
@@ -489,7 +504,8 @@ test("anomaly comparison preserves sensitivity and goes back to regular referenc
 });
 
 test("time slot simulations send the unsaved mode and show the actual local window and coverage", async () => {
-  const panel = historyPanel("fr", "period", { metric: "change", parts: 4, window: 7200 });
+  const panel = historyPanel("fr", "anomaly", { metric: "change", parts: 4, window: 7200 });
+  Object.assign(panel._editingRule, { operator: "above", value: "0.0059" });
   panel._hass = { config: { time_zone: "Europe/Paris" } };
   const form = formFor(panel._editingRule);
   const lookup = form.querySelector;
@@ -520,6 +536,8 @@ test("time slot simulations send the unsaved mode and show the actual local wind
   assert.equal(request.rule.analysis.reference_mode, "time_slot");
   assert.equal(request.rule.analysis.reference_periods, 12);
   assert.equal(request.rule.analysis.parts, 4);
+  assert.equal(request.rule.operator, "above");
+  assert.equal(request.rule.value, "0.0059");
   assert.equal(request.rule.evaluation_interval, 600);
   const markup = panel._renderRuleTestResult();
   assert.match(markup, /Créneau 01:20 – 03:20 · 8 jours de référence/);
@@ -553,14 +571,14 @@ test("the historical editor keeps one action and result beside its range, below 
   }
 });
 
-test("period preview uses the rolling cadence and keeps values separate from the simulation", () => {
-  const panel = historyPanel("fr", "period", {
-    metric: "change", window: 7200, parts: 4, confirmations: 11,
+test("anomaly preview combines a rolling threshold with the direction and reference", () => {
+  const panel = historyPanel("fr", "anomaly", {
+    metric: "change", window: 7200, parts: 4, confirmations: 11, direction: "up",
     reference_mode: "time_slot", reference_periods: 14,
   });
   const dto = { ...panel._editingRule, operator: "above", value: "0.0059", evaluation_interval: 600 };
   const markup = renderRulePreview(dto, panel._t, "m³", "fr");
-  assert.match(markup, /0,0059 m³.*créneau.*11 contrôles de suite/);
+  assert.match(markup, /0,0059 m³.*au-dessus de la normale.*11 contrôles de suite/);
   assert.match(markup, /2 h.*4 tranches.*14 jours.*10 min/);
   assert.doesNotMatch(markup, /00 h 05/);
   assert.doesNotMatch(renderRulePreview({ ...dto, analysis: { ...dto.analysis, window: 86400, reference_mode: undefined } }, panel._t), /00 h 05|jours de suite/);
@@ -600,7 +618,8 @@ test("draft edits update the summary in place and preserve the original numeric 
 });
 
 test("historical time and event metrics use seconds or counts instead of the sensor unit", () => {
-  const panel = historyPanel("fr", "period", { metric: "duration", target_state: "on", sensitivity: "custom", reference_mode: "time_slot" });
+  const panel = historyPanel("fr", "anomaly", { metric: "duration", window: 7200, target_state: "on", sensitivity: "custom", reference_mode: "time_slot" });
+  Object.assign(panel._editingRule, { operator: "below", value: "19" });
   panel._hass = { states: { "sensor.temperature": { attributes: { unit_of_measurement: "°C" } } } };
   const duration = panel._renderRuleEditor();
   assert.match(duration, /temps passé.*on.*19 s/);

@@ -768,11 +768,30 @@ test("history defaults follow sensor classes only on entry and compatible settin
     assert.equal(draft.analysis.target_state, "off");
     assert.equal(draft.analysis.window, 3600);
     assert.equal(draft.analysis.confirmations, 3);
-    assert.equal(draft.evaluation_interval, 0);
+    assert.equal(draft.evaluation_interval, 600);
+    assert.equal(draft.analysis.reference_mode, "time_slot");
+    assert.equal("operator" in serializeRuleDraft(draft), false);
     assert.equal("parts" in draft.analysis, false);
+    controls["rule-source"].change("period");
+    assert.equal(draft.evaluation_interval, 600);
+    assert.equal("reference_mode" in draft.analysis, false);
+    assert.equal("direction" in draft.analysis, false);
   }
   const saved = rule({ source: "period", analysis: { metric: "max", window: 600 } });
   assert.equal(conditionEditor(saved, "measurement").draft.analysis.metric, "max");
+});
+
+test("switching to anomaly keeps an entered zero threshold and does not turn aligned periods into slots", () => {
+  const { controls, draft } = conditionEditor(rule({
+    source: "period", operator: "below", value: 0, analysis: { metric: "min", window: 3600 },
+    evaluation_interval: 3600,
+  }));
+  controls["rule-source"].change("anomaly");
+  assert.equal(draft.operator, "below");
+  assert.equal(serializeRuleDraft(draft).value, "0");
+  assert.equal(draft.analysis.direction, "down");
+  assert.equal(draft.analysis.reference_mode, undefined);
+  assert.equal(draft.evaluation_interval, 0);
 });
 
 test("the native condition menu and sheet expose the same eight choices in four groups", () => {

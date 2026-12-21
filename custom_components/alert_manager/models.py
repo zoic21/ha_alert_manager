@@ -864,18 +864,23 @@ class Rule:
             normalized["operator"] = "equals"
             normalized["value"] = normalized.get("to_value", "")
         required = {"id", "name", "entity_ids", "duration"}
-        if normalized.get("source", "state") not in ("jinja", "unchanged", "anomaly"):
+        comparison_free = normalized["source"] in ("jinja", "unchanged")
+        if normalized["source"] == "anomaly":
+            # A fixed threshold is optional, but never accept a partial comparison.
+            comparison_free = "operator" not in normalized and "value" not in normalized
+            if normalized.get("operator") == "equals":
+                raise ValueError("Invalid history comparison")
+        if not comparison_free:
             required.add("operator")
             if normalized.get("operator") != "unchanged":
                 required.add("value")
         if missing := required - normalized.keys():
             raise ValueError(f"Missing rule field: {sorted(missing)[0]}")
-        if normalized.get("source", "state") in ("jinja", "unchanged", "anomaly"):
-            # Keep canonical internal values for the dataclass; as_dict omits them
-            # and runtime evaluation bypasses them for comparison-free rules.
+        if comparison_free:
             normalized["operator"] = "equals"
             normalized["value"] = ""
-            normalized["attribute"] = None
+            if normalized["source"] != "anomaly":
+                normalized["attribute"] = None
         elif normalized.get("operator") == "unchanged":
             normalized["value"] = ""
         known = cls.__dataclass_fields__
@@ -892,6 +897,13 @@ class Rule:
         rule = cls(**values)
         rule.validate()
         return rule
+
+    @property
+    def has_comparison(self) -> bool:
+        """Whether to apply a comparison, including an optional anomaly threshold."""
+        return self.source not in ("jinja", "unchanged") and not (
+            self.source == "anomaly" and self.operator == "equals"
+        )
 
     def validate(self) -> None:
         """Validate invariants shared by storage and the WebSocket API."""
@@ -1052,7 +1064,7 @@ class Rule:
                     "Automatic resolution must be between 1 and 31536000 seconds"
                 )
             return
-        if self.source in ("jinja", "unchanged", "anomaly"):
+        if not self.has_comparison:
             return
         if self.operator not in OPERATORS:
             raise ValueError(f"Unsupported operator: {self.operator}")
@@ -1195,7 +1207,7 @@ class Rule:
                 "resolve_condition",
             ):
                 result.pop(key, None)
-        if self.source in ("jinja", "unchanged", "anomaly", *TRANSITION_SOURCES):
+        if not self.has_comparison or self.source in TRANSITION_SOURCES:
             result.pop("operator", None)
             result.pop("value", None)
         elif self.operator == "unchanged":
@@ -1204,10 +1216,7 @@ class Rule:
 
     def matches(self, current: Any) -> bool:
         """Safely compare a current value to the configured value."""
-        if (
-            self.source in ("jinja", "unchanged", "anomaly")
-            or self.operator == "unchanged"
-        ):
+        if not self.has_comparison or self.operator == "unchanged":
             return True
         current_values = (
             list(current)

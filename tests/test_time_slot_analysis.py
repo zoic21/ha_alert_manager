@@ -20,9 +20,9 @@ from custom_components.alert_manager.yaml_io import dump_rule_yaml, parse_rule_y
 PARIS = ZoneInfo("Europe/Paris")
 
 
-def slot_rule(metric="mean", *, anomaly=True, **settings):
+def slot_rule(metric="mean", **settings):
     return Rule.create(
-        payload(metric, anomaly=anomaly, reference_mode="time_slot", **settings)
+        payload(metric, anomaly=True, reference_mode="time_slot", **settings)
     )
 
 
@@ -46,7 +46,11 @@ def test_mode_is_opt_in_and_round_trips(anomaly):
     plan = make_plan(regular, NOW)
     assert plan.slot_zone is None
     assert len(plan.ranges) == (32 if anomaly else 1)
-    rule = slot_rule(anomaly=anomaly)
+    if not anomaly:
+        with pytest.raises(ValueError, match="Invalid history reference mode"):
+            Rule.create(payload(reference_mode="time_slot"))
+        return
+    rule = slot_rule()
     assert rule.analysis["reference_periods"] == 14
     assert rule.analysis["sensitivity"] == "normal"
     assert parse_rule_yaml(dump_rule_yaml(rule)).analysis == rule.analysis
@@ -64,21 +68,35 @@ def test_mode_is_opt_in_and_round_trips(anomaly):
         {"reference_mode": "time_slot", "reference_periods": 6},
         {"reference_mode": "time_slot", "reference_periods": 91},
         {"reference_mode": "time_slot", "sensitivity": "custom", "deviations": -1},
-        {"reference_mode": "time_slot", "direction": "up"},
-        {"reference_periods": 14},
+        {"reference_mode": "time_slot", "direction": "sideways"},
     ],
 )
-def test_invalid_period_learning_settings(settings):
+def test_invalid_anomaly_learning_settings(settings):
+    with pytest.raises(ValueError):
+        Rule.create(payload(anomaly=True, **settings))
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [{"reference_periods": 14}, {"direction": "up"}, {"sensitivity": "normal"}],
+)
+def test_period_never_learns_a_baseline(settings):
     with pytest.raises(ValueError):
         Rule.create(payload(**settings))
 
 
-def water_rule(**settings):
+def water_rule(*, confirmations=1):
     return Rule.create(
         {
             **payload(
-                "change", window=7200, parts=4, reference_mode="time_slot", **settings
+                "change",
+                anomaly=True,
+                window=7200,
+                parts=4,
+                reference_mode="time_slot",
+                confirmations=confirmations,
             ),
+            "operator": "above",
             "value": 0.0059,
             "evaluation_interval": 600,
         }
@@ -113,7 +131,7 @@ def test_same_24_litres_normal_in_evening_unusual_at_night(hour, expected):
     ("total", "distributed", "expected"),
     [(0.004, True, False), (0.024, False, False), (0.024, True, True)],
 )
-def test_rolling_period_preserves_threshold_parts_and_confirmation(
+def test_rolling_anomaly_preserves_threshold_parts_and_confirmation(
     total, distributed, expected
 ):
     rule = water_rule(confirmations=11)
@@ -308,11 +326,15 @@ def test_long_confirmation_excludes_every_hour_in_the_confirmation_block():
         ("outside", [0, 5], 11, False),
     ],
 )
-def test_period_operator_and_expected_side_both_matter(
+def test_anomaly_operator_and_expected_side_both_matter(
     op, threshold, current, expected
 ):
     rule = Rule.create(
-        {**payload(reference_mode="time_slot"), "operator": op, "value": threshold}
+        {
+            **payload(anomaly=True, confirmations=1, reference_mode="time_slot"),
+            "operator": op,
+            "value": threshold,
+        }
     )
     plan = make_plan(rule, NOW)
     rows = series(plan, "mean", lambda dt: 10)
@@ -341,6 +363,7 @@ def test_replay_checks_each_rolling_slot_against_matching_days_only():
         2026, 12, 19, 4, 35, tzinfo=PARIS
     )
     regular = rule.as_dict()
+    regular["source"] = "period"
     regular["analysis"] = {
         "metric": "change",
         "window": 7200,
@@ -356,3 +379,24 @@ def test_replay_checks_each_rolling_slot_against_matching_days_only():
         )["count"]
         == 8
     )
+
+
+def test_anomaly_threshold_yaml_and_storage_round_trip():
+    rule = water_rule(confirmations=10)
+    stored = rule.as_dict()
+    assert stored["operator"] == "above" and stored["value"] == 0.0059
+    assert stored["analysis"]["direction"] == "up"
+    assert Rule.from_dict(stored) == rule
+    restored = parse_rule_yaml(dump_rule_yaml(rule))
+    assert {**restored.as_dict(), "id": rule.id} == stored
+
+
+def test_change_distribution_also_applies_without_fixed_threshold():
+    rule = slot_rule("change", window=7200, parts=4, confirmations=1)
+    plan = make_plan(rule, NOW)
+    start, _ = plan.ranges[-1]
+    rows = series(plan, "change", lambda dt: 1 if dt.timestamp() >= start else 0)
+    assert analyze(rule, plan, rows)["match"] is True
+    for bucket in rows[-6:]:
+        bucket["change"] = 0
+    assert analyze(rule, plan, rows)["match"] is False

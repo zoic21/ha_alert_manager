@@ -1,4 +1,4 @@
-import { TRANSITION_RULE_SOURCES, ATTRIBUTE_RULE_SOURCES } from "./constants.js";
+import { TRANSITION_RULE_SOURCES, ATTRIBUTE_RULE_SOURCES, VARIATION_RULE_OPERATORS } from "./constants.js";
 
 export function entityDisplayName(hass, entityId, fallback = "") {
   const state = hass?.states?.[entityId];
@@ -62,8 +62,14 @@ export function isAnalysisSource(source) {
   return source === "period" || source === "anomaly";
 }
 
-export function supportsEvaluationInterval(source) {
-  return !TRANSITION_RULE_SOURCES.has(source) && source !== "value_sequence" && source !== "anomaly";
+export function comparisonFreeRule(source, operator) {
+  return source === "jinja" || source === "unchanged"
+    || (source === "anomaly" && !VARIATION_RULE_OPERATORS.has(operator));
+}
+
+export function supportsEvaluationInterval(source, analysis) {
+  if (source === "anomaly") return analysis?.reference_mode === "time_slot";
+  return !TRANSITION_RULE_SOURCES.has(source) && source !== "value_sequence";
 }
 
 const ruleToYaml = (rule) => {
@@ -80,7 +86,7 @@ const ruleToYaml = (rule) => {
   if (ATTRIBUTE_RULE_SOURCES.has(source)) {
     lines.push(`attribute: ${yamlValue(rule.attribute)}`);
   }
-  if (!["jinja", "unchanged", "anomaly"].includes(source) && !TRANSITION_RULE_SOURCES.has(source) && source !== "value_sequence") {
+  if (!comparisonFreeRule(source, rule.operator) && !TRANSITION_RULE_SOURCES.has(source) && source !== "value_sequence") {
     lines.push(`operator: ${yamlValue(rule.operator)}`);
     if (rule.operator !== "unchanged") {
       lines.push(Array.isArray(rule.value)
@@ -117,7 +123,7 @@ const ruleToYaml = (rule) => {
   }
   lines.push(
     `duration: ${yamlValue(source === "value_sequence" || isAnalysisSource(source) ? 0 : rule.duration)}`,
-    ...(supportsEvaluationInterval(source) ? [`evaluation_interval: ${yamlValue(rule.evaluation_interval ?? 0)}`] : []),
+    ...(supportsEvaluationInterval(source, rule.analysis) ? [`evaluation_interval: ${yamlValue(rule.evaluation_interval ?? 0)}`] : []),
     `message: ${yamlValue(rule.message)}`,
     `update_message_when_active: ${yamlValue(rule.update_message_when_active ?? false)}`,
     `condition_template: ${yamlValue(source === "value_sequence" || isAnalysisSource(source) ? null : rule.condition_template)}`,
