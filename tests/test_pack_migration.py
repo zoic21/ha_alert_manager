@@ -67,7 +67,7 @@ def test_conversion_preserves_effective_values_and_sparse_inheritance():
         converted.pop(key)
     config = validate_config(converted)
     for pack_id, pack in config["automatic"].items():
-        if pack_id == "integration_errors":
+        if pack_id in ("integration_errors", "backups", "system_health"):
             assert not pack["enabled"] and "delay" not in pack
             assert "entity_overrides" not in pack and "device_overrides" not in pack
             continue
@@ -106,7 +106,7 @@ def test_exclusions_become_disabled_pack_exceptions_without_registry_writes(hass
     assert config["excluded_labels"] == ["existing"]
     assert "excluded_entities" not in config and "excluded_devices" not in config
     for pack_id, pack in config["automatic"].items():
-        if pack_id == "integration_errors":
+        if pack_id in ("integration_errors", "backups", "system_health"):
             assert not pack["enabled"] and "delay" not in pack
             assert "entity_overrides" not in pack and "device_overrides" not in pack
             continue
@@ -151,7 +151,7 @@ def test_orphan_exclusions_are_retained_and_override_enabled_exceptions():
     ]["sensor.battery"]["enabled"] = True
     config = migrate_exclusions(converted)
     for pack_id, pack in config["automatic"].items():
-        if pack_id == "integration_errors":
+        if pack_id in ("integration_errors", "backups", "system_health"):
             assert not pack["enabled"] and "delay" not in pack
             assert "entity_overrides" not in pack and "device_overrides" not in pack
             continue

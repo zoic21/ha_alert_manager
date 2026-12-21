@@ -1,6 +1,7 @@
 {
   "domain": "alert_manager",
   "name": "Alert Manager",
+  "after_dependencies": ["backup"],
   "categories": ["computers_network.monitoring", "messaging_notifications"],
   "codeowners": ["@zoic21"],
   "config_flow": true,
@@ -18,5 +19,5 @@
   "issue_tracker": "https://github.com/zoic21/ha_alert_manager/issues",
   "requirements": [],
   "single_config_entry": true,
-  "version": "2.14.0"
+  "version": "2.15.0"
 }

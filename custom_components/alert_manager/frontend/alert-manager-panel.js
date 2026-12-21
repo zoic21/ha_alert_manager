@@ -82,6 +82,8 @@ const AUTOMATIC_ALERT_APPEARANCE = Object.freeze({
   unifi: { icon: "mdi:router-wireless", color: "teal" },
   battery: { icon: "mdi:battery-low", color: "amber" },
   integration_errors: { icon: "mdi:puzzle-remove-outline", color: "red" },
+  backups: { icon: "mdi:backup-restore", color: "blue" },
+  system_health: { icon: "mdi:heart-pulse", color: "red" },
   execution_errors: { icon: "mdi:script-text-outline", color: "purple" },
   flapping: { icon: "mdi:pulse", color: "pink" },
   update_available: { icon: "mdi:update", color: "blue" },
@@ -1490,6 +1492,9 @@ function reportFormValidity(form, { includeDrawer = true } = {}) {
 }
 
 // Source: frontend-src/components/alert-table.js
+const healthPage = { backups: "/config/backup", system_health: "/config/repairs" };
+const withoutEntity = (type) => type === "integration_errors" || Object.hasOwn(healthPage, type);
+
 function disconnectMobileTableLayout() {
     this._mobileTableLayoutObserver?.disconnect();
     this._mobileTableLayoutObserver = null;
@@ -1916,7 +1921,7 @@ function tableRows(kind, historyEvents = []) {
         status,
         statusGroupLabel: finalLabel,
         statusLabel: finalLabel,
-        entityId: source.type === "integration_errors" ? "" : source.entity_id || "",
+        entityId: withoutEntity(source.type) ? "" : source.entity_id || "",
         entityName: entityName || source.entity_id || "—",
         deviceId: source.device_id || "",
         device: source.device_name || "",
@@ -1930,7 +1935,7 @@ function tableRows(kind, historyEvents = []) {
         labels: metadata.labels,
         labelIds: metadata.labels.map((label) => label.id),
         message,
-        value: source.type === "integration_errors" ? "" : this._displayValue(value, source.unit, source.entity_id),
+        value: withoutEntity(source.type) ? "" : this._displayValue(value, source.unit, source.entity_id),
         rawValue: value,
         condition,
         sequenceProgress: !history && source.condition_key === "rule.sequence_pending"
@@ -2432,6 +2437,8 @@ function alertDetailsItems(kind, row) {
       && (!targetFilter.device_class || !targetState?.attributes?.device_class || [].concat(targetFilter.device_class).includes(targetState.attributes.device_class));
     const canConfigureMonitoring = targetExists && targetMatches && !this._readOnly && monitoringPack && monitoringPack.available !== false && (!flapping || (this._packs ?? []).some((pack) => pack.id === monitoringSource && pack.available !== false));
     const items = [
+      ...(!this._readOnly && Object.hasOwn(healthPage, row.source?.type)
+        ? [linked("health", this._t("table.columns.rule"), this._t(row.source.type === "backups" ? "alert_details.open_backup" : "alert_details.open_repairs"), "open-alert-health", { packId: row.source.type })] : []),
       ...(canConfigureMonitoring ? [linked("monitoring", this._t("tabs.automatic"), this._t("automatic.configure_monitoring"), "configure-alert-monitoring", { packId: monitoringPack.id, sourceId: monitoringSource, entityId: row.entityId })] : []),
       ...(row.source?.condition_params?.resolution_reason === "monitoring_disabled" ? [{ key: "resolution_reason", label: this._t("rules.resolution_reason"), value: this._t("automatic.administrative_resolution") }] : []),
       ...(!this._readOnly && row.source?.type === "coherence" ? [linked("coherence", this._t("coherence.title"), this._t("coherence.open"), "open-alert-coherence")] : []),
@@ -2458,7 +2465,7 @@ function alertDetailsItems(kind, row) {
       integrationError && !this._readOnly && row.integration
         ? linked("integration", this._t("table.columns.integration"), row.integrationLabel || row.integration, "open-alert-integration", { integration: row.integration })
         : { key: "integration", label: this._t("table.columns.integration"), value: row.integrationLabel || row.integration },
-      ...(kind === "history" || integrationError ? [] : [{
+      ...(kind === "history" || withoutEntity(row.source?.type) ? [] : [{
         key: "current-value",
         label: this._t("alert_details.current_value"),
         value: alertCurrentValue.call(this, row),
@@ -3268,6 +3275,14 @@ async function handleAlertTableAction(action, button, event) {
     event.preventDefault?.();
     event.stopPropagation?.();
     this._closeAlertDetailsDialog(() => this._navigate("/alert-manager/coherence"));
+    return true;
+  }
+  if (action === "open-alert-health") {
+    event.preventDefault?.();
+    event.stopPropagation?.();
+    const packId = button.dataset.packId;
+    if (this._readOnly || !Object.hasOwn(healthPage, packId)) return true;
+    this._closeAlertDetailsDialog(() => this._navigate(healthPage[packId]));
     return true;
   }
   if (action === "open-alert-integration") {
@@ -7961,7 +7976,7 @@ const EXCEPTION_FIELDS = ["device_overrides", "entity_overrides"];
 const exclusionField = (field) => field.id === "entity_overrides" && field.fields?.length === 1
   && field.fields[0].id === "enabled" && field.fields[0].options?.length === 1 && field.fields[0].options[0] === false;
 const exclusionOnly = (pack) => (pack.config_fields ?? []).some(exclusionField);
-const settingFields = (pack) => (pack.config_fields ?? []).filter((field) => ["number", "boolean", "text", "select"].includes(field.type));
+const settingFields = (pack) => (pack.config_fields ?? []).filter((field) => ["number", "boolean", "text", "select", "config_entries"].includes(field.type));
 const sourceField = (pack) => (pack.config_fields ?? []).find((field) => field.id === "source_packs");
 const exceptionCount = (settings) => EXCEPTION_FIELDS.reduce((count, key) => count + (settings?.[key]?.length ?? 0), 0);
 const totalExceptions = (settings) => exceptionCount(settings) + Object.values(settings?.source_packs ?? {}).reduce((count, source) => count + exceptionCount(source), 0);
@@ -7985,6 +8000,7 @@ function automaticContext(panel) {
 }
 
 function formatSetting(value, field, t) {
+  if (field.type === "config_entries") return String(value?.length ?? 0);
   if (field.type === "boolean") return t(field.id === "enabled" ? value ? "automatic.monitoring_enabled" : "automatic.monitoring_disabled" : value ? "automatic.boolean_true" : "automatic.boolean_false");
   if (field.unit === "s") {
     if (value && value % 3600 === 0) return `${value / 3600} ${t("automatic.hours_short")}`;
@@ -8060,7 +8076,7 @@ function renderSetting(field, value, id, attributes, t, sparse = false, disabled
     const label = t("automatic.monitor_target");
     return `<ha-switch id="${id}" ${attrs} aria-label="${esc(label)}" title="${esc(label)}" ${value !== false ? "checked" : ""}></ha-switch>`;
   }
-  const control = ["boolean", "select"].includes(field.type)
+  const control = ["boolean", "select", "config_entries"].includes(field.type)
     ? `<ha-selector id="${id}" ${attrs} aria-label="${esc(label)}"></ha-selector>`
     : field.type === "text"
       ? `<ha-input id="${id}" type="text" value="${esc(value ?? "")}" ${attrs} aria-label="${esc(label)}"></ha-input>`
@@ -8216,6 +8232,18 @@ function refreshAutomaticConfigurationDrawer(revealSelector) {
 function updateAutomaticConfigurationCount() { /* Counts refresh with the saved page. */ }
 
 function hydratePackChoice(panel, id, field, values, sparse) {
+  if (field.type === "config_entries") {
+    const current = values[field.id] ?? [];
+    const options = [...(field.options ?? [])];
+    const available = new Set(options.map((option) => option.value));
+    // Keep an excluded entry removable after it was disabled or deleted.
+    for (const value of current) if (!available.has(value)) options.push({ value, label: value });
+    panel._configureSelector(id, { select: { mode: "dropdown", multiple: true, options } }, current, (selected) => {
+      captureAutomaticMapValues.call(panel);
+      values[field.id] = [...new Set(panel._multipleSelectorValue(selected, values[field.id] ?? []))];
+    });
+    return;
+  }
   if (field.id === "enabled") {
     const control = panel.shadowRoot.querySelector(`#${id}`);
     if (control) control.onchange = () => {
@@ -8264,7 +8292,7 @@ function hydrateAutomaticControls() {
       refreshAutomaticConfigurationDrawer.call(this);
     };
     if (scope) {
-      for (const setting of settingFields(pack).filter((setting) => ["boolean", "select"].includes(setting.type))) {
+      for (const setting of settingFields(pack).filter((setting) => ["boolean", "select", "config_entries"].includes(setting.type))) {
         hydratePackChoice(this, `auto-${pack.id}-${setting.id}`, setting, scope, Boolean(drawer.sourceId));
       }
     }

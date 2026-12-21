@@ -37,6 +37,7 @@ from .const import (
     TRANSITION_SOURCES,
     VARIATION_SOURCES,
 )
+from .health import VIRTUAL_PREFIXES
 from .models import (
     AlertDetails,
     AlertRecord,
@@ -53,11 +54,14 @@ from .packs import (
     PackNeutral,
     PackOccurrence,
     PackRecheck,
+    backups,
     battery,
     integration_errors,
     state_packs,
+    system_health,
 )
 from .packs.base import AutomaticPack
+from .packs.execution_errors import LOAD_ERROR
 from .packs.execution_errors import PACK_ID as EXECUTION_ERRORS_PACK_ID
 from .packs.flapping import _settings as flapping_settings
 from .registry_metadata import device_area_id, device_parent_id, entity_display_name
@@ -80,6 +84,29 @@ _EVALUATION_BATCH_SIZE = 50
 _PACK_CONDITION_FALLBACKS = {
     "coherence.issues": "{count} configuration coherence issues",
     "coherence.name": "Configuration coherence",
+    "automatic.integration_reauth": "Sign in again to restore the integration",
+    "automatic.execution_load_error": (
+        "Home Assistant could not load this automation or script"
+    ),
+    "automatic.backup_name": "Home Assistant backups",
+    "automatic.backup_failed": "Automatic backup creation failed",
+    "automatic.backup_upload": "Automatic backup could not be sent to all destinations",
+    "automatic.backup_partial": "Automatic backup is incomplete",
+    "automatic.backup_partial_upload": (
+        "Automatic backup is incomplete and some transfers failed"
+    ),
+    "automatic.backup_overdue": "The last successful automatic backup is too old",
+    "automatic.backup_local_only": "Automatic backups are only stored locally",
+    "automatic.system_name": "System health",
+    "automatic.system_disk_space": "Low disk space",
+    "automatic.system_disk_wear": "Storage device nearing end of life",
+    "automatic.system_clock": "System clock synchronization failed",
+    "automatic.system_storage": "Home Assistant detected corrupt storage",
+    "automatic.system_supervisor": "Supervisor reports an unhealthy system",
+    "automatic.system_app_start": "Application failed to start",
+    "automatic.system_database": "Critical Recorder database error",
+    "automatic.system_restart": "Home Assistant still needs a restart",
+    "automatic.system_reboot": "The host still needs a reboot",
     "automatic.execution_errors": "Execution ended with an error",
     "automatic.execution_errors_detail": ("Execution ended with an error: {error}"),
     "automatic.flapping": (
@@ -1226,6 +1253,41 @@ class _RuntimeMixin:
                 ):
                     self._schedule_registry_evaluation()
 
+    def _health_enabled(self, source: str) -> bool:
+        pack_id = (
+            source.partition(":")[0]
+            if source.startswith(VIRTUAL_PREFIXES)
+            else EXECUTION_ERRORS_PACK_ID
+        )
+        return self.config["automatic"][pack_id]["enabled"]
+
+    @callback
+    def _health_changed(self, source: str) -> None:
+        """Queue just the affected source, including sources without HA states."""
+        if not (
+            self.monitoring_enabled
+            and self._runtime_phase.can_evaluate
+            and self._health_enabled(source)
+        ):
+            return
+        if source in (system_health.RESTART, system_health.REBOOT):
+            if (
+                (record := self.records.get(source))
+                and record.status is AlertStatus.PENDING
+                and not self._health.restart_requested(source)
+            ):
+                self._interrupted_pending.add(source)
+        elif not source.startswith(VIRTUAL_PREFIXES):
+            key = f"{EXECUTION_ERRORS_PACK_ID}:{source}"
+            if (
+                (record := self.records.get(key))
+                and record.status is AlertStatus.PENDING
+                and record.details.condition_key == LOAD_ERROR
+                and not self._health.issue(source)
+            ):
+                self._interrupted_pending.add(key)
+        self._queue_entity_evaluations((source,))
+
     @callback
     def _config_entry_changed(
         self, change: ConfigEntryChange, changed_entry: ConfigEntry
@@ -1240,7 +1302,10 @@ class _RuntimeMixin:
         ):
             key = integration_errors.PREFIX + changed_entry.entry_id
             record = self.records.get(key)
-            failure = integration_errors.failing(changed_entry)
+            failure = integration_errors.failing(changed_entry) or (
+                integration_errors.eligible(changed_entry)
+                and self._health.issue(key) is not None
+            )
             if record or failure:
                 if (
                     record
@@ -1487,6 +1552,11 @@ class _RuntimeMixin:
                 if self._unloading or not self._runtime_phase.can_evaluate:
                     return False
         entity_ids = self._evaluation_entity_ids()
+        entity_ids.update(
+            key for key in self._health.sources() if self._health_enabled(key)
+        )
+        if not self._health_enabled(backups.AUTOMATIC):
+            self._cancel_pack_recheck(backups.PACK_ID, backups.AUTOMATIC)
         if self.config["automatic"][integration_errors.PACK_ID]["enabled"]:
             entity_ids.update(integration_errors.failure_sources(self.hass))
         if self.config.get("coherence_alert_enabled"):
@@ -1539,8 +1609,8 @@ class _RuntimeMixin:
             return False
         restored_injected = self._inject_restored_entity_for_reconciliation(entity_id)
         now = dt_util.now()
-        entry_source = entity_id.startswith(integration_errors.PREFIX)
-        state = None if entry_source else self.hass.states.get(entity_id)
+        virtual = entity_id.startswith(VIRTUAL_PREFIXES)
+        state = None if virtual else self.hass.states.get(entity_id)
         self._update_automatic_tracking_for_entity(entity_id, state)
         persisted_changed = restored_injected
         immediate_changed = restored_injected
@@ -1580,8 +1650,13 @@ class _RuntimeMixin:
             if state is not None
             else ({}, set())
         )
-        if entry_source:
-            self._add_integration_candidate(entity_id, candidates)
+        load_key = None
+        if virtual:
+            self._add_health_candidate(entity_id, candidates, now)
+        elif entity_id.startswith(("automation.", "script.")):
+            load_key = self._apply_load_error(entity_id, state, candidates)
+            if load_key:
+                indeterminate_candidate_ids.discard(load_key)
         coherence_preserved = self._add_coherence_candidate(entity_id, candidates)
         preserved_ids = self._preserved_record_ids_for_observation(
             entity_id,
@@ -1595,14 +1670,16 @@ class _RuntimeMixin:
             for alert_id in preserved_ids
             if self._record_monitoring_enabled(self.records[alert_id])
         }
-        if entry_source:
-            # The config entry, not an entity state, determines recovery.
+        # Registry issues can be resolved even when no HA state exists.
+        if virtual:
             preserved_ids.discard(entity_id)
+        if load_key:
+            preserved_ids.discard(load_key)
         preserved_ids.discard(COHERENCE_ALERT_ID)
         preserved_ids.update(coherence_preserved)
         persisted_changed |= self._variation_baselines_dirty
         immediate_changed |= self._variation_baselines_dirty
-        collect_occurrences = _new_occurrences is not None and not entry_source
+        collect_occurrences = _new_occurrences is not None and not virtual
 
         for alert_id, (details, delay) in candidates.items():
             record = self.records.get(alert_id)
@@ -1624,7 +1701,7 @@ class _RuntimeMixin:
                 self._set_record(record)
                 persisted_changed = True
                 immediate_changed = True
-                if collect_occurrences:
+                if collect_occurrences and details.condition_key != LOAD_ERROR:
                     _new_occurrences.append(
                         PackOccurrence(
                             source=details,
@@ -1786,34 +1863,143 @@ class _RuntimeMixin:
                     self._fire_resolved(record, now)
         return changed
 
-    def _add_integration_candidate(
-        self, key: str, candidates: dict[str, tuple[AlertDetails, int]]
+    def _load_error_monitored(self, entity_id: str) -> bool:
+        """Core marks invalid automations and scripts unavailable as well."""
+        return (
+            self._health.has_issue(entity_id)
+            and entity_id.startswith(("automation.", "script."))
+            and self._pack_settings(EXECUTION_ERRORS_PACK_ID, entity_id)["enabled"]
+            and self._is_eligible_automatic_source(entity_id)
+        )
+
+    def _apply_load_error(
+        self,
+        entity_id: str,
+        state: State | None,
+        candidates: dict[str, tuple[AlertDetails, int]],
+    ) -> str | None:
+        """An explicit validation issue takes precedence over past executions."""
+        key = f"{EXECUTION_ERRORS_PACK_ID}:{entity_id}"
+        issue = None
+        if self._load_error_monitored(entity_id):
+            candidates.pop(f"{CATEGORY_UNAVAILABLE}:{entity_id}", None)
+            issue = self._health.issue(entity_id)
+        if issue is None:
+            previous = self.records.get(key)
+            if not previous or previous.details.condition_key != LOAD_ERROR:
+                return None
+            # A neutral trace observation may have copied the old load error.
+            if key in candidates and candidates[key][0].condition_key == LOAD_ERROR:
+                del candidates[key]
+            return key
+        config = self._pack_settings(EXECUTION_ERRORS_PACK_ID, entity_id)
+        self._cancel_pack_recheck(EXECUTION_ERRORS_PACK_ID, entity_id)
+        # Discard incomplete runs from before the failed reload.
+        if reset := PACKS_BY_ID[EXECUTION_ERRORS_PACK_ID].reset_entity_handler:
+            reset(self.hass, entity_id)
+        message = self._localized_pack_condition(LOAD_ERROR, {})
+        if state is not None:
+            details = self._details(
+                state,
+                key,
+                EXECUTION_ERRORS_PACK_ID,
+                message,
+                value=message,
+                condition_key=LOAD_ERROR,
+                message=message,
+            )
+        else:
+            details = AlertDetails(
+                id=key,
+                type=EXECUTION_ERRORS_PACK_ID,
+                entity_id=entity_id,
+                name=(issue.translation_placeholders or {}).get("name") or entity_id,
+                integration=issue.domain,
+                value=message,
+                condition=message,
+                condition_key=LOAD_ERROR,
+                message=message,
+            )
+        candidates[key] = details, config["delay"]
+        return key
+
+    def _add_health_candidate(
+        self, key: str, candidates: dict[str, tuple[AlertDetails, int]], now: datetime
     ) -> None:
-        """Use one lifecycle across retries without persisting HA error reasons."""
-        config = self.config["automatic"][integration_errors.PACK_ID]
+        """Use the shared lifecycle for entry, backup and system faults."""
+        pack_id, _, source = key.partition(":")
+        config = self.config["automatic"][pack_id]
+        if pack_id == backups.PACK_ID:
+            self._cancel_pack_recheck(pack_id, key)
         if not config["enabled"]:
             return
-        entry = self.hass.config_entries.async_get_entry(
-            key.removeprefix(integration_errors.PREFIX)
-        )
-        if not integration_errors.eligible(entry):
-            return
-        if entry.state in integration_errors.TRANSIENT:
-            if record := self.records.get(key):
-                candidates[key] = record.details, record.delay
-            return
-        if not integration_errors.failing(entry):
-            return
-        condition_key, delay = integration_errors.failure(entry, config)
+        issue = self._health.issue(key)
+        delay = 0
+        if pack_id == integration_errors.PACK_ID:
+            entry = self.hass.config_entries.async_get_entry(source)
+            if (
+                not integration_errors.eligible(entry)
+                or source in config["excluded_entries"]
+            ):
+                return
+            name, domain, value = (
+                entry.title or entry.domain,
+                entry.domain,
+                entry.state.value,
+            )
+            if issue:
+                condition_key = "automatic.integration_reauth"
+                value = "reauth"
+            elif entry.state in integration_errors.TRANSIENT:
+                if record := self.records.get(key):
+                    candidates[key] = record.details, record.delay
+                return
+            elif integration_errors.failing(entry):
+                condition_key, delay = integration_errors.failure(entry, config)
+            else:
+                return
+        elif pack_id == backups.PACK_ID:
+            if self._health.ignored(key):
+                return
+            result = backups.check(key, self._health.backup_manager, issue, config, now)
+            if isinstance(result, PackRecheck):
+                self._schedule_pack_recheck(pack_id, key, result.delay)
+                return
+            if isinstance(result, PackNeutral):
+                if (
+                    record := self.records.get(key)
+                ) and record.details.condition_key in (
+                    "automatic.backup_overdue",
+                    "automatic.backup_local_only",
+                ):
+                    candidates[key] = record.details, record.delay
+                return
+            if result is None:
+                return
+            name = self._localized_pack_condition("automatic.backup_name", {})
+            domain, condition_key = "backup", result.condition_key
+            value = condition_key.removeprefix("automatic.")
+        else:
+            if key in (system_health.RESTART, system_health.REBOOT):
+                if not self._health.restart_requested(key):
+                    return
+            elif issue is None:
+                return
+            condition_key, delay = system_health.condition(key, config)
+            name = self._localized_pack_condition("automatic.system_name", {})
+            if issue and condition_key == "automatic.system_app_start":
+                name = (issue.translation_placeholders or {}).get("addon") or name
+            domain = issue.domain if issue else "homeassistant"
+            value = source.partition(":")[0]
         message = self._localized_pack_condition(condition_key, {})
         candidates[key] = (
             AlertDetails(
                 id=key,
-                type=integration_errors.PACK_ID,
+                type=pack_id,
                 entity_id=key,
-                name=entry.title or entry.domain,
-                integration=entry.domain,
-                value=entry.state.value,
+                name=name,
+                integration=domain,
+                value=value,
                 condition=message,
                 condition_key=condition_key,
                 message=message,
@@ -2289,10 +2475,12 @@ class _RuntimeMixin:
 
         @callback
         def timer_due(_now: datetime) -> None:
-            self._pack_recheck_timers.pop(key, None)
+            if self._pack_recheck_timers.get(key) is not cancel:
+                return
+            self._pack_recheck_timers.pop(key)
             self._queue_entity_evaluations((entity_id,), collect_occurrences=True)
 
-        self._pack_recheck_timers[key] = async_track_point_in_utc_time(
+        self._pack_recheck_timers[key] = cancel = async_track_point_in_utc_time(
             self.hass,
             timer_due,
             calculate_due_at(dt_util.now(), delay),
@@ -2472,14 +2660,37 @@ class _RuntimeMixin:
                     details.entity_id,
                 )
             )
+        if details.type == CATEGORY_UNAVAILABLE and self._load_error_monitored(
+            details.entity_id
+        ):
+            return False
         if details.type == integration_errors.PACK_ID:
-            return self.config["automatic"][details.type]["enabled"] and (
-                integration_errors.eligible(
-                    self.hass.config_entries.async_get_entry(
-                        details.id.removeprefix(integration_errors.PREFIX)
-                    )
+            config = self.config["automatic"][details.type]
+            entry_id = details.id.removeprefix(integration_errors.PREFIX)
+            return (
+                config["enabled"]
+                and entry_id not in config["excluded_entries"]
+                and integration_errors.eligible(
+                    self.hass.config_entries.async_get_entry(entry_id)
+                )
+                and not (
+                    details.condition_key == "automatic.integration_reauth"
+                    and self._health.ignored(details.id)
                 )
             )
+        if details.type in (backups.PACK_ID, system_health.PACK_ID):
+            config = self.config["automatic"][details.type]
+            return (
+                config["enabled"]
+                and (details.id != backups.LOCAL_ONLY or config["check_offsite"])
+                and not self._health.ignored(details.id)
+            )
+        if (
+            details.type == EXECUTION_ERRORS_PACK_ID
+            and details.condition_key == LOAD_ERROR
+            and self._health.ignored(details.entity_id)
+        ):
+            return False
         if details.type not in PACKS_BY_ID:
             return True
         if not self._is_eligible_automatic_source(details.entity_id):

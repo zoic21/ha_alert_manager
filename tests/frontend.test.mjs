@@ -1781,6 +1781,32 @@ test("late history response cannot restore pending sequence details after activa
   assert.match(dialog.innerHTML, /<ha-card[^>]*data-alert-timeline>/);
 });
 
+test("backup and system alerts expose the correct HA page only to admins", async () => {
+  for (const [type, condition, path] of [["backups", "backup_overdue", "/config/backup"], ["system_health", "system_restart", "/config/repairs"]]) {
+    const panel = tablePanel();
+    panel._packs.push({ id: type, translation_key: type, state_based: false, exception_targets: [] });
+    const key = type + ":source";
+    panel._alerts = { alerts: [{ id: key, type, entity_id: key, name: "Home Assistant",
+      condition_key: "automatic." + condition, value: "raw_value", detected_at: "2026-08-26T12:00:00Z", active_since: "2026-08-26T12:15:00Z",
+    }], pending: [], acknowledge: [] };
+    const row = panel._tableRows("overview")[0];
+    assert.equal(row.entityId, "");
+    const html = panel._renderAlertDetails("overview", row);
+    assert.ok(html.includes('data-action="open-alert-health" data-pack-id="' + type + '"'));
+    assert.doesNotMatch(html, /more-info|configure-alert-monitoring|data-detail-key="current-value"|raw_value/);
+    const links = [];
+    panel._navigate = (path) => links.push(path);
+    panel._closeAlertDetailsDialog = (afterClose) => afterClose();
+    const open = (packId) => handleAlertTableAction.call(panel, "open-alert-health", { dataset: { packId } }, {});
+    await open(type);
+    await open("constructor");
+    panel._hass.user = { is_admin: false };
+    assert.doesNotMatch(panel._renderAlertDetails("overview", row), /open-alert-health/);
+    await open(type);
+    assert.deepEqual(links, [path]);
+  }
+});
+
 test("integration alerts link to HA without treating an entry as an entity", async () => {
   const panel = tablePanel();
   panel._packs.push({ id: "integration_errors", translation_key: "integration_errors", state_based: false, exception_targets: [] });

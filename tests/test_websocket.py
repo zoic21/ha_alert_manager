@@ -181,6 +181,8 @@ def test_websocket_exposes_backend_pack_metadata(hass, entry):
         "flapping",
         "update_available",
         "integration_errors",
+        "backups",
+        "system_health",
     ]
     assert all(pack["translation_key"] == pack["id"] for pack in packs)
     assert all("name" not in pack and "description" not in pack for pack in packs)
@@ -189,8 +191,21 @@ def test_websocket_exposes_backend_pack_metadata(hass, entry):
     assert unifi["prerequisites"] == ["unifi"]
     for pack in packs:
         fields = {field["id"]: field for field in pack["config_fields"]}
-        if pack["id"] == "integration_errors":
+        if pack["id"] in {"backups", "system_health", "integration_errors"}:
             assert not pack["uses_delay"] and not pack["exception_targets"]
+            assert not pack["state_based"]
+        if pack["id"] == "backups":
+            assert set(fields) == {"max_age", "check_offsite"}
+            assert fields["max_age"]["unit"] == "s"
+            assert fields["check_offsite"]["type"] == "boolean"
+            continue
+        if pack["id"] == "system_health":
+            assert set(fields) == {"restart_delay"}
+            assert fields["restart_delay"]["unit"] == "s"
+            continue
+        if pack["id"] == "integration_errors":
+            assert fields["excluded_entries"]["type"] == "config_entries"
+            assert fields.pop("excluded_entries")["options"] == []
             assert set(fields) == {
                 "setup_delay",
                 "migration_delay",

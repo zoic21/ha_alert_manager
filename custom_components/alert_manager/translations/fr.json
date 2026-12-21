@@ -61,7 +61,9 @@
       "notifications_reminder": "Rappels",
       "sequence_progress": "{count}/{total} étapes validées",
       "sequence_progress_label": "Progression de la séquence",
-      "timeline_notification_started_resolved": "Notification d’activation et de résolution envoyée"
+      "timeline_notification_started_resolved": "Notification d’activation et de résolution envoyée",
+      "open_backup": "Ouvrir les sauvegardes",
+      "open_repairs": "Ouvrir les réparations"
     },
     "automatic": {
       "aria_enable": "Activer {name}",
@@ -149,6 +151,18 @@
         },
         "exclude_home_batteries": {
           "label": "Exclure les batteries domestiques"
+        },
+        "excluded_entries": {
+          "label": "Entrées d’intégration exclues"
+        },
+        "backup_max_age": {
+          "label": "Âge maximal (0 pour automatique)"
+        },
+        "backup_check_offsite": {
+          "label": "Alerter si toutes les destinations sont locales"
+        },
+        "restart_delay": {
+          "label": "Délai avant de signaler un redémarrage requis"
         }
       },
       "enable_source_pack": "Activer le pack source {name}",
@@ -216,7 +230,26 @@
         "integration_setup_error": "Échec du chargement de l’intégration",
         "integration_migration_error": "Échec de la migration de l’intégration",
         "integration_setup_retry": "L’intégration tente de se charger à nouveau",
-        "integration_failed_unload": "Échec du déchargement de l’intégration"
+        "integration_failed_unload": "Échec du déchargement de l’intégration",
+        "integration_reauth": "Reconnectez-vous pour rétablir l’intégration",
+        "execution_load_error": "Home Assistant n’a pas pu charger cette automatisation ou ce script",
+        "backup_name": "Sauvegardes Home Assistant",
+        "backup_failed": "Échec de la création de la sauvegarde automatique",
+        "backup_upload": "Échec de l’envoi de la sauvegarde automatique vers une ou plusieurs destinations",
+        "backup_partial": "Sauvegarde automatique incomplète",
+        "backup_partial_upload": "Sauvegarde automatique incomplète et échec de certains transferts",
+        "backup_overdue": "La dernière sauvegarde automatique réussie est trop ancienne",
+        "backup_local_only": "Les sauvegardes automatiques sont uniquement stockées en local",
+        "system_name": "Santé du système",
+        "system_disk_space": "Espace disque insuffisant",
+        "system_disk_wear": "Le disque approche de sa fin de vie",
+        "system_clock": "Échec de la synchronisation de l’horloge système",
+        "system_storage": "Home Assistant a détecté des données de stockage corrompues",
+        "system_supervisor": "Le Supervisor signale un dysfonctionnement du système",
+        "system_app_start": "Échec du démarrage de l’application",
+        "system_database": "Erreur critique de la base de données de Recorder",
+        "system_restart": "Home Assistant doit toujours être redémarré",
+        "system_reboot": "La machine hôte doit toujours être redémarrée"
       },
       "fragments": {
         "duration": "pendant {duration}"
@@ -638,7 +671,7 @@
     },
     "packs": {
       "execution_errors": {
-        "description": "Surveille les automatisations et les scripts dont une exécution se termine en erreur.",
+        "description": "Signale les erreurs de chargement ou d’exécution des automatisations et des scripts. Le seuil d’échecs consécutifs concerne uniquement les exécutions.",
         "name": "Automatisations et scripts en erreur"
       },
       "flapping": {
@@ -665,8 +698,16 @@
         "name": "Mises à jour disponibles"
       },
       "integration_errors": {
-        "description": "Signale une seule alerte par entrée d’intégration en cas d’échec prolongé du chargement, de la migration ou du déchargement, ou de tentatives répétées.",
+        "description": "Une alerte par entrée d’intégration en cas de tentatives répétées, d’échec de chargement, de migration ou de déchargement, ou de demande de reconnexion.",
         "name": "Intégrations en erreur"
+      },
+      "backups": {
+        "name": "Sauvegardes Home Assistant",
+        "description": "Signale les échecs, les sauvegardes automatiques incomplètes ou trop anciennes. En mode automatique, la limite est de 2 jours pour les sauvegardes quotidiennes et de 8 jours sinon."
+      },
+      "system_health": {
+        "name": "Santé du système",
+        "description": "Signale les problèmes de stockage, de base de données, de Supervisor, de démarrage d’application et d’horloge, ainsi que les redémarrages en attente."
       }
     },
     "rules": {

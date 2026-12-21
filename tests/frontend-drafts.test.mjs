@@ -469,6 +469,31 @@ test("integration settings have four duration controls and no entity exceptions"
   assert.doesNotMatch(html, /automatic-exceptions-help|auto-integration_errors-delay|add-pack-map-row/);
 });
 
+test("entry selector keeps missing IDs removable and saves only unique entry IDs", async () => {
+  const { renderAutomaticConfigurationDrawer, hydrateAutomaticControls, collectAutomaticChanges } = await import("../frontend-src/views/automatic.js");
+  const p = panel();
+  const pack = { id: "integration_errors", translation_key: "integration_errors", available: true, uses_delay: false, exception_targets: [],
+    config_fields: [{ id: "excluded_entries", translation_key: "excluded_entries", type: "config_entries", options: [{ value: "01ABC", label: "Main (mqtt)" }] }] };
+  p._packs = [pack];
+  p._config.automatic = { integration_errors: { enabled: true, excluded_entries: ["missing"], label_ids: [] } };
+  p._ensureAutomaticDraft();
+  p._configurationDrawer = { kind: "automatic", id: pack.id };
+  const html = renderAutomaticConfigurationDrawer({ availablePacks: p._packs, draft: p._automaticMapDraft, configurationDrawer: p._configurationDrawer, config: p._config, hass: p._hass, t: (key) => key });
+  assert.match(html, /ha-selector id="auto-integration_errors-excluded_entries"/);
+  const selectors = new Map();
+  p._configureSelector = (id, selector, value, changed) => selectors.set(id, { selector, value, changed });
+  hydrateAutomaticControls.call(p);
+  const { selector, value, changed } = selectors.get("auto-integration_errors-excluded_entries");
+  assert.deepEqual(value, ["missing"]);
+  assert.equal(selector.select.multiple, true);
+  assert.deepEqual(selector.select.options.map((o) => o.value), ["01ABC", "missing"]);
+  changed(["01ABC", "01ABC"]);
+  assert.deepEqual(collectAutomaticChanges.call(p).automatic.integration_errors.excluded_entries, ["01ABC"]);
+  changed([]);
+  assert.deepEqual(collectAutomaticChanges.call(p).automatic.integration_errors.excluded_entries, []);
+  assert.deepEqual(p._config.automatic.integration_errors.excluded_entries, ["missing"]);
+});
+
 test("battery exceptions show a threshold only for percentage sensors", async () => {
   const { renderAutomaticConfigurationDrawer } = await import("../frontend-src/views/automatic.js");
   const pack = automaticPacks().find((item) => item.id === "battery");

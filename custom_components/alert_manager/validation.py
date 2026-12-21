@@ -315,6 +315,18 @@ def _normalize_pack_field(
         return _validate_pack_number(
             value, path, field.minimum, field.maximum, field.step
         )
+    if field.type == "config_entries":
+        if (
+            not isinstance(value, list)
+            or len(value) > 1000
+            or any(
+                not isinstance(item, str)
+                or not re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", item)
+                for item in value
+            )
+        ):
+            raise ValueError(f"{path} must be a list of configuration entry IDs")
+        return list(dict.fromkeys(value))
     if field.type == "boolean":
         if not isinstance(value, bool):
             raise ValueError(f"{path} must be a boolean")

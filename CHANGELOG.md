@@ -5,6 +5,49 @@ Development, beta and release-candidate entries summarize user-facing changes. I
 implementation details, cosmetic adjustments, temporary experiments and changes reverted
 before a stable release are intentionally omitted.
 
+## 2.15.0 — December 21, 2026
+
+### English
+
+- **Home Assistant backups.** Get an alert if an automatic backup fails, is
+  incomplete, cannot reach a destination or gets too old. You can also ask
+  for a warning if all copies stay on the same machine.
+- **System health.** Get notified when Home Assistant reports low disk space,
+  a database problem or an app that failed to start. A required restart
+  triggers an alert after 24 hours by default. You can change this delay.
+- **Integration errors.** See when you need to sign in again. You can exclude
+  one account and keep monitoring the others.
+- **Automations and scripts.** Find out when Home Assistant cannot load one,
+  even before its first run. The same problem no longer appears twice as
+  a load error and an unavailable entity.
+
+**To update**, install 2.15.0 in HACS, restart Home Assistant and refresh your
+browser or reopen the Companion App. The new **Home Assistant backups** and
+**System health** packs are off by default. You can enable them under
+**Configuration → Automatic monitoring**.
+
+### Français
+
+- **Sauvegardes Home Assistant.** Recevez une alerte si une sauvegarde
+  automatique échoue, reste incomplète, ne parvient pas à destination ou
+  devient trop ancienne. Vous pouvez aussi être averti si toutes les copies
+  restent sur la même machine.
+- **Santé du système.** Soyez prévenu si Home Assistant signale un manque
+  d’espace disque, un problème de base de données ou une application qui
+  ne démarre pas. Si un redémarrage reste nécessaire après 24 h, vous
+  recevez une alerte. Ce délai est réglable.
+- **Intégrations en erreur.** Repérez les comptes à reconnecter. Vous pouvez
+  en exclure un tout en continuant à surveiller les autres.
+- **Automatisations et scripts.** Repérez une erreur de chargement avant même
+  la première exécution. Une seule alerte s’affiche si ce même problème rend
+  aussi l’entité indisponible.
+
+**Pour mettre à jour**, installez la version 2.15.0 dans HACS, redémarrez
+Home Assistant et actualisez le navigateur ou rouvrez l’application Companion.
+Les nouveaux packs **Sauvegardes Home Assistant** et **Santé du système**
+sont désactivés par défaut. Vous pouvez les activer dans
+**Configuration → Surveillance automatique**.
+
 ## 2.14.0 — December 21, 2026
 
 ### English

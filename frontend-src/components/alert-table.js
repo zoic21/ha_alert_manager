@@ -10,6 +10,9 @@ import { esc } from "../utils/escaping.js";
 import { DEFAULT_TABLE_STATE, REQUIRED_COLUMNS } from "../utils/table-preferences.js";
 import { mobileTablePageStyles, mobileDataTableStyles } from "../styles/responsive-styles.js";
 
+const healthPage = { backups: "/config/backup", system_health: "/config/repairs" };
+const withoutEntity = (type) => type === "integration_errors" || Object.hasOwn(healthPage, type);
+
 export function disconnectMobileTableLayout() {
     this._mobileTableLayoutObserver?.disconnect();
     this._mobileTableLayoutObserver = null;
@@ -436,7 +439,7 @@ export function tableRows(kind, historyEvents = []) {
         status,
         statusGroupLabel: finalLabel,
         statusLabel: finalLabel,
-        entityId: source.type === "integration_errors" ? "" : source.entity_id || "",
+        entityId: withoutEntity(source.type) ? "" : source.entity_id || "",
         entityName: entityName || source.entity_id || "—",
         deviceId: source.device_id || "",
         device: source.device_name || "",
@@ -450,7 +453,7 @@ export function tableRows(kind, historyEvents = []) {
         labels: metadata.labels,
         labelIds: metadata.labels.map((label) => label.id),
         message,
-        value: source.type === "integration_errors" ? "" : this._displayValue(value, source.unit, source.entity_id),
+        value: withoutEntity(source.type) ? "" : this._displayValue(value, source.unit, source.entity_id),
         rawValue: value,
         condition,
         sequenceProgress: !history && source.condition_key === "rule.sequence_pending"
@@ -952,6 +955,8 @@ export function alertDetailsItems(kind, row) {
       && (!targetFilter.device_class || !targetState?.attributes?.device_class || [].concat(targetFilter.device_class).includes(targetState.attributes.device_class));
     const canConfigureMonitoring = targetExists && targetMatches && !this._readOnly && monitoringPack && monitoringPack.available !== false && (!flapping || (this._packs ?? []).some((pack) => pack.id === monitoringSource && pack.available !== false));
     const items = [
+      ...(!this._readOnly && Object.hasOwn(healthPage, row.source?.type)
+        ? [linked("health", this._t("table.columns.rule"), this._t(row.source.type === "backups" ? "alert_details.open_backup" : "alert_details.open_repairs"), "open-alert-health", { packId: row.source.type })] : []),
       ...(canConfigureMonitoring ? [linked("monitoring", this._t("tabs.automatic"), this._t("automatic.configure_monitoring"), "configure-alert-monitoring", { packId: monitoringPack.id, sourceId: monitoringSource, entityId: row.entityId })] : []),
       ...(row.source?.condition_params?.resolution_reason === "monitoring_disabled" ? [{ key: "resolution_reason", label: this._t("rules.resolution_reason"), value: this._t("automatic.administrative_resolution") }] : []),
       ...(!this._readOnly && row.source?.type === "coherence" ? [linked("coherence", this._t("coherence.title"), this._t("coherence.open"), "open-alert-coherence")] : []),
@@ -978,7 +983,7 @@ export function alertDetailsItems(kind, row) {
       integrationError && !this._readOnly && row.integration
         ? linked("integration", this._t("table.columns.integration"), row.integrationLabel || row.integration, "open-alert-integration", { integration: row.integration })
         : { key: "integration", label: this._t("table.columns.integration"), value: row.integrationLabel || row.integration },
-      ...(kind === "history" || integrationError ? [] : [{
+      ...(kind === "history" || withoutEntity(row.source?.type) ? [] : [{
         key: "current-value",
         label: this._t("alert_details.current_value"),
         value: alertCurrentValue.call(this, row),
@@ -1788,6 +1793,14 @@ export async function handleAlertTableAction(action, button, event) {
     event.preventDefault?.();
     event.stopPropagation?.();
     this._closeAlertDetailsDialog(() => this._navigate("/alert-manager/coherence"));
+    return true;
+  }
+  if (action === "open-alert-health") {
+    event.preventDefault?.();
+    event.stopPropagation?.();
+    const packId = button.dataset.packId;
+    if (this._readOnly || !Object.hasOwn(healthPage, packId)) return true;
+    this._closeAlertDetailsDialog(() => this._navigate(healthPage[packId]));
     return true;
   }
   if (action === "open-alert-integration") {

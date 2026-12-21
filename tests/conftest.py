@@ -69,6 +69,7 @@ trace_const.DATA_TRACE = "trace"
 
 const = _module("homeassistant.const")
 const.__version__ = "2026.9.0"
+const.EVENT_COMPONENT_LOADED = "component_loaded"
 
 json_helper = _module("homeassistant.helpers.json")
 
@@ -468,6 +469,20 @@ def async_dispatcher_connect(hass, signal, listener):
 
 dispatcher.async_dispatcher_send = async_dispatcher_send
 dispatcher.async_dispatcher_connect = async_dispatcher_connect
+
+issue_registry = _module("homeassistant.helpers.issue_registry")
+issue_registry.EVENT_REPAIRS_ISSUE_REGISTRY_UPDATED = "repairs_issue_registry_updated"
+issue_registry.IssueSeverity = SimpleNamespace(
+    CRITICAL="critical", ERROR="error", WARNING="warning"
+)
+issue_registry.async_get = lambda hass: hass.issues
+system_state = _module("homeassistant.helpers.system_state")
+system_state.async_get = lambda hass: hass.system_state
+system_state.async_subscribe = lambda hass, listener: async_dispatcher_connect(
+    hass, "system_state_updated", listener
+)
+backup_component = _module("homeassistant.components.backup")
+backup_component.async_get_manager = lambda hass: hass.backup_manager
 
 event_helper = _module("homeassistant.helpers.event")
 
@@ -878,7 +893,17 @@ class FakeHass:
         self.commands = []
         self.notifications = {}
         self.shutdown_jobs = []
-        self.config = SimpleNamespace(language="fr")
+        self.config = SimpleNamespace(language="fr", components=set())
+        self.issues = SimpleNamespace(issues={})
+        self.issues.async_get_issue = lambda domain, issue_id: self.issues.issues.get(
+            (domain, issue_id)
+        )
+        self.system_state = SimpleNamespace(
+            home_assistant_restart_required=False,
+            home_assistant_restart_dismissed=False,
+            host_reboot_required=False,
+            host_reboot_dismissed=False,
+        )
         self.services = FakeServices()
         self.auth = FakeAuth()
         self.config_entries = FakeConfigEntries()

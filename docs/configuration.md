@@ -15,13 +15,19 @@ Open **Configuration → Automatic monitoring** to enable and configure the pack
 | Unavailable entities | An entity remains `unavailable`. |
 | Connectivity | A `binary_sensor` with `device_class: connectivity` remains `off`. |
 | Low battery | The battery level reaches or falls below the threshold (15% by default), or a low-battery binary sensor turns on. |
-| Integration errors | A Home Assistant integration entry fails to load, migrate or unload, or keeps retrying setup. Disabled by default. |
+| Integration errors | An entry needs authentication, fails to load, migrate or unload, or keeps retrying setup. Disabled by default. |
+| Home Assistant backups | An automatic backup fails, is incomplete or becomes overdue. Optionally checks for a remote destination. Disabled by default. |
+| System health | Home Assistant or Supervisor reports a system fault or a restart that is still required. Disabled by default. |
 | UniFi | A UniFi network `device_tracker` remains away from `home`. |
 | Available updates | A Home Assistant `update` entity is `on`. |
-| Automation and script errors | An execution finishes with an error; a successfully completed execution resolves the alert. |
+| Automation and script errors | Home Assistant rejects the configuration or an execution finishes with an error. |
 | Flapping / instability | The same anomaly recurs within a detection window. |
 
-Shared alerts, history, events and notifications identify the failed automation or script and show a generic error message. Administrators can inspect the detailed error in the original Home Assistant trace. This also applies to instability alerts triggered by repeated failures.
+### Automation and script errors
+
+A validation issue in **Settings → System → Repairs** can trigger an alert even before the first run. The same entity exclusions and delay apply. When Home Assistant also marks that entity unavailable, only the load error is shown if this check is enabled for the entity. Correct the configuration and reload it to clear the issue. The consecutive failure threshold applies only to actual executions. A successful run clears an execution error.
+
+One alert follows each automation or script. Shared alerts, history, events and notifications show a generic message. Administrators can inspect validation details in Repairs or runtime errors in the original trace.
 
 ### Low batteries
 
@@ -46,10 +52,31 @@ Enable **Integration errors** under **Configuration → Automatic monitoring**. 
 | Migration | 15 minutes | `migration_delay: 900` |
 | Repeated setup attempts | 1 hour | `retry_delay: 3600` |
 | Unload | 5 minutes | `unload_delay: 300` |
+| Sign-in required | Immediate | Uses the Home Assistant reauthentication issue |
 
-A setup retry keeps the original detection time. If the error changes while pending, the new delay is measured from that time. A successful load clears the alert. Disabling or removing the entry ends monitoring without a recovery notification. Disabled and ignored entries and Alert Manager itself are skipped.
+Use **Excluded integration entries** to silence one account or device while keeping other entries from the same integration monitored. YAML accepts a list of configuration entry IDs in `excluded_entries`. A request to sign in again takes precedence over a simultaneous setup error. The alert stays open until both problems are cleared.
+
+A setup retry keeps the original detection time. If the error changes while pending, the new delay is measured from that time. A successful load clears a setup failure. Excluding, disabling or removing the entry ends monitoring without a recovery notification. Disabled and ignored entries and Alert Manager itself are skipped.
 
 This pack supports notification labels. It monitors configuration entries directly, so device and entity exceptions and flapping detection do not apply. In events, the source key `integration_errors:<entry_id>` identifies the entry. It does not create an entity in Home Assistant.
+
+### Home Assistant backups
+
+Enable **Home Assistant backups** to monitor automatic backups, including those started with automatic settings from an automation. Alert Manager’s own configuration exports are separate.
+
+- One alert covers creation failures, missing folders or apps, failed transfers to a destination such as a NAS, and overdue backups. A failure reported in Repairs takes priority over age.
+- **Maximum age** (`max_age` in seconds) defaults to `0` for automatic timing. The limit is 48 hours for a daily schedule and 8 days otherwise. Set a longer limit for less frequent backups. The age check needs a configured destination and a successful automatic backup timestamp from Home Assistant.
+- **Warn if all destinations are local** (`check_offsite`, off by default) raises a separate alert when all configured destinations are local. It checks the destination list. It does not verify that a remote copy is readable.
+
+The checks run at startup, on backup and destination events, and at the age deadline. If Home Assistant emits no event after editing only the backup schedule or destinations, the new settings take effect on the next evaluation. Administrators can open **Backups** from an alert.
+
+### System health
+
+Enable **System health** to follow low disk space, disk wear, corrupted storage, critical Recorder database errors, an unhealthy Supervisor, app startup failures and clock synchronization failures. Only faults explicitly reported by Home Assistant are monitored. Supervisor checks depend on the installation.
+
+A request to restart Home Assistant or reboot the host must remain present for 24 hours by default. Adjust `restart_delay` in seconds, or use `0` for immediate alerts. On versions without native restart flags, the pack uses available repair issues. Dismissing a monitored issue stops its alert without a recovery notification.
+
+These two packs support notification labels. They use internal source keys beginning with `backups:` and `system_health:` and create no Home Assistant entities. They have no device or entity exceptions and do not participate in flapping detection.
 
 ### Delays, exclusions and overrides
 
@@ -181,7 +208,7 @@ If a known field in the saved configuration has an invalid value at startup, the
 
 Older configurations, version-1 YAML and backups convert shared trigger delays into explicit pack defaults and per-entity delays into pack exceptions, including disabled packs. Battery thresholds, consecutive failed-cycle counts and source-priority flapping values retain their behavior.
 
-Direct entity/device exclusions become disabled exceptions in compatible packs while preserving applicable thresholds and delays. Unsupported target kinds and entity domains are removed, including from configurations already migrated to 2.4 and flapping source-pack exceptions. Automation/script errors accept only `automation` and `script` entities, battery accepts `sensor` and `binary_sensor` entities, connectivity accepts `binary_sensor` entities, UniFi accepts `device_tracker` entities, and available updates accepts only `update` entities. Automation/script errors and available updates do not accept device exceptions. Integration errors do not accept device or entity exceptions. Device classes and integration ownership are not used for destructive cleanup because they may be unknown at startup or change later. Global label exclusions remain unchanged; no Home Assistant labels or registry entries are created or modified. Missing targets remain in exception maps so they stay excluded if they return. Invalid source data leaves the original configuration recoverable.
+Direct entity/device exclusions become disabled exceptions in compatible packs while preserving applicable thresholds and delays. Unsupported target kinds and entity domains are removed, including from configurations already migrated to 2.4 and flapping source-pack exceptions. Automation/script errors accept only `automation` and `script` entities, battery accepts `sensor` and `binary_sensor` entities, connectivity accepts `binary_sensor` entities, UniFi accepts `device_tracker` entities, and available updates accepts only `update` entities. Automation/script errors and available updates do not accept device exceptions. Integration errors, Home Assistant backups and system health do not accept device or entity exceptions. Device classes and integration ownership are not used for destructive cleanup because they may be unknown at startup or change later. Global label exclusions remain unchanged; no Home Assistant labels or registry entries are created or modified. Missing targets remain in exception maps so they stay excluded if they return. Invalid source data leaves the original configuration recoverable.
 
 ## Runtime diagnostics
 
