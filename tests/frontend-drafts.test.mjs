@@ -391,13 +391,18 @@ test("pack-declared boolean, text and choice fields survive drafts and sparse ov
     assert.match(html, new RegExp(`id="auto-sample-entity_overrides-0-${id}"`));
   }
   assert.match(html, /type="text" value="check"/);
+  assert.match(html, /<ha-switch id="auto-sample-strict"[^>]*checked/);
+  assert.ok(html.indexOf('id="auto-sample-mode"') < html.indexOf('id="auto-sample-strict"'));
+  const strict = control(p, "#auto-sample-strict", { checked: true }, ".configuration-drawer");
   const selectors = new Map();
   p._configureSelector = (id, selector, value, changed) => selectors.set(id, { selector, value, changed });
   hydrateAutomaticControls.call(p);
-  assert.equal(selectors.get("auto-sample-strict").selector.select.mode, "dropdown");
+  assert.equal(selectors.has("auto-sample-strict"), false);
+  assert.deepEqual(selectors.get("auto-sample-entity_overrides-0-strict").selector.select.options.map((o) => o.value), ["inherit", "enabled", "disabled"]);
   assert.equal(selectors.get("auto-sample-entity_overrides-0-mode").value, "inherit");
   assert.equal(selectors.get("auto-sample-entity_overrides-0-mode").selector.select.mode, "dropdown");
-  selectors.get("auto-sample-strict").changed("disabled");
+  strict.checked = false;
+  strict.onchange();
   selectors.get("auto-sample-mode").changed(JSON.stringify("slow"));
   selectors.get("auto-sample-entity_overrides-0-strict").changed("inherit");
   selectors.get("auto-sample-entity_overrides-0-mode").changed(JSON.stringify("slow"));
@@ -411,6 +416,36 @@ test("pack-declared boolean, text and choice fields survive drafts and sparse ov
   assert.equal(changes.mode, "slow");
   assert.equal(changes.message, "door open");
   assert.deepEqual(changes.entity_overrides["sensor.a"], { mode: "slow", message: "check device" });
+});
+
+test("backup switch explains local storage and keeps a boolean through save", async () => {
+  const p = panel();
+  p._packs = [{ id: "backups", uses_delay: false, exception_targets: [], config_fields: [
+    { id: "check_offsite", type: "boolean", translation_key: "backup_check_offsite", default: false },
+  ] }];
+  p._config.automatic = { backups: { enabled: true, label_ids: [], check_offsite: false } };
+  p._configurationDrawer = { kind: "automatic", id: "backups" };
+  p._t = (key) => key;
+  const html = p._renderAutomatic();
+  const contents = html.match(/<ha-switch id="auto-backups-check_offsite"[^>]*>(.*?)<\/ha-switch>/s)?.[1];
+  assert.match(contents, /automatic\.fields\.backup_check_offsite\.label/);
+  assert.match(contents, /<small>automatic\.fields\.backup_check_offsite\.help<\/small>/);
+  assert.doesNotMatch(html, /<ha-selector id="auto-backups-check_offsite"|id="auto-backups-check_offsite"[^>]*checked/);
+  const toggle = control(p, "#auto-backups-check_offsite", { tagName: "HA-SWITCH", checked: false }, ".configuration-drawer");
+  p._hydrateAutomaticControls();
+  toggle.checked = true;
+  toggle.onchange();
+  assert.match(p._renderAutomatic(), /id="auto-backups-check_offsite"[^>]*checked/);
+  assert.equal(p._automaticDirty, false);
+  assert.equal(p._config.automatic.backups.check_offsite, false);
+  let saved;
+  p._call = async (message) => { saved = message.config.automatic.backups; return null; };
+  await p._saveAutomatic();
+  assert.deepEqual(saved, { enabled: true, label_ids: [], check_offsite: true });
+  toggle.checked = false;
+  toggle.onchange();
+  await p._saveAutomatic();
+  assert.equal(saved.check_offsite, false);
 });
 
 

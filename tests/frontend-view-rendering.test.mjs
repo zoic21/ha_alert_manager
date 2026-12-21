@@ -985,6 +985,37 @@ test("exception hydration preserves expansion and captures edits on collapse wit
   assert.ok(panel._configurationDrawer.expandedExceptions.has(row));
 });
 
+test("system health shows a switch, a separate app delay and filtered app exclusions", () => {
+  const pack = { id: "system_health", uses_delay: false, state_based: false,
+    target_filter: { domain: "binary_sensor", integration: "hassio", device_class: "running" },
+    exception_targets: ["entity"], config_fields: [
+      { id: "monitor_stopped_apps", type: "boolean", translation_key: "monitor_stopped_apps", default: false },
+      { id: "app_stop_delay", type: "number", translation_key: "app_stop_delay", unit: "s", default: 900 },
+      { id: "entity_overrides", type: "entity_settings_map", translation_key: "excluded_apps", fields: [{ id: "enabled", type: "boolean", options: [false] }] },
+    ] };
+  const config = { automatic: { system_health: { enabled: true, monitor_stopped_apps: true, app_stop_delay: 900, entity_overrides: {} } } };
+  const draft = { system_health: automaticPackToDraft(pack, config.automatic.system_health) };
+  const drawer = { kind: "automatic", id: pack.id };
+  const markup = renderAutomatic({ availablePacks: [pack], config, draft, configurationDrawer: drawer, t });
+  assert.match(markup, /<ha-switch id="auto-system_health-monitor_stopped_apps"[^>]*checked/);
+  assert.match(markup, /auto-system_health-app_stop_delay/);
+  assert.match(markup, /automatic\.fields\.excluded_apps\.help/);
+  const help = markup.indexOf("automatic.system_health_help.title");
+  assert.ok(help > markup.indexOf("automatic.fields.excluded_apps.help"));
+  assert.ok(help < markup.indexOf('data-action="save-automatic"'));
+  for (const topic of ["storage", "system", "apps"]) {
+    assert.ok(markup.includes(`<li>automatic.system_health_help.${topic}</li>`));
+  }
+  assert.doesNotMatch(markup, /excluded_update_entities|add-pack-map-row|auto-system_health-delay/);
+  let filter;
+  hydrateAutomaticControls.call({
+    _packs: [pack], _automaticMapDraft: draft, _configurationDrawer: drawer,
+    _ensureAutomaticDraft() {}, _t: t, shadowRoot: { querySelector: () => null, querySelectorAll: () => [] },
+    _configureSelector(id, schema) { if (id.endsWith("-exclusions")) filter = schema.entity.filter; },
+  });
+  assert.deepEqual(filter, pack.target_filter);
+});
+
 test("update pack shows only exclusions and saves disabled rows through the shared draft", () => {
   const pack = { id: "update_available", target_filter: { domain: "update" }, exception_targets: ["entity"], config_fields: [
     { id: "entity_overrides", type: "entity_settings_map", translation_key: "excluded_update_entities", sparse: false, fields: [{ id: "enabled", type: "boolean", default: false, options: [false] }] },
@@ -995,6 +1026,7 @@ test("update pack shows only exclusions and saves disabled rows through the shar
   const context = { availablePacks: [pack], config, draft, configurationDrawer: drawer, t };
   const markup = renderAutomatic(context);
   assert.match(markup, /auto-update_available-entity_overrides-exclusions/);
+  assert.doesNotMatch(markup, /automatic\.system_health_help/);
   assert.match(markup, /auto-update_available-labels/);
   assert.match(markup, /auto-update_available-delay/);
   assert.doesNotMatch(markup, /data-pack-setting|device_overrides|inheritance_help|add-pack-map-row/);

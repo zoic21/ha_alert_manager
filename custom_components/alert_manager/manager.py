@@ -23,6 +23,7 @@ from homeassistant.util import dt as dt_util
 from .coherence import schedule_coherence_scans
 from .entity_replacement import EntityReplacement
 from .health import HealthSources
+from .manager_analysis import _AnalysisMixin
 from .manager_api import _ApiMixin
 from .manager_recovery import _RecoveryMixin
 from .manager_runtime import _RuntimeMixin
@@ -59,6 +60,7 @@ _STOPPING_CORE_STATES = frozenset(
 class AlertManager(
     _RuntimeMixin,
     _TemplatesMixin,
+    _AnalysisMixin,
     _ApiMixin,
     _RecoveryMixin,
     _StateMixin,
@@ -106,6 +108,12 @@ class AlertManager(
         self._device_registry = dr.async_get(hass)
         self._area_registry = ar.async_get(hass)
         self._config_mutation_lock = asyncio.Lock()
+        self._analysis_lock = asyncio.Lock()
+        self._analysis_preview_lock = asyncio.Lock()
+        self._analysis_cancel: Callable[[], None] | None = None
+        self._analysis_generation = 0
+        self._analysis_due: dict[str, datetime] = {}
+        self._analysis_ready: dict[str, dict[str, Any]] = {}
         self._deferred_bus_events: list[tuple[str, dict[str, Any]]] | None = None
         self._history_archive_lock = asyncio.Lock()
         self.config: dict[str, Any] = {}
@@ -129,6 +137,9 @@ class AlertManager(
         self._health = HealthSources(hass, self._health_changed)
         self._pack_entry_unsubscribers: dict[str, Callable[[], None]] = {}
         self._timers: dict[str, Callable[[], None]] = {}
+        self._rule_next_evaluation: dict[str, datetime] = {}
+        self._rule_recheck_timers: dict[str, Callable[[], None]] = {}
+        self._queued_rule_rechecks: dict[str, set[str]] = {}
         self._pack_recheck_timers: dict[tuple[str, str], Callable[[], None]] = {}
         if self.hass.state is CoreState.running:
             self._runtime_phase = RuntimePhase.RUNNING
@@ -299,7 +310,7 @@ class AlertManager(
             self._runtime_phase = RuntimePhase.STARTUP_GRACE
 
         self._unsubscribers.append(self._health.stop)
-        self._health.start()
+        self._health.start(self.records.keys())
         self._unsubscribers.extend(
             (
                 self.hass.bus.async_listen(EVENT_STATE_CHANGED, self._state_changed),

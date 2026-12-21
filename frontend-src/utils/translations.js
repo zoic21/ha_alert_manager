@@ -3,6 +3,19 @@ import { esc } from "./escaping.js";
 const PANEL_TRANSLATION_LOADING_KEY = "component.alert_manager.config_panel.loading";
 
 const VALIDATION_ERROR_KEYS = new Map([
+  ["Invalid history settings", "invalid_history_settings"],
+  ["History requires complete periods", "history_requires_complete_periods"],
+  ["Invalid history metric", "invalid_history_metric"],
+  ["Invalid history window", "invalid_history_window"],
+  ["Invalid history target state", "invalid_history_target_state"],
+  ["Invalid history confirmations", "invalid_history_confirmations"],
+  ["Invalid history comparison", "invalid_history_comparison"],
+  ["Invalid history interval", "invalid_history_interval"],
+  ["Invalid history parts", "invalid_history_parts"],
+  ["Invalid anomaly settings", "invalid_anomaly_settings"],
+  ["Invalid history range", "invalid_history_range"],
+  ["Recorder history unavailable", "recorder_history_unavailable"],
+  ["Recorder history truncated", "recorder_history_truncated"],
   ["Invalid resolution condition", "resolution_condition"],
   ["Sequence requires zero delay and no template", "sequence_options"],
   ["Sequence fields require a sequence source", "sequence_source"],
@@ -35,6 +48,8 @@ const VALIDATION_ERROR_KEYS = new Map([
   ["Rule condition_template is required for Jinja-only rules", "jinja_required"],
   ["Rule condition_template is required for Variation rules", "variation_condition_required"],
   ["Duration must be an integer", "duration_integer"],
+  ["Invalid rule evaluation interval", "evaluation_interval_invalid"],
+  ["Transitions and sequences require event-driven evaluation", "evaluation_interval_event"],
   ["Duration must be between 0 and 31536000 seconds", "duration_range"],
   ["Numeric operators require one finite numeric value", "numeric_value_required"],
   ["Range operators require exactly two numeric bounds", "range_bounds_required"],

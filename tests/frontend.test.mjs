@@ -673,6 +673,7 @@ test("new rules start enabled with safe defaults", () => {
     value: [""],
     duration: 900,
     auto_resolve: 1,
+    evaluation_interval: 0,
     message: "",
     update_message_when_active: false,
     condition_template: "",
@@ -1439,6 +1440,7 @@ test("rule save button explicitly creates a rule and keeps typed values", async 
         operator: "equals",
         value: ["0"],
         duration: 900,
+        evaluation_interval: 0,
         message: "État :\n{{ states('todo.liste_d_achats') }}",
         update_message_when_active: false,
         condition_template: "{{ true }}",
@@ -1782,7 +1784,12 @@ test("late history response cannot restore pending sequence details after activa
 });
 
 test("backup and system alerts expose the correct HA page only to admins", async () => {
-  for (const [type, condition, path] of [["backups", "backup_overdue", "/config/backup"], ["system_health", "system_restart", "/config/repairs"]]) {
+  for (const [type, condition, path] of [
+    ["backups", "backup_overdue", "/config/backup"],
+    ["system_health", "system_restart", "/config/repairs"],
+    ["system_health", "system_app_start", "/config/repairs"],
+    ["system_health", "system_app_stopped", "/config/apps"],
+  ]) {
     const panel = tablePanel();
     panel._packs.push({ id: type, translation_key: type, state_based: false, exception_targets: [] });
     const key = type + ":source";
@@ -1797,7 +1804,8 @@ test("backup and system alerts expose the correct HA page only to admins", async
     const links = [];
     panel._navigate = (path) => links.push(path);
     panel._closeAlertDetailsDialog = (afterClose) => afterClose();
-    const open = (packId) => handleAlertTableAction.call(panel, "open-alert-health", { dataset: { packId } }, {});
+    const apps = html.match(/data-action="open-alert-health"[^>]*data-apps="(true)"/)?.[1];
+    const open = (packId) => handleAlertTableAction.call(panel, "open-alert-health", { dataset: { packId, apps } }, {});
     await open(type);
     await open("constructor");
     panel._hass.user = { is_admin: false };
@@ -3105,6 +3113,7 @@ test("overview status summaries filter the table directly", async () => {
   panel._alerts.pending = [currentAlert({ id: "pending:test", entity_id: "sensor.pending" })];
   assert.deepEqual(panel._filteredTableRows("overview", panel._tableRows("overview")).map((row) => row.status), ["pending"]);
   const styles = compactCss(panel._styles());
+  assert.ok(styles.includes(".pending{color:color-mix(in srgb,var(--warning-color) 67%,var(--primary-text-color))}"));
   assert.match(styles, /\.acknowledged\{color:var\(--ha-color-on-primary-normal/);
   assert.match(styles, /\.summary\{display:grid;grid-template-columns:repeat\(4,minmax\(0,1fr\)\)/);
   assert.match(styles, /@media\(max-width:1000px\)\{\.summary\{grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);
@@ -4000,6 +4009,8 @@ test("custom rule choices use native Home Assistant selects", () => {
     { value: "value_transition", label: "Transition" },
     { value: "value_sequence", label: "Séquence" },
     { value: "value_variation", label: "Variation" },
+    { value: "period", label: "Analyse sur une période" },
+    { value: "anomaly", label: "Comportement inhabituel" },
     { value: "unchanged", label: "Aucun changement" },
     { value: "jinja", label: "Jinja" },
   ]);

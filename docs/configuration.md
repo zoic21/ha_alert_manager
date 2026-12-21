@@ -17,9 +17,9 @@ Open **Configuration → Automatic monitoring** to enable and configure the pack
 | Low battery | The battery level reaches or falls below the threshold (15% by default), or a low-battery binary sensor turns on. |
 | Integration errors | An entry needs authentication, fails to load, migrate or unload, or keeps retrying setup. Disabled by default. |
 | Home Assistant backups | An automatic backup fails, is incomplete or becomes overdue. Optionally checks for a remote destination. Disabled by default. |
-| System health | Home Assistant or Supervisor reports a system fault or a restart that is still required. Disabled by default. |
+| System health | Home Assistant or Supervisor reports a fault or a required restart. Optionally monitor stopped apps. Disabled by default. |
 | UniFi | A UniFi network `device_tracker` remains away from `home`. |
-| Available updates | A Home Assistant `update` entity is `on`. |
+| Available updates | An update remains available for 5 minutes by default. Existing delay settings are preserved. |
 | Automation and script errors | Home Assistant rejects the configuration or an execution finishes with an error. |
 | Flapping / instability | The same anomaly recurs within a detection window. |
 
@@ -66,17 +66,23 @@ Enable **Home Assistant backups** to monitor automatic backups, including those 
 
 - One alert covers creation failures, missing folders or apps, failed transfers to a destination such as a NAS, and overdue backups. A failure reported in Repairs takes priority over age.
 - **Maximum age** (`max_age` in seconds) defaults to `0` for automatic timing. The limit is 48 hours for a daily schedule and 8 days otherwise. Set a longer limit for less frequent backups. The age check needs a configured destination and a successful automatic backup timestamp from Home Assistant.
-- **Warn if all destinations are local** (`check_offsite`, off by default) raises a separate alert when all configured destinations are local. It checks the destination list. It does not verify that a remote copy is readable.
+- **Alert me if no external backup is configured** (`check_offsite`, off by default) raises a separate alert when only the Home Assistant drive is selected. Adding a NAS or cloud destination prevents this alert. This check uses the configured destinations and cannot verify that a remote copy is readable. Transfer failures are reported separately.
 
 The checks run at startup, on backup and destination events, and at the age deadline. If Home Assistant emits no event after editing only the backup schedule or destinations, the new settings take effect on the next evaluation. Administrators can open **Backups** from an alert.
 
 ### System health
 
-Enable **System health** to follow low disk space, disk wear, corrupted storage, critical Recorder database errors, an unhealthy Supervisor, app startup failures and clock synchronization failures. Only faults explicitly reported by Home Assistant are monitored. Supervisor checks depend on the installation.
+Enable **System health** to follow low disk space, disk wear, corrupted storage, critical Recorder database errors, an unhealthy Supervisor, app startup failures and clock synchronization failures. Supervisor checks depend on the installation.
 
 A request to restart Home Assistant or reboot the host must remain present for 24 hours by default. Adjust `restart_delay` in seconds, or use `0` for immediate alerts. On versions without native restart flags, the pack uses available repair issues. Dismissing a monitored issue stops its alert without a recovery notification.
 
-These two packs support notification labels. They use internal source keys beginning with `backups:` and `system_health:` and create no Home Assistant entities. They have no device or entity exceptions and do not participate in flapping detection.
+**Monitor stopped apps** (`monitor_stopped_apps`) is off by default. On installations with Supervisor, enable the **Running** binary sensor for each app that should stay on. Alert Manager watches those sensors automatically. A continuous stop raises an alert after **15 minutes** (`app_stop_delay: 900` in seconds). An unknown or unavailable reading interrupts the delay and keeps an already active alert open.
+
+An explicit startup failure still raises an immediate alert. If both signals refer to the same app, they share one alert until the app runs again and the startup failure clears. **Excluded apps** lets you select Running sensors to silence both checks for those apps. Exclude tools that you only start when needed.
+
+If a custom rule already checks these sensors, verify the selected apps and delay, then disable that rule to avoid duplicate notifications. Custom rules remain independent.
+
+The backups and system health packs support notification labels. They use internal source keys beginning with `backups:` and `system_health:`, create no Home Assistant entities and do not participate in flapping detection.
 
 ### Delays, exclusions and overrides
 

@@ -18,6 +18,30 @@ If you delete a label in Home Assistant, [run a coherence scan](coherence.md#run
 to find rules that still use it, including disabled rules. Select **Open** on
 each finding to remove or replace the label in the rule editor.
 
+## Limit repeated evaluations
+
+Use **Minimum evaluation interval** beside the trigger delay for expensive conditions
+or frequently updated sensors. Zero (the default) keeps the usual event-driven
+behavior. In YAML, both settings are in whole seconds.
+
+```yaml
+evaluation_interval: 600
+duration: 2700
+```
+
+With these settings each entity is checked immediately on setup. Changes during
+the next ten minutes are combined into one check of the latest state at the end
+of that window. Further changes do not push the deadline back. Outside the window
+the next change is evaluated immediately. No extra polling loop is created.
+
+The 45-minute trigger delay starts when an evaluation detects the anomaly.
+Alert Manager checks the condition again at the activation deadline even if the
+interval has not elapsed. **Test** and manual reevaluation also run immediately.
+
+A short anomaly or recovery between checks can be missed. Leave the interval at
+zero when every change matters. Transitions and sequences always observe events
+and do not offer this setting.
+
 ## Find and organize rules
 
 On mobile, the page header scrolls together with the rules table to leave more
@@ -43,6 +67,8 @@ attribute comparisons omit the unit.
 | Operation | YAML source | Use it to |
 | --- | --- | --- |
 | Value | `value` | Compare the state or an attribute with an expected value, threshold or range, or check that this specific value has stopped changing. |
+| Period analysis | `period` | Compare an aggregate over a completed window with a threshold or range. |
+| Unusual behavior | `anomaly` | Detect sustained deviations from earlier measurements. |
 | Variation | `value_variation` | Measure a numeric change from a baseline recorded when a Jinja condition becomes true. |
 | Sequence | `value_sequence` | Recognize 2–20 ordered conditions on the same state or attribute before creating an alert. |
 | Transition | `value_transition` | Observe a specific `from_value` → `to_value` change and resolve the resulting alert after a duration, when the arrival value is left, or when a value condition matches. |
@@ -60,6 +86,56 @@ Use `duration` to require a condition to persist before activation. Duration fie
 A Jinja condition can complement a comparison or supply the complete rule logic. A message can include the entity and measured value. Messages are frozen at activation by default; enable `update_message_when_active` to keep the message current while the alert is active.
 
 A Jinja rendering error is indeterminate, **not a recovery**: it preserves existing alerts, pending deadlines and the last valid message. Relevant dependency changes retry evaluation. For variations, an error neither creates nor resets the baseline; only an explicitly false condition ends the baseline window. Errors appear in the tester and logs.
+
+### Period analysis and unusual behavior
+
+Select an entity, choose **Period analysis** or **Unusual behavior**, then choose the measurement and window. Each entity has its own history. No extra helper or automation is required. The optional message can use `{{ value }}` for the computed measurement. These operations use recorded states or statistics, so they omit attribute selection and Jinja conditions. Use **Consecutive checks** (1–12) for confirmation.
+
+| Measurement | Data required from Home Assistant Recorder |
+| --- | --- |
+| Meter consumption (`change`) | Change in a cumulative statistic with a sum, in the meter's unit. Uses Recorder's handling of meter resets. A previous bucket is required to avoid attributing a gap to a single reading. |
+| Average, minimum, maximum (`mean`, `min`, `max`) | Measurement statistics covering the whole window. The average uses equal-length statistic buckets. |
+| Net change (`delta`) | Last numeric state minus the state at the start, including any reset. |
+| Sum of new values (`sum`) | Sum of new numeric states. Repeated identical reports cannot be counted separately. |
+| Time in a state, entries into a state (`duration`, `count`) | Raw history and a `target_state`, such as `on`. Time is in seconds. An ongoing state contributes time, without an extra entry at the start. |
+
+Choose a window from 5 minutes to 24 hours. Checks run five minutes after a window closes to allow for Recorder processing. Daily checks use local midnight including daylight saving changes. Other checks align to UTC clock boundaries. Whole-hour windows use hourly statistics when the interval and subdivisions allow it. Finer checks require five-minute statistics, which may have shorter retention. Raw metrics need the `recorder.get_history` action. Statistic metrics need `recorder.get_statistics`.
+
+**Period analysis** compares the measurement against a number or range. Choose a shorter calculation interval to use overlapping windows. A zero interval uses consecutive whole windows. For a meter, the optional distribution setting requires positive consumption in each equal section. The following example detects more than 6 litres in two hours on a meter in m³, with consumption in all four half-hours. A single large draw would fail that distribution check.
+
+```yaml
+name: Sustained water use
+entity_ids: [sensor.water_meter]
+source: period
+operator: above
+value: 0.006
+evaluation_interval: 600
+analysis:
+  metric: change
+  window: 7200
+  parts: 4
+```
+
+**Unusual behavior** compares non-overlapping windows with the previous 7–90 periods (default 30). At least seven complete reference values are needed. The reference excludes the current window and the entire confirmation sequence. A daily rule with two confirmations can therefore first trigger after nine complete days. Short windows compare adjacent periods, without day-of-week or time-of-day matching.
+
+The normal range is centred on the median. Its half-width is the largest of the absolute floor, the percentage of the absolute median, and a multiplier times 1.4826 times the median absolute deviation. High, normal and low sensitivity use 10% and 2, 20% and 3, or 35% and 4 respectively. Choose custom sensitivity for an absolute floor, especially near zero. All confirmations must fall outside the range on the same permitted side. An open alert keeps its original reference until a valid reading no longer matches.
+
+```yaml
+name: Unusual fridge consumption
+entity_ids: [sensor.fridge_energy]
+source: anomaly
+analysis:
+  metric: change
+  window: 86400
+  reference_periods: 30
+  direction: up
+  sensitivity: normal
+  confirmations: 2
+```
+
+**Simulate** replays the last 1, 7 or 30 days using the unsaved settings. It starts with no open alert, uses earlier measurements for reference and confirmation, and only looks backwards at each step. An incident already under way can appear at the first qualifying check. Expand each entity to see coverage, the latest reading and the 100 most recent episodes, including trigger values, expected ranges and recovery times. The total includes all episodes. The preview leaves live alerts, timers, storage and notifications untouched. Its range is never saved with the rule.
+
+Missing or incomplete windows cannot open or clear an alert. Check the entity's Recorder inclusion, statistics support and retention if the preview shows gaps. Very busy raw histories are split into bounded reads. If Recorder still truncates a response, reduce the preview range or use a statistical measurement. Monitoring checks the most recent closed window on startup or resume. It does not send missed historical notifications.
 
 ### Variations
 

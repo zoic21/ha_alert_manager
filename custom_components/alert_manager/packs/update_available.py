@@ -6,14 +6,7 @@ from typing import Any
 
 from homeassistant.core import HomeAssistant, State
 
-from .base import AutomaticPack, PackConfigField, PackMatch, PackNeutral
-
-# Exclusion-only override: keep the shared "enabled" key for stored/YAML config
-# and generic pack resolution. Remove the entity override to monitor it again;
-# enabling an individual entity is deliberately not supported by this pack.
-ENTITY_EXCLUSION_FIELD = PackConfigField(
-    "enabled", "boolean", "monitoring", False, options=(False,)
-)
+from .base import AutomaticPack, PackMatch, PackNeutral, entity_exclusions
 
 
 def _applies(_hass: HomeAssistant, state: State) -> bool:
@@ -50,18 +43,9 @@ PACK = AutomaticPack(
     prerequisites=(),
     applies=_applies,
     evaluate=_evaluate,
-    default_delay=0,
+    default_delay=300,
     order=5,
     target_filter={"domain": "update"},
     exception_targets=("entity",),
-    config_fields=(
-        PackConfigField(
-            "entity_overrides",
-            "entity_settings_map",
-            "excluded_update_entities",
-            {},
-            entity_domains=("update",),
-            fields=(ENTITY_EXCLUSION_FIELD,),
-        ),
-    ),
+    config_fields=(entity_exclusions("update", "excluded_update_entities"),),
 )

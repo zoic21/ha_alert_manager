@@ -9,10 +9,11 @@ from homeassistant.const import Platform
 from homeassistant.util.hass_dict import HassKey
 
 from .frontend_version import FRONTEND_BUNDLE_HASH
+from .history_analysis import HISTORY_SOURCES
 
 DOMAIN: Final = "alert_manager"
 JINJA_BLOCK_PATTERN: Final = re.compile(r"{{(.*?)}}|{%(.*?)%}", re.DOTALL)
-INTEGRATION_VERSION: Final = "2.15.0"
+INTEGRATION_VERSION: Final = "2.16.0"
 # Build-time identity covers both distributed bundles without import-time I/O.
 FRONTEND_CACHE_VERSION: Final = f"{INTEGRATION_VERSION}.{FRONTEND_BUNDLE_HASH}"
 PLATFORMS: Final = [Platform.BUTTON, Platform.SENSOR, Platform.SWITCH]
@@ -155,7 +156,7 @@ ATTRIBUTE_SOURCES: Final = (
     "value_transition",
     "value_sequence",
 )
-VALUE_SOURCES: Final = (*ATTRIBUTE_SOURCES, "unchanged", "jinja")
+VALUE_SOURCES: Final = (*ATTRIBUTE_SOURCES, "unchanged", "jinja", *HISTORY_SOURCES)
 TRANSITION_SOURCES: Final = ("value_transition", "value_sequence")
 MAX_SEQUENCE_STEPS: Final = 20
 VARIATION_SOURCES: Final = ("value_variation",)

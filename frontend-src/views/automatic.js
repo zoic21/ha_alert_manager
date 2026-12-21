@@ -10,6 +10,8 @@ const exclusionField = (field) => field.id === "entity_overrides" && field.field
   && field.fields[0].id === "enabled" && field.fields[0].options?.length === 1 && field.fields[0].options[0] === false;
 const exclusionOnly = (pack) => (pack.config_fields ?? []).some(exclusionField);
 const settingFields = (pack) => (pack.config_fields ?? []).filter((field) => ["number", "boolean", "text", "select", "config_entries"].includes(field.type));
+// Sparse overrides also need the third choice, "inherit".
+const usesPackSwitch = (field, sparse) => field.type === "boolean" && (!sparse || field.id === "enabled");
 const sourceField = (pack) => (pack.config_fields ?? []).find((field) => field.id === "source_packs");
 const exceptionCount = (settings) => EXCEPTION_FIELDS.reduce((count, key) => count + (settings?.[key]?.length ?? 0), 0);
 const totalExceptions = (settings) => exceptionCount(settings) + Object.values(settings?.source_packs ?? {}).reduce((count, source) => count + exceptionCount(source), 0);
@@ -105,9 +107,16 @@ function renderSetting(field, value, id, attributes, t, sparse = false, disabled
   if (disabled) attributes = { ...attributes, disabled: "" };
   const label = t(`automatic.fields.${field.translation_key}.label`);
   const attrs = Object.entries(attributes).map(([key, value]) => `${key}="${esc(value)}"`).join(" ");
-  if (field.id === "enabled" && attributes["data-pack-setting"]) {
-    const label = t("automatic.monitor_target");
-    return `<ha-switch id="${id}" ${attrs} aria-label="${esc(label)}" title="${esc(label)}" ${value !== false ? "checked" : ""}></ha-switch>`;
+  if (usesPackSwitch(field, sparse)) {
+    if (field.id === "enabled" && attributes["data-pack-setting"]) {
+      const target = esc(t("automatic.monitor_target"));
+      return `<ha-switch id="${id}" ${attrs} aria-label="${target}" title="${target}" ${value !== false ? "checked" : ""}></ha-switch>`;
+    }
+    const help = ["backup_check_offsite", "monitor_stopped_apps"].includes(field.translation_key)
+      ? t(`automatic.fields.${field.translation_key}.help`) : "";
+    return `<ha-switch id="${id}" ${attrs} ${(value ?? field.default) ? "checked" : ""}>
+      <span class="field"><span class="field-label">${esc(label)}</span>${help ? `<small>${esc(help)}</small>` : ""}</span>
+    </ha-switch>`;
   }
   const control = ["boolean", "select", "config_entries"].includes(field.type)
     ? `<ha-selector id="${id}" ${attrs} aria-label="${esc(label)}"></ha-selector>`
@@ -138,7 +147,7 @@ export function renderPackField(pack, field, config, context) {
   const scope = scopeFor(draft[pack.id], sourceId);
   if (!EXCEPTION_FIELDS.includes(field.id)) return "";
   const rows = scope?.[field.id] ?? [];
-  if (exclusionField(field)) return `<section class="field full"><span class="field-label">${esc(t(`automatic.fields.${field.translation_key}.label`))} (${rows.length})</span><ha-selector id="auto-${pack.id}-${field.id}-exclusions" aria-label="${esc(t(`automatic.fields.${field.translation_key}.label`))}"></ha-selector><small>${esc(t("automatic.exclusions_help"))}</small></section>`;
+  if (exclusionField(field)) return `<section class="field full"><span class="field-label">${esc(t(`automatic.fields.${field.translation_key}.label`))} (${rows.length})</span><ha-selector id="auto-${pack.id}-${field.id}-exclusions" aria-label="${esc(t(`automatic.fields.${field.translation_key}.label`))}"></ha-selector><small>${esc(t(`automatic.fields.${field.translation_key}.help`))}</small></section>`;
   return `<section class="field full pack-map-field"><div class="configuration-section-heading"><span class="field-label">${esc(t(`automatic.fields.${field.translation_key}.label`))} (${rows.length})</span><ha-button appearance="plain" data-action="add-pack-map-row" data-pack-id="${pack.id}" data-field-id="${field.id}"><ha-svg-icon slot="start" path="${MDI_PLUS}"></ha-svg-icon>${esc(t("buttons.add"))}</ha-button></div>
     ${rows.length ? rows.map((row, index) => {
       const parent = inheritedPackSetting(draft[pack.id], "enabled", row.target_id, field.id, sourceId, hass?.entities, hass?.devices);
@@ -179,12 +188,22 @@ export function renderAutomaticConfigurationDrawer(context) {
   const scope = scopeFor(settings, sourceId);
   const exceptions = exceptionFields(pack, availablePacks, sourceId);
   const fields = [...(pack.uses_delay === false ? [] : [{ id: "delay", type: "number", translation_key: "trigger_delay", unit: "s", minimum: 0 }]), ...settingFields(pack)];
+  // Keep the side-by-side inputs together before the full-width switches.
+  if (!sourceId) fields.sort((a, b) => Number(a.type === "boolean") - Number(b.type === "boolean"));
   const title = t(`packs.${pack.translation_key || pack.id}.name`);
   const content = `<div class="fields configuration-drawer-fields automatic-configuration-fields">
     ${!exceptions.length || exclusionOnly(pack) ? "" : `<ha-expansion-panel left-chevron class="field full automatic-exceptions-help" header="${esc(t("automatic.exceptions_help"))}"><small>${esc(t("automatic.inheritance_help"))}</small></ha-expansion-panel>`}
     ${sourceField(pack) ? `<div class="field full"><span class="field-label">${esc(t("automatic.source_context"))}</span><ha-selector id="auto-${pack.id}-source-context"></ha-selector></div>` : ""}
     ${sourceId ? `<div class="field full switch-field-row"><span class="field-label">${esc(t("automatic.source_enabled"))}</span><ha-switch id="auto-${pack.id}-source-enabled" aria-label="${esc(t("automatic.source_enabled"))}" ${scope && scope.enabled !== false ? "checked" : ""}></ha-switch></div>` : `<div class="field full"><span class="field-label">${esc(t("automatic.labels"))}</span><ha-selector id="auto-${pack.id}-labels"></ha-selector></div>`}
     ${scope ? `<div class="automatic-pack-settings">${fields.map((field) => renderSetting(field, scope[field.id], `auto-${pack.id}-${field.id}`, { "data-pack-default": pack.id, "data-setting-id": field.id }, t, Boolean(sourceId))).join("")}</div>` + exceptions.map((field) => renderPackField(pack, field, settings, context)).join("") : ""}
+    ${pack.id === "system_health" ? `<section class="full automatic-pack-help">
+      <h3 class="field-label">${esc(t("automatic.system_health_help.title"))}</h3>
+      <ul>
+        <li>${esc(t("automatic.system_health_help.storage"))}</li>
+        <li>${esc(t("automatic.system_health_help.system"))}</li>
+        <li>${esc(t("automatic.system_health_help.apps"))}</li>
+      </ul>
+    </section>` : ""}
   </div>`;
   return renderConfigurationDrawer({ resizeLabel: t("rules.aria_resize"), title, ariaLabel: t("automatic.close_configuration_aria", { name: title }), headerAction: renderConfigurationYamlMenu(drawer, t), content: renderConfigurationYamlContent(drawer, content, t), saveAction: "save-automatic", saveLabel: t("buttons.save"), busy, bottomSheetTag });
 }
@@ -277,13 +296,13 @@ function hydratePackChoice(panel, id, field, values, sparse) {
     });
     return;
   }
-  if (field.id === "enabled") {
+  if (usesPackSwitch(field, sparse)) {
     const control = panel.shadowRoot.querySelector(`#${id}`);
     if (control) control.onchange = () => {
       if (control.disabled || control.hasAttribute?.("disabled")) return;
       captureAutomaticMapValues.call(panel);
-      values.enabled = control.checked;
-      refreshAutomaticConfigurationDrawer.call(panel);
+      values[field.id] = control.checked;
+      if (field.id === "enabled") refreshAutomaticConfigurationDrawer.call(panel);
     };
     return;
   }

@@ -20,6 +20,7 @@ from .const import (
     ALERT_MANAGER_ENTITY_IDS,
     CUSTOM_RULE_ALLOWED_ENTITY_IDS,
     DOMAIN,
+    HISTORY_SOURCES,
     JINJA_BLOCK_PATTERN,
     TRANSITION_SOURCES,
     VARIATION_SOURCES,
@@ -135,7 +136,18 @@ class _TemplatesMixin:
         """Cache enabled rules and rebuild template dependency indexes."""
         self._public_snapshot_dirty = True
         self._refresh_config_caches()
+        previous = {rule.id: rule for rule in self._rules if rule.evaluation_interval}
+        previous_rules = self._rules
         self._rules = [Rule.from_dict(rule) for rule in self.config.get("rules", [])]
+        if self._rule_next_evaluation:
+            unchanged = {
+                f"rule:{rule.id}:{entity_id}"
+                for rule in self._rules
+                if rule.enabled and rule == previous.get(rule.id)
+                for entity_id in rule.entity_ids
+            }
+            for alert_id in self._rule_next_evaluation.keys() - unchanged:
+                self._cancel_rule_interval(alert_id)
         self._live_message_rule_ids = {
             rule.id
             for rule in self._rules
@@ -209,6 +221,7 @@ class _TemplatesMixin:
                     record.details.labels = list(rule.label_ids)
         self._refresh_custom_tracking()
         self._rebuild_template_dependency_index()
+        self._reset_analysis_schedule(previous_rules)
 
     def _rebuild_template_dependency_index(self) -> None:
         """Build reverse indexes so state events avoid scanning every template."""
@@ -550,7 +563,7 @@ class _TemplatesMixin:
                     ", ".join(sorted(own_entities)),
                 )
                 return None
-            if not frozen:
+            if not frozen and rule.source not in HISTORY_SOURCES:
                 self._rule_message_render_info[pair] = render_info
                 self._index_render_info("message", pair, render_info)
             rendered = str(render_info.result()).strip()
@@ -576,6 +589,8 @@ class _TemplatesMixin:
             _found, current = extract_attribute_value(
                 state.attributes, rule.attribute or ""
             )
+        if rule.source in HISTORY_SOURCES:
+            current = record.details.value
         if rule.source in VARIATION_SOURCES:
             found, variation = self._variation_value(rule, state, current)
             if found:
@@ -586,7 +601,7 @@ class _TemplatesMixin:
             current,
             force=True,
         )
-        if rule.source in TRANSITION_SOURCES:
+        if rule.source in (*TRANSITION_SOURCES, *HISTORY_SOURCES):
             changed = record.details.message != rendered_message
             record.details.message = rendered_message
             self._public_snapshot_dirty |= changed
@@ -646,12 +661,14 @@ class _TemplatesMixin:
                 ("source", rule.source),
                 (
                     "operator",
-                    None if rule.source in ("jinja", "unchanged") else rule.operator,
+                    None
+                    if rule.source in ("jinja", "unchanged", "anomaly")
+                    else rule.operator,
                 ),
                 (
                     "comparison_value",
                     None
-                    if rule.source in ("jinja", "unchanged")
+                    if rule.source in ("jinja", "unchanged", "anomaly")
                     or rule.operator == "unchanged"
                     else rule.value,
                 ),

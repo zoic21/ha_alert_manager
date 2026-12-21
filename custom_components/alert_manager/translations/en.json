@@ -63,7 +63,8 @@
       "sequence_progress_label": "Sequence progress",
       "timeline_notification_started_resolved": "Activation and resolution notification sent",
       "open_backup": "Open backups",
-      "open_repairs": "Open repairs"
+      "open_repairs": "Open repairs",
+      "open_apps": "Open apps"
     },
     "automatic": {
       "aria_enable": "Enable {name}",
@@ -132,7 +133,8 @@
           "label": "Entity exceptions"
         },
         "excluded_update_entities": {
-          "label": "Excluded entities"
+          "label": "Excluded entities",
+          "help": "All update entities are monitored except those selected here. Adding an entity excludes it from the pack after saving."
         },
         "setup_delay": {
           "label": "Setup failure delay"
@@ -159,11 +161,29 @@
           "label": "Maximum age (0 for automatic)"
         },
         "backup_check_offsite": {
-          "label": "Warn if all destinations are local"
+          "label": "Alert me if no external backup is configured",
+          "help": "This alert appears when only the Home Assistant drive is selected, with no NAS or cloud storage."
         },
         "restart_delay": {
           "label": "Wait before reporting a required restart"
+        },
+        "monitor_stopped_apps": {
+          "label": "Monitor stopped apps",
+          "help": "Enable the Running binary sensor for each app you want to monitor."
+        },
+        "app_stop_delay": {
+          "label": "Wait before reporting a stopped app"
+        },
+        "excluded_apps": {
+          "label": "Excluded apps",
+          "help": "Select the sensors of apps to ignore, including when they fail to start."
         }
+      },
+      "system_health_help": {
+        "title": "What this pack monitors",
+        "storage": "Low disk space, disk wear, corrupted data and critical database errors.",
+        "system": "Supervisor issues, clock synchronization failures and required restarts or reboots.",
+        "apps": "Apps that fail to start and, if enabled, apps that stay stopped beyond the configured delay."
       },
       "enable_source_pack": "Enable source pack {name}",
       "pack_delay": "Pack delay",
@@ -193,8 +213,7 @@
       "hours_short": "h",
       "minutes_short": "min",
       "monitor_target": "Monitor",
-      "blocked_device": "Monitoring is disabled for this device.",
-      "exclusions_help": "All update entities are monitored except those selected here. Adding an entity excludes it from the pack after saving."
+      "blocked_device": "Monitoring is disabled for this device."
     },
     "buttons": {
       "add": "Add",
@@ -249,12 +268,15 @@
         "system_app_start": "Application failed to start",
         "system_database": "Critical Recorder database error",
         "system_restart": "Home Assistant still needs a restart",
-        "system_reboot": "The host still needs a reboot"
+        "system_reboot": "The host still needs a reboot",
+        "system_app_stopped": "Application stopped"
       },
       "fragments": {
         "duration": "for {duration}"
       },
       "rule": {
+        "period": "Period measurement · {value} {unit} · threshold {expected}",
+        "anomaly": "Unusual measurement · {value} {unit} · median {reference} {unit}",
         "generated": "{source} {operator} {expected}{unit}{duration}",
         "jinja": "Jinja condition{duration}",
         "selected_unchanged": "{source} unchanged{duration}",
@@ -412,8 +434,23 @@
       "attribute_required": "Select an attribute for this source.",
       "attribute_variation_wildcard": "Attribute variation requires one numeric value and does not support wildcard paths.",
       "condition_template_too_long": "The Jinja condition must not exceed 65,536 characters.",
+      "invalid_history_settings": "Invalid history settings.",
+      "history_requires_complete_periods": "Use period confirmations without an attribute, delay or Jinja condition.",
+      "invalid_history_metric": "Select a supported metric.",
+      "invalid_history_window": "Select a valid analysis window.",
+      "invalid_history_target_state": "Enter the target state.",
+      "invalid_history_confirmations": "Choose between 1 and 12 consecutive checks.",
+      "invalid_history_comparison": "Select a numeric comparison.",
+      "invalid_history_interval": "The interval must divide the window. Leave it at zero for anomaly detection.",
+      "invalid_history_parts": "Use equal sections that are multiples of five minutes.",
+      "invalid_anomaly_settings": "Check sensitivity and choose between 7 and 90 reference periods.",
+      "invalid_history_range": "Choose a 1, 7 or 30 day replay.",
+      "recorder_history_unavailable": "Recorder is unavailable or does not provide this action.",
+      "recorder_history_truncated": "Too many state changes. Shorten the range or use statistics.",
       "duration_integer": "The duration must be an integer number of seconds.",
       "duration_range": "The duration must be between 0 and 31,536,000 seconds.",
+      "evaluation_interval_invalid": "The interval must be a whole number of seconds between 0 and 31,536,000.",
+      "evaluation_interval_event": "Transitions and sequences require a zero evaluation interval.",
       "invalid_format": "The data is invalid. Check the fields and try again.",
       "jinja_invalid": "The rule’s Jinja code is invalid.",
       "jinja_required": "A Jinja condition is required for the Jinja source.",
@@ -707,7 +744,7 @@
       },
       "system_health": {
         "name": "System health",
-        "description": "Reports storage, database, Supervisor, application startup and clock faults, and outstanding restart requests."
+        "description": "Monitors storage, the database, Supervisor, apps, clock synchronization and pending restart requests."
       }
     },
     "rules": {
@@ -742,6 +779,8 @@
       "description": "Comparisons, no-change monitoring and Jinja conditions for your entities.",
       "duration": "Duration",
       "discard_confirm": "Discard unsaved rule changes?",
+      "evaluation_interval": "Minimum evaluation interval",
+      "evaluation_interval_help": "Leave at zero to check each change. Otherwise, the rule checks the latest value at the end of the interval and may miss brief anomalies.",
       "edit_visually": "Edit visually",
       "edit_yaml": "Edit in YAML",
       "editor_condition_help": "Define what triggers the alert.",
@@ -854,6 +893,72 @@
       "resolution_reason": "Resolution reason",
       "automatic_resolution": "Automatic expiration",
       "source_value": "Value",
+      "source_period": "Period analysis",
+      "source_anomaly": "Unusual behavior",
+      "analysis": {
+        "metric": "Metric",
+        "window": "Analysis window",
+        "change": "Meter consumption",
+        "delta": "Net change",
+        "sum": "Sum of new values",
+        "mean": "Average",
+        "min": "Minimum",
+        "max": "Maximum",
+        "duration": "Time in a state",
+        "count": "Entries into a state",
+        "target_state": "Target state",
+        "step": "Calculation interval",
+        "aligned": "At the end of each period",
+        "parts": "Consumption distribution",
+        "none": "No constraint",
+        "part_count": "Positive in each of {count} sections",
+        "reference_periods": "Reference periods",
+        "direction": "Direction",
+        "up": "Increase",
+        "down": "Decrease",
+        "both": "Both directions",
+        "sensitivity": "Sensitivity",
+        "high": "High",
+        "normal": "Normal",
+        "low": "Low",
+        "custom": "Custom",
+        "min_percent": "Minimum deviation (%)",
+        "min_absolute": "Minimum deviation (measurement units)",
+        "deviations": "Spread multiplier",
+        "confirmations": "Consecutive checks",
+        "days": "Replay range",
+        "day_count": "{count} d",
+        "simulate": "Simulate",
+        "help_change": "Change in the Recorder total, in the meter’s unit.",
+        "help_delta": "Last value minus initial value, including any resets.",
+        "help_sum": "Adds numeric state changes. Use meter consumption for a cumulative sensor.",
+        "help_mean": "Average of Recorder measurement statistics.",
+        "help_min": "Lowest measurement recorded by Recorder.",
+        "help_max": "Highest measurement recorded by Recorder.",
+        "help_count": "Counts transitions into this state, excluding a state already in progress.",
+        "help_duration": "Total time in seconds. Use the raw state value, for example on.",
+        "period_help": "A shorter calculation interval creates a rolling window.",
+        "anomaly_help": "The normal range uses the median and spread of at least seven prior periods. The reference stays fixed during an alert.",
+        "dry_run": "The simulation uses completed periods and sends no notifications.",
+        "alerts": "{count} alerts",
+        "alerts_one": "{count} alert",
+        "summary": "{count} simulated alerts in {days} d",
+        "summary_one": "{count} simulated alert in {days} d",
+        "complete": "Complete history · {valid} checks",
+        "trigger_help": "Checks run five minutes after each window closes. The message variable value contains the calculated measurement.",
+        "message_help": "Refresh the message at each new check while the alert is active.",
+        "incomplete": "Partial history. Periods without reliable data are excluded.",
+        "median": "Median",
+        "range": "Normal range",
+        "latest": "Last completed period",
+        "coverage": "{valid} valid checks · {missing} incomplete · {learning} learning",
+        "learning": "Part of the history is still in learning mode. At least seven reference periods are required.",
+        "missing": "Check data retention and metric support in Recorder.",
+        "insufficient": "Insufficient data",
+        "limited": "Only the last 100 episodes are shown.",
+        "observed": "Measurement at activation",
+        "open": "Open at end of simulation"
+      },
       "source_value_variation": "Variation",
       "source_value_transition": "Transition",
       "resolve_mode": "Resolution mode",

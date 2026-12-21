@@ -5,6 +5,65 @@ Development, beta and release-candidate entries summarize user-facing changes. I
 implementation details, cosmetic adjustments, temporary experiments and changes reverted
 before a stable release are intentionally omitted.
 
+## 2.16.0 — December 21, 2026
+
+### English
+
+- **Spot unusual behavior.** Custom rules can now check measurements over a
+  period or compare them with past readings. For example, you can detect
+  continuous water use or a fridge that uses more energy than usual.
+- **Try a rule before saving it.** For these two new rule types, select
+  **Simulate** to see which alerts would have appeared over the last 1, 7
+  or 30 days. The simulation uses Home Assistant history and sends no
+  notifications.
+- **Monitor stopped apps.** In **System health**, you can now get an alert
+  when an app stays stopped for 15 minutes. You can change the delay and
+  exclude apps you only run occasionally. This option is off by default.
+- **Choose how often to check a rule.** For sensors that update frequently,
+  you can set a minimum interval between checks. Leave it at zero if every
+  change matters.
+- **Available updates.** The default delay is now 5 minutes. Your existing
+  settings are preserved, including a delay of zero.
+- **Clearer controls.** Pack settings now use switches for yes/no options.
+  The pending alert count is amber to distinguish it from active alerts.
+
+**To update**, install 2.16.0 in HACS, restart Home Assistant and refresh
+your browser or reopen the Companion App. To monitor stopped apps, enable
+the **Running** sensor for each app and turn on **Monitor stopped apps**
+in **System health**. If a custom rule already monitors the same apps,
+check the pack settings before disabling that rule to avoid duplicate alerts.
+
+### Français
+
+- **Repérez les comportements inhabituels.** Les règles personnalisées
+  peuvent analyser une mesure sur une période ou la comparer à l’historique.
+  Vous pouvez par exemple repérer un écoulement d’eau continu ou un
+  réfrigérateur qui consomme plus que d’habitude.
+- **Essayez une règle avant de l’enregistrer.** Pour ces deux nouveaux types
+  de règles, cliquez sur **Simuler** pour voir les alertes qui se seraient
+  déclenchées sur 1, 7 ou 30 jours d’historique Home Assistant. La simulation
+  n’envoie aucune notification.
+- **Surveillez les applications arrêtées.** Dans **Santé du système**, vous
+  pouvez recevoir une alerte si une application reste arrêtée pendant
+  15 minutes. Le délai est réglable et vous pouvez exclure les applications
+  utilisées ponctuellement. Cette option est désactivée par défaut.
+- **Espacez les vérifications.** Pour les capteurs qui changent souvent,
+  vous pouvez définir un intervalle minimal entre deux vérifications d’une
+  règle. Gardez la valeur zéro si chaque changement compte.
+- **Mises à jour disponibles.** Le délai par défaut passe à 5 minutes.
+  Vos réglages existants sont conservés, même si le délai est à zéro.
+- **Interface plus claire.** Les réglages oui/non des packs utilisent des
+  interrupteurs. Le compteur des alertes à venir passe à l’orange ambré pour
+  mieux le distinguer de celui des alertes actives.
+
+**Pour mettre à jour**, installez la version 2.16.0 dans HACS, redémarrez
+Home Assistant et actualisez le navigateur ou rouvrez l’application Companion.
+Pour surveiller les applications arrêtées, activez le capteur **En cours
+d’exécution** de chaque application puis l’option **Surveiller les applications
+arrêtées** dans **Santé du système**. Si une règle personnalisée surveille
+déjà ces applications, vérifiez les réglages du pack puis désactivez la
+règle pour éviter les doublons.
+
 ## 2.15.0 — December 21, 2026
 
 ### English

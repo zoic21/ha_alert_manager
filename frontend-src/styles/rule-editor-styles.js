@@ -226,6 +226,22 @@ export const ruleEditorStyles = `
     width: 100%;
     margin: 0 0 4px;
   }
+  .analysis-results {
+    display: grid;
+    gap: 8px;
+    margin: 0 16px 16px;
+    overflow-wrap: anywhere;
+    font-variant-numeric: tabular-nums;
+    max-height: 45vh;
+    overflow-y: auto;
+  }
+  .analysis-episode {
+    padding-top: 8px;
+    border-top: 1px solid var(--divider-color);
+  }
+  .analysis-results small {
+    color: var(--secondary-text-color);
+  }
   .rule-test-result:empty {
     display: none;
   }

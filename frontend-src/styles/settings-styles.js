@@ -963,6 +963,20 @@ export const settingsStyles = `
   .automatic-configuration-fields .full {
     margin-top: 0;
   }
+  .automatic-pack-help {
+    border-top: 1px solid var(--divider-color);
+    padding-top: 12px;
+  }
+  .automatic-pack-help h3 {
+    margin: 0;
+  }
+  .automatic-pack-help ul {
+    margin: 6px 0 0;
+    padding-inline-start: 18px;
+    color: var(--secondary-text-color);
+    font-size: var(--ha-font-size-s, 12px);
+    line-height: 1.5;
+  }
   .automatic-pack-settings,
   .automatic-exception .pack-settings-values {
     display: grid;
@@ -975,10 +989,33 @@ export const settingsStyles = `
     grid-template-columns: repeat(2, minmax(0, 1fr));
     align-items: center;
   }
+  .automatic-pack-settings > .pack-setting-field:only-of-type,
+  .automatic-pack-settings > ha-switch {
+    grid-column: 1 / -1;
+  }
+  .automatic-pack-settings > ha-switch::part(base) {
+    width: 100%;
+    height: auto;
+    min-height: 48px;
+    flex-direction: row-reverse;
+    gap: 16px;
+  }
+  .automatic-pack-settings > ha-switch::part(label) {
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+  }
+  .automatic-pack-settings > ha-switch .field {
+    line-height: 1.4;
+    gap: 4px;
+  }
+  .automatic-pack-settings > ha-switch small {
+    margin-top: 0;
+  }
   .pack-setting-field:has([disabled]) {
     opacity: .6;
   }
-  .automatic-pack-settings > .pack-setting-field > .field-label,
+  .automatic-pack-settings > .pack-setting-field:not(:only-of-type) > .field-label,
   .automatic-exception .pack-setting-field > .field-label {
     min-height: 2.6em;
     display: flex;

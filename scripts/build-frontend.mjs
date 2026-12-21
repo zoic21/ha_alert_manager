@@ -23,6 +23,7 @@ const sourceNames = [
   "components/configuration-drawer.js",
   "components/configuration-yaml.js",
   "components/notification-profiles.js",
+  "components/history-rule.js",
   "components/rule-editor.js",
   "views/overview.js",
   "views/history.js",

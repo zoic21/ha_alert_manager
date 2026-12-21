@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 from homeassistant.config_entries import ConfigEntry, ConfigEntryChange
 from homeassistant.const import (
     ATTR_UNIT_OF_MEASUREMENT,
+    STATE_OFF,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
 )
@@ -33,6 +34,7 @@ from .const import (
     CATEGORY_UNAVAILABLE,
     DATA_COHERENCE_RESULT,
     DOMAIN,
+    HISTORY_SOURCES,
     STARTUP_RECONCILIATION_DELAY_SECONDS,
     TRANSITION_SOURCES,
     VARIATION_SOURCES,
@@ -104,6 +106,7 @@ _PACK_CONDITION_FALLBACKS = {
     "automatic.system_storage": "Home Assistant detected corrupt storage",
     "automatic.system_supervisor": "Supervisor reports an unhealthy system",
     "automatic.system_app_start": "Application failed to start",
+    "automatic.system_app_stopped": "Application stopped",
     "automatic.system_database": "Critical Recorder database error",
     "automatic.system_restart": "Home Assistant still needs a restart",
     "automatic.system_reboot": "The host still needs a reboot",
@@ -390,6 +393,7 @@ class _RuntimeMixin:
         self._commit_reconciliation_lifecycle(previous_records)
         self._publish_if_changed(force=True)
         self._schedule_deferred_runtime_work()
+        self._reset_analysis_schedule()
         # Restored reminders must use the committed records, even when no
         # registry event was received during startup.
         await self._async_refresh_notification_runtime()
@@ -611,6 +615,7 @@ class _RuntimeMixin:
     def _clear_queued_evaluations(self) -> None:
         """Discard every deferred runtime mutation at a lifecycle boundary."""
         self._interrupted_pending.clear()
+        self._queued_rule_rechecks.clear()
         self._queued_evaluation_entities.clear()
         self._queued_evaluation_collect_occurrences = False
         self._queued_expired_alert_ids.clear()
@@ -623,12 +628,14 @@ class _RuntimeMixin:
             self.notification_runtime.begin_shutdown()
             return
         self._runtime_phase = RuntimePhase.STOPPING
+        self._reset_analysis_schedule()
         self.notification_runtime.begin_shutdown()
         if self._periodic_check_unsubscribe is not None:
             self._periodic_check_unsubscribe()
             self._periodic_check_unsubscribe = None
         self._cancel_startup_reconciliation()
         self._cancel_all_timers()
+        self._clear_rule_intervals()
         self._cancel_all_pack_rechecks()
         self._cancel_template_dependency_timers()
         self._cancel_pending_persistence_timer()
@@ -691,6 +698,16 @@ class _RuntimeMixin:
             )
         ):
             affected_entities.update(self._related_batteries(entity_id))
+        state = event.data.get("new_state")
+        if source := self._track_app_sensor(entity_id, state):
+            affected_entities.add(source)
+            # A brief recovery can interrupt a pending delay within one batch.
+            if (
+                (state is None or state.state != STATE_OFF)
+                and (record := self.records.get(source))
+                and record.status is AlertStatus.PENDING
+            ):
+                self._interrupted_pending.add(source)
         if self._state_event_affects_source(event, entity_id):
             affected_entities.add(entity_id)
         self._queue_entity_evaluations(affected_entities, collect_occurrences=True)
@@ -788,6 +805,7 @@ class _RuntimeMixin:
         entity_ids: Iterable[str],
         *,
         collect_occurrences: bool = False,
+        rule_recheck: str | None = None,
     ) -> None:
         """Coalesce state bursts into one evaluation task and one Store write."""
         if (
@@ -797,11 +815,20 @@ class _RuntimeMixin:
             or self.hass.state is not CoreState.running
         ):
             return
-        self._queued_evaluation_entities.update(
-            entity_id
-            for entity_id in entity_ids
-            if entity_id and self._is_allowed_rule_source(entity_id)
-        )
+        for entity_id in entity_ids:
+            if not entity_id or not self._is_allowed_rule_source(entity_id):
+                continue
+            # A real event wins over a targeted recheck in the same batch.
+            if rule_recheck is None:
+                self._queued_rule_rechecks.pop(entity_id, None)
+            elif (
+                entity_id not in self._queued_evaluation_entities
+                or entity_id in self._queued_rule_rechecks
+            ):
+                self._queued_rule_rechecks.setdefault(entity_id, set()).add(
+                    rule_recheck
+                )
+            self._queued_evaluation_entities.add(entity_id)
         if (
             not self._queued_evaluation_entities
             and not self._queued_public_refresh
@@ -862,6 +889,7 @@ class _RuntimeMixin:
             return
         entity_ids = sorted(self._queued_evaluation_entities)
         self._queued_evaluation_entities.clear()
+        rechecks, self._queued_rule_rechecks = self._queued_rule_rechecks, {}
         collect_occurrences = self._queued_evaluation_collect_occurrences
         self._queued_evaluation_collect_occurrences = False
         public_refresh = self._queued_public_refresh
@@ -883,6 +911,7 @@ class _RuntimeMixin:
                 await self.async_evaluate_entity(
                     entity_id,
                     _new_occurrences=new_occurrences,
+                    _rule_rechecks=rechecks.get(entity_id),
                     save=False,
                     publish=False,
                 )
@@ -963,6 +992,10 @@ class _RuntimeMixin:
             and not self._has_nonstatic_templates
         ):
             targets = {new_entity_id}
+            if source := self._track_app_sensor(
+                new_entity_id, self.hass.states.get(new_entity_id)
+            ):
+                targets.add(source)
             if self.config["automatic"][CATEGORY_BATTERY]["enabled"]:
                 targets.update(self._related_batteries(new_entity_id))
         if not self._registry_evaluation_dirty:
@@ -1253,6 +1286,14 @@ class _RuntimeMixin:
                 ):
                     self._schedule_registry_evaluation()
 
+    def _track_app_sensor(self, entity_id: str, state: State | None) -> str | None:
+        if not entity_id.startswith("binary_sensor."):
+            return None
+        config = self.config["automatic"][system_health.PACK_ID]
+        if not config["enabled"] or not config["monitor_stopped_apps"]:
+            return None
+        return self._health.track_app_sensor(entity_id, state)
+
     def _health_enabled(self, source: str) -> bool:
         pack_id = (
             source.partition(":")[0]
@@ -1539,14 +1580,10 @@ class _RuntimeMixin:
             or self.hass.state is not CoreState.running
         ):
             return False
-        self._refresh_custom_tracking()
-        self._automatic_tracked_entities.clear()
-        self._battery_devices.clear()
+        self._reset_tracking()
         for index, state in enumerate(self.hass.states.async_all(), 1):
             # Read the current state after each yield, including removals.
-            self._update_automatic_tracking_for_entity(
-                state.entity_id, self.hass.states.get(state.entity_id)
-            )
+            self._index_state(state.entity_id, self.hass.states.get(state.entity_id))
             if index % _EVALUATION_BATCH_SIZE == 0:
                 await asyncio.sleep(0)
                 if self._unloading or not self._runtime_phase.can_evaluate:
@@ -1597,6 +1634,7 @@ class _RuntimeMixin:
         emit_events: bool = True,
         archive_resolutions: bool = True,
         _new_occurrences: list[PackOccurrence] | None = None,
+        _rule_rechecks: set[str] | None = None,
         reconciliation: bool = False,
     ) -> bool:
         """Evaluate every automatic category and rule for one entity."""
@@ -1614,28 +1652,35 @@ class _RuntimeMixin:
         self._update_automatic_tracking_for_entity(entity_id, state)
         persisted_changed = restored_injected
         immediate_changed = restored_injected
-        if state is not None and state.state not in (
-            STATE_UNAVAILABLE,
-            STATE_UNKNOWN,
-        ):
-            inactivity_changed = self._reset_inactivity_records_after_update(
-                state,
+        if _rule_rechecks is None:
+            if state is not None and state.state not in (
+                STATE_UNAVAILABLE,
+                STATE_UNKNOWN,
+            ):
+                inactivity_changed = self._reset_inactivity_records_after_update(
+                    state,
+                    now,
+                    emit_events=emit_events,
+                    archive_resolutions=archive_resolutions,
+                )
+                persisted_changed |= inactivity_changed
+                immediate_changed |= inactivity_changed
+            elif self._variation_baselines and self._is_base_eligible(entity_id):
+                for rule in self._rules_by_entity.get(entity_id, ()):
+                    if rule.source in VARIATION_SOURCES:
+                        self._check_variation_gate_during_gap(rule, entity_id, state)
+            transition_changed = self._evaluate_transitions(
+                entity_id,
                 now,
                 emit_events=emit_events,
-                archive_resolutions=archive_resolutions,
+                new_occurrences=_new_occurrences,
             )
-            persisted_changed |= inactivity_changed
-            immediate_changed |= inactivity_changed
-        elif self._variation_baselines and self._is_base_eligible(entity_id):
-            for rule in self._rules_by_entity.get(entity_id, ()):
-                if rule.source in VARIATION_SOURCES:
-                    self._check_variation_gate_during_gap(rule, entity_id, state)
-        transition_changed = self._evaluate_transitions(
-            entity_id, now, emit_events=emit_events, new_occurrences=_new_occurrences
-        )
-        persisted_changed |= transition_changed
-        immediate_changed |= transition_changed
+            persisted_changed |= transition_changed
+            immediate_changed |= transition_changed
         existing_ids = set(self._record_ids_by_entity.get(entity_id, ()))
+        if _rule_rechecks is not None:
+            # Sibling alerts retain their own lifecycle and confirmation timers.
+            existing_ids.intersection_update(_rule_rechecks)
         # Apply interruptions under the mutation lock, before reusing prior details.
         if self._interrupted_pending:
             for alert_id in existing_ids & self._interrupted_pending:
@@ -1646,17 +1691,23 @@ class _RuntimeMixin:
                     existing_ids.remove(alert_id)
                     persisted_changed = immediate_changed = True
         candidates, indeterminate_candidate_ids = (
-            self._build_candidates(state, reconciliation=reconciliation)
+            self._build_candidates(
+                state, reconciliation=reconciliation, rule_rechecks=_rule_rechecks
+            )
             if state is not None
             else ({}, set())
         )
         load_key = None
         if virtual:
             self._add_health_candidate(entity_id, candidates, now)
-        elif entity_id.startswith(("automation.", "script.")):
+        elif _rule_rechecks is None and entity_id.startswith(
+            ("automation.", "script.")
+        ):
             load_key = self._apply_load_error(entity_id, state, candidates)
             if load_key:
                 indeterminate_candidate_ids.discard(load_key)
+        if existing_ids or self._analysis_ready:
+            self._apply_analysis_candidates(entity_id, state, existing_ids, candidates)
         coherence_preserved = self._add_coherence_candidate(entity_id, candidates)
         preserved_ids = self._preserved_record_ids_for_observation(
             entity_id,
@@ -1923,6 +1974,19 @@ class _RuntimeMixin:
         candidates[key] = details, config["delay"]
         return key
 
+    def _app_monitored(
+        self, config: dict[str, Any], sensor: str | None, *, stopped: bool
+    ) -> bool:
+        """Respect exclusions for both signals, even with stop detection off."""
+        if sensor and (
+            sensor in config["entity_overrides"]
+            or not self._is_automatic_eligible(sensor)
+        ):
+            return False
+        return not stopped or bool(
+            config["monitor_stopped_apps"] and sensor and self._is_base_eligible(sensor)
+        )
+
     def _add_health_candidate(
         self, key: str, candidates: dict[str, tuple[AlertDetails, int]], now: datetime
     ) -> None:
@@ -1979,6 +2043,42 @@ class _RuntimeMixin:
             name = self._localized_pack_condition("automatic.backup_name", {})
             domain, condition_key = "backup", result.condition_key
             value = condition_key.removeprefix("automatic.")
+        elif key.startswith(system_health.APP_PREFIX):
+            entity_id = self._health.app_sensor(key)
+            if self._health.ignored(key) or not self._app_monitored(
+                config, entity_id, stopped=issue is None
+            ):
+                return
+            state = self.hass.states.get(entity_id) if entity_id else None
+            result = system_health.app_condition(issue, state, config)
+            if result is None:
+                return
+            if isinstance(result, PackNeutral):
+                # An uncertain state cannot start or complete a pending delay.
+                record = self.records.get(key)
+                if record and record.status is AlertStatus.ACTIVE:
+                    candidates[key] = record.details, record.delay
+                return
+            condition_key, delay = result
+            domain = "hassio"
+            value = condition_key.removeprefix("automatic.system_")
+            if entity_id:
+                entry = self._entity_registry.async_get(entity_id)
+                device = (
+                    self._device_registry.async_get(entry.device_id)
+                    if entry and entry.device_id
+                    else None
+                )
+                name = (
+                    device and (device.name_by_user or device.name)
+                ) or entity_display_name(self.hass, entity_id, state=state)
+            else:
+                fields = issue.translation_placeholders or {}
+                name = (
+                    fields.get("addon")
+                    or fields.get("reference")
+                    or self._localized_pack_condition("automatic.system_name", {})
+                )
         else:
             if key in (system_health.RESTART, system_health.REBOOT):
                 if not self._health.restart_requested(key):
@@ -1987,8 +2087,6 @@ class _RuntimeMixin:
                 return
             condition_key, delay = system_health.condition(key, config)
             name = self._localized_pack_condition("automatic.system_name", {})
-            if issue and condition_key == "automatic.system_app_start":
-                name = (issue.translation_placeholders or {}).get("addon") or name
             domain = issue.domain if issue else "homeassistant"
             value = source.partition(":")[0]
         message = self._localized_pack_condition(condition_key, {})
@@ -2289,8 +2387,73 @@ class _RuntimeMixin:
                 self._variation_value(rule, state, evaluation.raw_value)
         return evaluation
 
+    def _cancel_rule_interval(self, alert_id: str) -> None:
+        """Forget the evaluation window for one rule/entity pair."""
+        self._rule_next_evaluation.pop(alert_id, None)
+        if cancel := self._rule_recheck_timers.pop(alert_id, None):
+            cancel()
+
+    def _clear_rule_intervals(self) -> None:
+        """Cancel delayed rule evaluations when monitoring stops."""
+        for cancel in self._rule_recheck_timers.values():
+            cancel()
+        self._rule_recheck_timers.clear()
+        self._rule_next_evaluation.clear()
+
+    def _schedule_rule_recheck(self, alert_id: str) -> None:
+        """Coalesce changes at the original deadline, even if updates stop."""
+        if alert_id in self._rule_recheck_timers or self._unloading:
+            return
+
+        @callback
+        def timer_due(_now: datetime) -> None:
+            if self._rule_recheck_timers.get(alert_id) is not cancel:
+                return
+            self._rule_recheck_timers.pop(alert_id)
+            self._queue_entity_evaluations(
+                (alert_id.rsplit(":", 1)[1],),
+                collect_occurrences=True,
+                rule_recheck=alert_id,
+            )
+
+        self._rule_recheck_timers[alert_id] = cancel = async_track_point_in_utc_time(
+            self.hass, timer_due, self._rule_next_evaluation[alert_id]
+        )
+
+    def _defer_rule_evaluation(
+        self, rule: Rule, alert_id: str, *, reconciliation: bool
+    ) -> bool:
+        """Apply the interval without delaying confirmation of a pending alert."""
+        now = dt_util.utcnow()
+        deadline = self._rule_next_evaluation.get(alert_id)
+        record = self.records.get(alert_id)
+        confirmation_due = (
+            record is not None
+            and record.status is AlertStatus.PENDING
+            and record.due_at.astimezone(UTC) <= now
+        )
+        if (
+            deadline is not None
+            and now < deadline
+            and not confirmation_due
+            and self._runtime_phase is RuntimePhase.RUNNING
+        ):
+            if not reconciliation:
+                self._schedule_rule_recheck(alert_id)
+            return True
+
+        self._cancel_rule_interval(alert_id)
+        self._rule_next_evaluation[alert_id] = calculate_due_at(
+            now, rule.evaluation_interval
+        )
+        return False
+
     def _build_candidates(
-        self, state: State, *, reconciliation: bool = False
+        self,
+        state: State,
+        *,
+        reconciliation: bool = False,
+        rule_rechecks: set[str] | None = None,
     ) -> tuple[dict[str, tuple[AlertDetails, int]], set[str]]:
         """Build current candidates and identify indeterminate observations."""
         if not self._is_base_eligible(state.entity_id):
@@ -2299,35 +2462,43 @@ class _RuntimeMixin:
         result: dict[str, tuple[AlertDetails, int]] = {}
         indeterminate_ids: set[str] = set()
         entity_id = state.entity_id
-        automatic_eligible = self._is_automatic_eligible(entity_id)
-        if not automatic_eligible:
-            for pack in PACKS:
-                if pack.reset_entity_handler is not None:
-                    pack.reset_entity_handler(self.hass, entity_id)
+        if rule_rechecks is None:
+            if not self._is_automatic_eligible(entity_id):
+                for pack in PACKS:
+                    if pack.reset_entity_handler is not None:
+                        pack.reset_entity_handler(self.hass, entity_id)
 
-        if automatic_eligible:
-            for pack in state_packs(state):
-                if reconciliation and pack.id == EXECUTION_ERRORS_PACK_ID:
-                    # Execution evidence belongs exclusively to the event/recheck path.
-                    alert_id = f"{pack.id}:{entity_id}"
-                    if (record := self.records.get(alert_id)) is not None:
-                        result[alert_id] = (record.details, record.delay)
-                    continue
-                if self._add_pack_candidate(result, state, pack.id):
-                    indeterminate_ids.add(f"{pack.id}:{entity_id}")
+            else:
+                for pack in state_packs(state):
+                    if reconciliation and pack.id == EXECUTION_ERRORS_PACK_ID:
+                        # Only events and pack rechecks carry execution evidence.
+                        alert_id = f"{pack.id}:{entity_id}"
+                        if (record := self.records.get(alert_id)) is not None:
+                            result[alert_id] = (record.details, record.delay)
+                        continue
+                    if self._add_pack_candidate(result, state, pack.id):
+                        indeterminate_ids.add(f"{pack.id}:{entity_id}")
 
         # Packs own uncertain-state semantics; custom rules retain their existing gate.
         if state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
             return result, indeterminate_ids
 
         for rule in self._rules_by_entity.get(entity_id, ()):
-            if rule.source in TRANSITION_SOURCES:
+            if rule.source in TRANSITION_SOURCES or rule.source in HISTORY_SOURCES:
                 continue
-            evaluation = self._evaluate_custom_rule(rule, state)
             alert_id = f"rule:{rule.id}:{entity_id}"
-            if evaluation.error_code == "condition_template_error":
-                # Reuse the last confirmed occurrence, as for neutral pack results.
-                # Its existing pending deadline continues; no occurrence is created.
+            # A trailing check must not start another window on a sibling rule.
+            if rule_rechecks is not None and alert_id not in rule_rechecks:
+                continue
+            deferred = rule.evaluation_interval and self._defer_rule_evaluation(
+                rule, alert_id, reconciliation=reconciliation
+            )
+            evaluation = None if deferred else self._evaluate_custom_rule(rule, state)
+            if (
+                evaluation is None
+                or evaluation.error_code == "condition_template_error"
+            ):
+                # A deferred or indeterminate observation cannot resolve an alert.
                 indeterminate_ids.add(alert_id)
                 record = self.records.get(alert_id)
                 if record is not None:
@@ -2680,6 +2851,14 @@ class _RuntimeMixin:
             )
         if details.type in (backups.PACK_ID, system_health.PACK_ID):
             config = self.config["automatic"][details.type]
+            if details.id.startswith(
+                system_health.APP_PREFIX
+            ) and not self._app_monitored(
+                config,
+                self._health.app_sensor(details.id),
+                stopped=details.condition_key == system_health.APP_STOPPED,
+            ):
+                return False
             return (
                 config["enabled"]
                 and (details.id != backups.LOCAL_ONLY or config["check_offsite"])
@@ -2825,13 +3004,22 @@ class _RuntimeMixin:
         """Count enabled custom instances and unique automatic sources."""
         return self._custom_tracked_count + len(self._automatic_tracked_entities)
 
-    def _refresh_tracking(self) -> None:
-        """Refresh tracked-source caches during infrequent full evaluations."""
+    def _reset_tracking(self) -> None:
+        """Reset derived indexes before reconciliation or configuration rollback."""
         self._refresh_custom_tracking()
         self._automatic_tracked_entities.clear()
         self._battery_devices.clear()
+        self._health.clear_app_sensors()
+
+    def _index_state(self, entity_id: str, state: State | None) -> None:
+        self._update_automatic_tracking_for_entity(entity_id, state)
+        self._track_app_sensor(entity_id, state)
+
+    def _refresh_tracking(self) -> None:
+        """Refresh tracked-source caches during infrequent full evaluations."""
+        self._reset_tracking()
         for state in self.hass.states.async_all():
-            self._update_automatic_tracking_for_entity(state.entity_id, state)
+            self._index_state(state.entity_id, state)
 
     def _refresh_custom_tracking(self) -> None:
         """Refresh enabled custom rule/entity pairs after config changes."""

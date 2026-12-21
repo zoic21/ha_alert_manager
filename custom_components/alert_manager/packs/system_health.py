@@ -4,15 +4,19 @@ from __future__ import annotations
 
 from typing import Any
 
+from homeassistant.const import STATE_OFF, STATE_ON
+from homeassistant.core import State
 from homeassistant.helpers import issue_registry as ir
 
 from ..const import MAX_DELAY
-from .base import AutomaticPack, PackConfigField
+from .base import AutomaticPack, PackConfigField, PackNeutral, entity_exclusions
 
 PACK_ID = "system_health"
 PREFIX = f"{PACK_ID}:"
 RESTART = PREFIX + "restart"
 REBOOT = PREFIX + "reboot"
+APP_PREFIX = PREFIX + "app_start:"
+APP_STOPPED = "automatic.system_app_stopped"
 _SUPERVISOR_KEYS = {
     "issue_system_free_space": "disk_space",
     "issue_system_disk_lifetime": "disk_wear",
@@ -29,7 +33,7 @@ def issue_source(issue: ir.IssueEntry) -> str | None:
             return PREFIX + "supervisor"
         category = _SUPERVISOR_KEYS.get(issue.translation_key)
         if category == "app_start":
-            return f"{PREFIX}{category}:{issue.issue_id}"
+            return APP_PREFIX + issue.issue_id
         return PREFIX + category if category else None
     if issue.domain == "homeassistant" and issue.issue_id.startswith(
         "storage_corruption_"
@@ -45,8 +49,21 @@ def issue_source(issue: ir.IssueEntry) -> str | None:
     return None
 
 
+def app_condition(
+    issue: ir.IssueEntry | None, state: State | None, config: dict[str, Any]
+) -> tuple[str, int] | PackNeutral | None:
+    """A boot failure takes priority over an ordinary stopped sensor."""
+    if issue is not None:
+        return "automatic.system_app_start", 0
+    if state is None or state.state not in (STATE_ON, STATE_OFF):
+        return PackNeutral()
+    if state.state == STATE_OFF:
+        return APP_STOPPED, config["app_stop_delay"]
+    return None
+
+
 def condition(source: str, config: dict[str, Any]) -> tuple[str, int]:
-    """Only requests to restart or reboot have a waiting period."""
+    """Apply the configured grace period to restart and reboot requests."""
     category = source.removeprefix(PREFIX).partition(":")[0]
     delay = config["restart_delay"] if source in (RESTART, REBOOT) else 0
     return f"automatic.system_{category}", delay
@@ -59,7 +76,12 @@ PACK = AutomaticPack(
     prerequisites=(),
     default_enabled=False,
     uses_delay=False,
-    exception_targets=(),
+    target_filter={
+        "domain": "binary_sensor",
+        "integration": "hassio",
+        "device_class": "running",
+    },
+    exception_targets=("entity",),
     state_based=False,
     applies=lambda *_: False,
     evaluate=lambda *_: None,
@@ -67,5 +89,12 @@ PACK = AutomaticPack(
         PackConfigField(
             "restart_delay", "number", "restart_delay", 86400, 0, MAX_DELAY, 1, "s"
         ),
+        PackConfigField(
+            "monitor_stopped_apps", "boolean", "monitor_stopped_apps", False
+        ),
+        PackConfigField(
+            "app_stop_delay", "number", "app_stop_delay", 900, 0, MAX_DELAY, 1, "s"
+        ),
+        entity_exclusions("binary_sensor", "excluded_apps"),
     ),
 )

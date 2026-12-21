@@ -63,7 +63,8 @@
       "sequence_progress_label": "Progression de la séquence",
       "timeline_notification_started_resolved": "Notification d’activation et de résolution envoyée",
       "open_backup": "Ouvrir les sauvegardes",
-      "open_repairs": "Ouvrir les réparations"
+      "open_repairs": "Ouvrir les réparations",
+      "open_apps": "Ouvrir les applications"
     },
     "automatic": {
       "aria_enable": "Activer {name}",
@@ -132,7 +133,8 @@
           "label": "Exceptions par entité"
         },
         "excluded_update_entities": {
-          "label": "Entités exclues"
+          "label": "Entités exclues",
+          "help": "Toutes les entités de mise à jour sont surveillées sauf celles sélectionnées ici. Ajouter une entité l’exclut du pack après enregistrement."
         },
         "setup_delay": {
           "label": "Délai après un échec de chargement"
@@ -159,11 +161,29 @@
           "label": "Âge maximal (0 pour automatique)"
         },
         "backup_check_offsite": {
-          "label": "Alerter si toutes les destinations sont locales"
+          "label": "Alerter en l’absence de copie externe",
+          "help": "L’alerte apparaît si seul le disque de Home Assistant est choisi, sans NAS ni cloud."
         },
         "restart_delay": {
           "label": "Délai avant de signaler un redémarrage requis"
+        },
+        "monitor_stopped_apps": {
+          "label": "Surveiller les applications arrêtées",
+          "help": "Activez le capteur « En cours d’exécution » de chaque application à surveiller."
+        },
+        "app_stop_delay": {
+          "label": "Délai avant de signaler une application arrêtée"
+        },
+        "excluded_apps": {
+          "label": "Applications exclues",
+          "help": "Sélectionnez les capteurs des applications à ignorer, y compris en cas d’échec du démarrage."
         }
+      },
+      "system_health_help": {
+        "title": "Ce que surveille ce pack",
+        "storage": "Espace disque insuffisant, usure du disque, données corrompues et erreurs critiques de la base de données.",
+        "system": "Problèmes du Supervisor, échecs de synchronisation de l’heure et redémarrages requis.",
+        "apps": "Échecs de démarrage des applications et, en option, arrêts au-delà du délai choisi."
       },
       "enable_source_pack": "Activer le pack source {name}",
       "pack_delay": "Délai propre au pack",
@@ -193,8 +213,7 @@
       "hours_short": "h",
       "minutes_short": "min",
       "monitor_target": "Surveiller",
-      "blocked_device": "Surveillance désactivée pour cet appareil.",
-      "exclusions_help": "Toutes les entités de mise à jour sont surveillées sauf celles sélectionnées ici. Ajouter une entité l’exclut du pack après enregistrement."
+      "blocked_device": "Surveillance désactivée pour cet appareil."
     },
     "buttons": {
       "add": "Ajouter",
@@ -249,12 +268,15 @@
         "system_app_start": "Échec du démarrage de l’application",
         "system_database": "Erreur critique de la base de données de Recorder",
         "system_restart": "Home Assistant doit toujours être redémarré",
-        "system_reboot": "La machine hôte doit toujours être redémarrée"
+        "system_reboot": "La machine hôte doit toujours être redémarrée",
+        "system_app_stopped": "L’application est arrêtée"
       },
       "fragments": {
         "duration": "pendant {duration}"
       },
       "rule": {
+        "period": "Mesure sur la période · {value} {unit} · seuil {expected}",
+        "anomaly": "Mesure inhabituelle · {value} {unit} · médiane {reference} {unit}",
         "generated": "{source} {operator} {expected}{unit}{duration}",
         "jinja": "Condition Jinja{duration}",
         "selected_unchanged": "{source} inchangé{duration}",
@@ -412,8 +434,23 @@
       "attribute_required": "Un attribut doit être sélectionné pour cette source.",
       "attribute_variation_wildcard": "La variation d’un attribut exige une valeur numérique unique et n’accepte pas les chemins avec un joker.",
       "condition_template_too_long": "La condition Jinja ne doit pas dépasser 65 536 caractères.",
+      "invalid_history_settings": "Paramètres d’analyse invalides.",
+      "history_requires_complete_periods": "Utilisez la confirmation par périodes, sans attribut, délai ni condition Jinja.",
+      "invalid_history_metric": "Sélectionnez une mesure compatible.",
+      "invalid_history_window": "Sélectionnez une période d’analyse valide.",
+      "invalid_history_target_state": "Renseignez l’état recherché.",
+      "invalid_history_confirmations": "Choisissez entre 1 et 12 contrôles consécutifs.",
+      "invalid_history_comparison": "Sélectionnez une comparaison numérique.",
+      "invalid_history_interval": "La fréquence doit diviser la période. Pour une anomalie, laissez-la à zéro.",
+      "invalid_history_parts": "Choisissez des tranches égales de cinq minutes ou d’un multiple de cinq minutes.",
+      "invalid_anomaly_settings": "Vérifiez la sensibilité et choisissez entre 7 et 90 périodes de référence.",
+      "invalid_history_range": "Choisissez une simulation sur 1, 7 ou 30 jours.",
+      "recorder_history_unavailable": "Recorder est indisponible ou ne propose pas cette action.",
+      "recorder_history_truncated": "Trop de changements d’état. Réduisez la période ou utilisez les statistiques.",
       "duration_integer": "La durée doit être un nombre entier de secondes.",
       "duration_range": "La durée doit être comprise entre 0 et 31 536 000 secondes.",
+      "evaluation_interval_invalid": "L’intervalle doit être un nombre entier de secondes entre 0 et 31 536 000.",
+      "evaluation_interval_event": "Les transitions et les séquences exigent un intervalle de réévaluation nul.",
       "invalid_format": "Les données sont invalides. Vérifiez les champs et réessayez.",
       "jinja_invalid": "Le code Jinja de la règle est invalide.",
       "jinja_required": "Une condition Jinja est obligatoire pour la source Jinja.",
@@ -707,7 +744,7 @@
       },
       "system_health": {
         "name": "Santé du système",
-        "description": "Signale les problèmes de stockage, de base de données, de Supervisor, de démarrage d’application et d’horloge, ainsi que les redémarrages en attente."
+        "description": "Surveille le stockage, la base de données, le Supervisor, les applications, l’horloge et les demandes de redémarrage."
       }
     },
     "rules": {
@@ -742,6 +779,8 @@
       "description": "Comparaisons, absence de changement et conditions Jinja sur vos entités.",
       "duration": "Durée",
       "discard_confirm": "Abandonner les modifications non enregistrées de la règle ?",
+      "evaluation_interval": "Intervalle minimal de réévaluation",
+      "evaluation_interval_help": "Laissez à zéro pour vérifier chaque changement. Sinon, la règle vérifie la dernière valeur en fin d’intervalle et peut manquer une anomalie brève.",
       "edit_visually": "Modifier visuellement",
       "edit_yaml": "Modifier en YAML",
       "editor_condition_help": "Définissez ce qui doit déclencher l’alerte.",
@@ -854,6 +893,72 @@
       "resolution_reason": "Motif de résolution",
       "automatic_resolution": "Expiration automatique",
       "source_value": "Valeur",
+      "source_period": "Analyse sur une période",
+      "source_anomaly": "Comportement inhabituel",
+      "analysis": {
+        "metric": "Mesure",
+        "window": "Période d’analyse",
+        "change": "Consommation du compteur",
+        "delta": "Variation nette",
+        "sum": "Somme des nouvelles valeurs",
+        "mean": "Moyenne",
+        "min": "Minimum",
+        "max": "Maximum",
+        "duration": "Durée dans un état",
+        "count": "Nombre d’entrées dans un état",
+        "target_state": "État recherché",
+        "step": "Fréquence de calcul",
+        "aligned": "À chaque fin de période",
+        "parts": "Consommation répartie",
+        "none": "Sans contrainte",
+        "part_count": "Positive dans chacune des {count} tranches",
+        "reference_periods": "Périodes de référence",
+        "direction": "Sens de détection",
+        "up": "Hausse",
+        "down": "Baisse",
+        "both": "Hausse et baisse",
+        "sensitivity": "Sensibilité",
+        "high": "Élevée",
+        "normal": "Normale",
+        "low": "Faible",
+        "custom": "Personnalisée",
+        "min_percent": "Écart minimal (%)",
+        "min_absolute": "Écart minimal (en unité de mesure)",
+        "deviations": "Multiplicateur de dispersion",
+        "confirmations": "Contrôles consécutifs",
+        "days": "Historique à simuler",
+        "day_count": "{count} j",
+        "simulate": "Simuler",
+        "help_change": "Variation du cumul selon Recorder, dans l’unité du compteur.",
+        "help_delta": "Dernière valeur moins la valeur initiale, sans correction des remises à zéro.",
+        "help_sum": "Additionne les nouveaux états numériques distincts consécutifs. Pour un compteur, choisissez la consommation.",
+        "help_mean": "Moyenne des statistiques de mesure de Recorder.",
+        "help_min": "Plus petite mesure enregistrée par Recorder.",
+        "help_max": "Plus grande mesure enregistrée par Recorder.",
+        "help_count": "Compte les passages vers cet état, sans compter un état déjà en cours.",
+        "help_duration": "Temps cumulé en secondes. Indiquez la valeur brute de l’état, par exemple on.",
+        "period_help": "Un calcul plus fréquent que la période utilise une fenêtre glissante.",
+        "anomaly_help": "La plage habituelle dépend de la médiane et de la dispersion d’au moins sept périodes passées. La référence reste fixe pendant une alerte.",
+        "dry_run": "La simulation utilise les périodes terminées et n’envoie aucune notification.",
+        "alerts": "{count} alertes",
+        "alerts_one": "{count} alerte",
+        "summary": "{count} alertes simulées sur {days} j",
+        "summary_one": "{count} alerte simulée sur {days} j",
+        "complete": "Historique complet · {valid} contrôles",
+        "trigger_help": "Le calcul a lieu cinq minutes après chaque fin de période. La variable value du message contient la mesure calculée.",
+        "message_help": "Actualise le message à chaque nouveau contrôle pendant l’alerte.",
+        "incomplete": "Historique partiel. Les périodes sans données fiables sont exclues.",
+        "median": "Médiane",
+        "range": "Plage habituelle",
+        "latest": "Dernière période terminée",
+        "coverage": "{valid} contrôles exploitables · {missing} incomplets · {learning} en apprentissage",
+        "learning": "Apprentissage en cours sur une partie de l’historique. Au moins sept périodes de référence sont nécessaires.",
+        "missing": "Vérifiez la conservation des données et la compatibilité de la mesure dans Recorder.",
+        "insufficient": "Données insuffisantes",
+        "limited": "Seuls les 100 derniers épisodes sont affichés.",
+        "observed": "Mesure au déclenchement",
+        "open": "En cours en fin de simulation"
+      },
       "source_value_variation": "Variation",
       "source_value_transition": "Transition",
       "resolve_mode": "Mode de résolution",

@@ -944,6 +944,7 @@ export function alertDetailsItems(kind, row) {
         && Number.isFinite(new Date(value * 1000).getTime()))
       .map((value) => new Date(value * 1000).toISOString());
     const integrationError = row.source?.type === "integration_errors";
+    const stoppedApp = row.source?.condition_key === "automatic.system_app_stopped";
     const monitoringPack = !row.source?.rule_id && (this._packs ?? []).find((pack) => pack.id === row.source?.type);
     const monitoringSource = flapping ? (row.source?.source ?? row.source?.id?.replace(/^flapping:/, "") ?? "").split(":")[0] : "";
     const targetPack = flapping ? (this._packs ?? []).find((pack) => pack.id === monitoringSource) : monitoringPack;
@@ -956,7 +957,7 @@ export function alertDetailsItems(kind, row) {
     const canConfigureMonitoring = targetExists && targetMatches && !this._readOnly && monitoringPack && monitoringPack.available !== false && (!flapping || (this._packs ?? []).some((pack) => pack.id === monitoringSource && pack.available !== false));
     const items = [
       ...(!this._readOnly && Object.hasOwn(healthPage, row.source?.type)
-        ? [linked("health", this._t("table.columns.rule"), this._t(row.source.type === "backups" ? "alert_details.open_backup" : "alert_details.open_repairs"), "open-alert-health", { packId: row.source.type })] : []),
+        ? [linked("health", this._t("table.columns.rule"), this._t(stoppedApp ? "alert_details.open_apps" : row.source.type === "backups" ? "alert_details.open_backup" : "alert_details.open_repairs"), "open-alert-health", { packId: row.source.type, ...(stoppedApp ? { apps: "true" } : {}) })] : []),
       ...(canConfigureMonitoring ? [linked("monitoring", this._t("tabs.automatic"), this._t("automatic.configure_monitoring"), "configure-alert-monitoring", { packId: monitoringPack.id, sourceId: monitoringSource, entityId: row.entityId })] : []),
       ...(row.source?.condition_params?.resolution_reason === "monitoring_disabled" ? [{ key: "resolution_reason", label: this._t("rules.resolution_reason"), value: this._t("automatic.administrative_resolution") }] : []),
       ...(!this._readOnly && row.source?.type === "coherence" ? [linked("coherence", this._t("coherence.title"), this._t("coherence.open"), "open-alert-coherence")] : []),
@@ -1800,7 +1801,8 @@ export async function handleAlertTableAction(action, button, event) {
     event.stopPropagation?.();
     const packId = button.dataset.packId;
     if (this._readOnly || !Object.hasOwn(healthPage, packId)) return true;
-    this._closeAlertDetailsDialog(() => this._navigate(healthPage[packId]));
+    const path = packId === "system_health" && button.dataset.apps === "true" ? "/config/apps" : healthPage[packId];
+    this._closeAlertDetailsDialog(() => this._navigate(path));
     return true;
   }
   if (action === "open-alert-integration") {

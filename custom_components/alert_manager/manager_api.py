@@ -33,6 +33,7 @@ from .const import (
     ALERT_MANAGER_ENTITY_IDS,
     DATA_COHERENCE_RESULT,
     DOMAIN,
+    HISTORY_SOURCES,
     MAX_HISTORY_LIMIT,
     MIN_HISTORY_LIMIT,
     MONITORING_NOTIFICATION_ID,
@@ -92,6 +93,8 @@ class _ConfigurationSnapshot:
     unverified_restored_alert_ids: set[str]
     rule_template_render_info: dict[tuple[str, str], Any]
     rule_message_render_info: dict[tuple[str, str], Any]
+    rule_next_evaluation: dict[str, datetime]
+    rule_rechecks: set[str]
     storage_durability: StorageDurabilitySnapshot
 
 
@@ -241,7 +244,7 @@ class _ApiMixin:
             raise
 
     async def async_test_rule(
-        self, data: dict[str, Any], *, rule_id: str | None = None
+        self, data: dict[str, Any], *, rule_id: str | None = None, history_days: int = 7
     ) -> dict[str, Any]:
         """Evaluate a complete draft rule without mutating manager state."""
         existing_rule: Rule | None = None
@@ -258,6 +261,8 @@ class _ApiMixin:
         self._validate_rule_sources(rule)
         self._validate_rule_template(rule)
 
+        if rule.source in HISTORY_SOURCES:
+            return await self._async_test_analysis(rule, history_days)
         baseline_compatible = existing_rule is not None and (
             _variation_reference_signature(existing_rule)
             == _variation_reference_signature(rule)
@@ -595,6 +600,7 @@ class _ApiMixin:
             self.config["monitoring_enabled"] = enabled
             try:
                 self._apply_monitoring_change(enabled)
+                self._reset_analysis_schedule()
                 if enabled:
                     await self.async_evaluate_all(
                         save=False,
@@ -628,6 +634,7 @@ class _ApiMixin:
             self._resume_pending_alerts(dt_util.now())
         else:
             self._freeze_pending_alerts(dt_util.now())
+            self._clear_rule_intervals()
             self._clear_sequences()
             self._transition_observations.clear()
             self._transition_confirmed.clear()
@@ -778,7 +785,11 @@ class _ApiMixin:
         ):
             raise ValueError("Alert reevaluation requires running monitoring")
         entity_id = record.details.entity_id if record else alert_id.rsplit(":", 1)[1]
-        await self.async_evaluate_entity(entity_id)
+        if record and record.details.source in HISTORY_SOURCES:
+            await self._async_recheck_analysis(alert_id, entity_id)
+        else:
+            self._cancel_rule_interval(alert_id)
+            await self.async_evaluate_entity(entity_id)
         return alert_id in self.records or bool(
             (progress := self._sequence_progress.get(alert_id)) and progress.is_pending
         )
@@ -1364,6 +1375,20 @@ class _ApiMixin:
         transition_source_changed = old_rule.source != rule.source and (
             old_rule.source in TRANSITION_SOURCES or rule.source in TRANSITION_SOURCES
         )
+        if (old_rule.source in HISTORY_SOURCES or rule.source in HISTORY_SOURCES) and (
+            old_rule.source,
+            old_rule.analysis,
+            old_rule.operator,
+            old_rule.value,
+            old_rule.evaluation_interval,
+        ) != (
+            rule.source,
+            rule.analysis,
+            rule.operator,
+            rule.value,
+            rule.evaluation_interval,
+        ):
+            removed_entities.update(old_rule.entity_ids)
         if transition_source_changed:
             # A new detector cannot inherit an edge or deadline from the old one.
             removed_entities.update(old_rule.entity_ids)
@@ -1476,6 +1501,8 @@ class _ApiMixin:
             unverified_restored_alert_ids=set(self._unverified_restored_alert_ids),
             rule_template_render_info=dict(self._rule_template_render_info),
             rule_message_render_info=dict(self._rule_message_render_info),
+            rule_next_evaluation=dict(self._rule_next_evaluation),
+            rule_rechecks=set(self._rule_recheck_timers),
             storage_durability=self.storage.durability_snapshot(),
         )
 
@@ -1510,6 +1537,11 @@ class _ApiMixin:
         self._rebuild_rule_index()
         self._refresh_tracking()
         self._reschedule_record_timers()
+        self._clear_rule_intervals()
+        if not self._unloading and self._runtime_phase is not RuntimePhase.STOPPING:
+            self._rule_next_evaluation = snapshot.rule_next_evaluation
+            for alert_id in snapshot.rule_rechecks:
+                self._schedule_rule_recheck(alert_id)
         self._cancel_pack_recheck(backups.PACK_ID, backups.AUTOMATIC)
         if self._health_enabled(backups.AUTOMATIC):
             self._queue_entity_evaluations((backups.AUTOMATIC,))

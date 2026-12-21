@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from typing import Any
 
-from homeassistant.const import EVENT_COMPONENT_LOADED
-from homeassistant.core import Event, HomeAssistant, callback, valid_entity_id
+from homeassistant.const import EVENT_COMPONENT_LOADED, STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.core import Event, HomeAssistant, State, callback, valid_entity_id
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
 
 from .packs import backups, integration_errors, system_health
@@ -57,14 +58,17 @@ class HealthSources:
         self._changed = changed
         self._sources: dict[IssueId, str] = {}
         self._issues: dict[str, dict[IssueId, ir.IssueEntry]] = {}
+        self._legacy_apps: dict[str, str] = {}
+        self._app_sources: dict[str, str] = {}
+        self._app_sensors: dict[str, str] = {}
         self._unsubscribers: list[Callable[[], None]] = []
         self.backup_manager: Any = None
 
     @callback
-    def start(self) -> None:
+    def start(self, restored: Collection[str] = ()) -> None:
         """Attach only once, including when backup loads after Alert Manager."""
         for issue in ir.async_get(self.hass).issues.values():
-            self._index(issue)
+            self._index(issue, restored)
         self._unsubscribers.append(
             self.hass.bus.async_listen(
                 ir.EVENT_REPAIRS_ISSUE_REGISTRY_UPDATED, self._issue_changed
@@ -90,10 +94,72 @@ class HealthSources:
         self.backup_manager = None
         self._issues.clear()
         self._sources.clear()
+        self._legacy_apps.clear()
+        self.clear_app_sensors()
 
-    def _index(self, issue: ir.IssueEntry) -> str | None:
+    def _app_key(self, slug: str) -> str:
+        return self._legacy_apps.get(slug, system_health.APP_PREFIX + slug)
+
+    def clear_app_sensors(self) -> None:
+        """Rebuild the two lookup directions during existing reconciliation passes."""
+        self._app_sources.clear()
+        self._app_sensors.clear()
+
+    def app_sensor(self, source: str) -> str | None:
+        """Also honor exclusions before the running sensor has its first state."""
+        if entity_id := self._app_sensors.get(source):
+            return entity_id
+        issue = self.issue(source)
+        if issue and (slug := (issue.translation_placeholders or {}).get("reference")):
+            return er.async_get(self.hass).async_get_entity_id(
+                "binary_sensor", "hassio", f"{slug}_state"
+            )
+        return None
+
+    def track_app_sensor(self, entity_id: str, state: State | None) -> str | None:
+        """Link Supervisor running sensors to boot repairs by stable app slug."""
+        previous = self._app_sources.get(entity_id)
+        running = (
+            state is not None and state.attributes.get("device_class") == "running"
+        )
+        uncertain = state is None or state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN)
+        if not (running or previous or uncertain):
+            return None
+        entry = er.async_get(self.hass).async_get(entity_id)
+        if (
+            entry
+            and entry.platform == "hassio"
+            and entry.unique_id
+            and entry.unique_id.endswith("_state")
+            and (
+                running
+                or (
+                    uncertain and (previous or entry.original_device_class == "running")
+                )
+            )
+        ):
+            source = self._app_key(entry.unique_id.removesuffix("_state"))
+            self._app_sources[entity_id] = source
+            self._app_sensors[source] = entity_id
+            return source
+        if previous:
+            del self._app_sources[entity_id]
+            if self._app_sensors.get(previous) == entity_id:
+                del self._app_sensors[previous]
+        return previous
+
+    def _index(
+        self, issue: ir.IssueEntry, restored: Collection[str] = ()
+    ) -> str | None:
         if not issue.active or not (source := _source(issue)):
             return None
+        if source.startswith(system_health.APP_PREFIX) and (
+            slug := (issue.translation_placeholders or {}).get("reference")
+        ):
+            # Keep the 2.15 repair UUID for an already active incident.
+            if source in restored:
+                self._legacy_apps[slug] = source
+            source = self._app_key(slug)
         key = (issue.domain, issue.issue_id)
         self._sources[key] = source
         self._issues.setdefault(source, {})[key] = issue
@@ -145,7 +211,9 @@ class HealthSources:
     def sources(self) -> set[str]:
         """Seed reconciliation; live events only affect the changed source."""
         return set(self._issues).union(
-            backups.SOURCES, (system_health.RESTART, system_health.REBOOT)
+            self._app_sensors,
+            backups.SOURCES,
+            (system_health.RESTART, system_health.REBOOT),
         )
 
     @callback

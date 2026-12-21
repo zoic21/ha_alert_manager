@@ -181,6 +181,17 @@ export const responsiveStyles = `
   .side-drawer-bottom-sheet .side-drawer-form {
     min-height: 0;
   }
+  .side-drawer-bottom-sheet .side-drawer-section:has(.automatic-pack-settings > ha-switch) {
+    padding-block: 8px;
+  }
+  .side-drawer-bottom-sheet .automatic-configuration-fields:has(.automatic-pack-settings > ha-switch),
+  .side-drawer-bottom-sheet .automatic-pack-settings:has(> ha-switch) {
+    row-gap: 8px;
+  }
+  :host([narrow]) .configuration-drawer:has(.automatic-configuration-fields) ha-dialog-header {
+    --ha-dialog-header-white-space: normal;
+    --ha-dialog-header-title-height: auto;
+  }
   .side-drawer-bottom-sheet .rule-editor-resize {
     display: none;
   }
