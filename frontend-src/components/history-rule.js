@@ -47,13 +47,15 @@ export function historySettings(rule, read = () => undefined) {
   return config;
 }
 
-export function isDailyAnalysis(settings, interval) {
-  return settings.window === 86400 && (!interval || interval === settings.window);
+// The initial matching check counts. Calendar days stay in local days, including DST.
+export function confirmationDelay(count, step, duration) {
+  return duration((count - 1) * step);
 }
 
-function confirmationLabel(count, daily) {
-  if (daily) return count === 1 ? "first_day" : "after_days";
-  return count === 1 ? "first_detection" : "after_detections";
+function intervalHint(settings, t) {
+  return t("rules.analysis.parts_help", {
+    count: settings.parts, duration: durationText.call({ _t: t }, settings.window / settings.parts),
+  });
 }
 
 function analysisControls(rule, settings) {
@@ -64,7 +66,8 @@ function analysisControls(rule, settings) {
     controls.step = [aligned, ...historyWindows.filter((s) => s < settings.window && settings.window % s === 0)];
   }
   if (settings.metric === "change") {
-    controls.parts = Array.from({ length: 12 }, (_, i) => i + 1).filter((n) => settings.window % (300 * n) === 0);
+    // Shortest intervals first. One part means the switch is off.
+    controls.parts = Array.from({ length: 11 }, (_, i) => 12 - i).filter((n) => settings.window % (300 * n) === 0);
   }
   if (rule.source === "anomaly") {
     controls.reference_mode = referenceModes.filter((mode) => mode !== "time_slot" || settings.window < 86400);
@@ -83,42 +86,58 @@ export function hydrateAnalysis(panel, onPreviewChange) {
   };
   const rule = panel._editingRule;
   const settings = historySettings(rule);
-  const daily = isDailyAnalysis(settings, rule.evaluation_interval);
+  const choices = analysisControls(rule, settings);
+  const step = rule.evaluation_interval || settings.window;
+  const duration = (seconds) => panel._durationText(seconds);
   const t = (id, args) => panel._t(`rules.analysis.${id}`, args);
-  const threshold = panel.shadowRoot?.querySelector?.("#rule-analysis-threshold");
-  if (threshold) {
-    threshold.checked = !comparisonFreeRule(rule.source, rule.operator);
-    threshold.onchange = async () => {
+  const delays = (interval) => historyConfirmations.map((count) => ({
+    value: String(count),
+    label: count === 1 ? t("none") : confirmationDelay(count, interval, duration),
+  }));
+  const bindSwitch = (name, checked, apply) => {
+    const selector = `#rule-analysis-${name}`;
+    const toggle = panel.shadowRoot?.querySelector?.(selector);
+    if (!toggle) return;
+    toggle.checked = checked;
+    toggle.onchange = async () => {
       panel._captureRuleDraft();
-      const draft = panel._editingRule;
-      draft.operator = threshold.checked ? (draft.analysis.direction === "down" ? "below" : "above") : "equals";
-      draft.value = "";
+      apply(panel._editingRule, toggle.checked);
       panel._ruleDirty = true;
       panel._clearRuleEditorError();
       panel._clearRuleTestResult();
       panel._refreshRuleConditionSection({ openAdvanced: true });
-      const next = panel.shadowRoot.querySelector("#rule-analysis-threshold");
+      const next = panel.shadowRoot.querySelector(selector);
       await next?.updateComplete;
       if (next?.isConnected) next.focus({ preventScroll: true });
     };
-  }
-  for (const [name, values] of Object.entries(analysisControls(rule, settings))) {
+  };
+  bindSwitch("regular", settings.parts > 1, (draft, enabled) => {
+    draft.analysis.parts = enabled ? (choices.parts.includes(4) ? 4 : choices.parts.at(-1)) : 1;
+  });
+  bindSwitch("threshold", !comparisonFreeRule(rule.source, rule.operator), (draft, enabled) => {
+    draft.operator = enabled ? (draft.analysis.direction === "down" ? "below" : "above") : "equals";
+    draft.value = "";
+  });
+  for (const [name, values] of Object.entries(choices)) {
+    if (name === "parts" && settings.parts === 1) continue;
     const current = name === "step" ? rule.evaluation_interval ?? 0 : settings[name] ?? values[0];
-    const options = values.map((value) => ({
+    const options = name === "confirmations" ? delays(step) : values.map((value) => ({
       value: String(value),
       label: name === "window" && value === 86400 ? t("one_day")
         : name === "step" && (!value || value === settings.window) ? t("aligned")
         : name === "window" || name === "step" ? panel._durationText(value)
         : name === "reference_mode" ? t(referenceLabel(value, settings.window === 86400))
-        : name === "confirmations" ? t(confirmationLabel(value, daily), { count: value })
-        : name === "parts" ? value === 1 ? t("none") : t("part_count", { count: value, duration: panel._durationText(settings.window / value) })
+        : name === "parts" ? duration(settings.window / value)
         : t(value),
     }));
     panel._configureSelect(`rule-analysis-${name}`, options, String(current), (value) => {
       panel._captureRuleDraft();
       const draft = panel._editingRule;
-      if (name === "step") draft.evaluation_interval = Number(value);
-      else draft.analysis[name] = typeof values[0] === "number" ? Number(value) : value;
+      if (name === "step") {
+        draft.evaluation_interval = Number(value);
+        const timing = panel.shadowRoot?.querySelector?.("#rule-analysis-confirmations");
+        if (timing) timing.options = delays(draft.evaluation_interval || settings.window);
+      } else draft.analysis[name] = typeof values[0] === "number" ? Number(value) : value;
       if (name === "reference_mode") {
         if (value === "previous") draft.evaluation_interval = 0;
         const before = referenceLimits(settings.reference_mode);
@@ -134,10 +153,13 @@ export function hydrateAnalysis(panel, onPreviewChange) {
         delete draft.analysis.parts;
       }
       panel._ruleDirty = true;
-      const dailyChanged = name === "step" && daily !== isDailyAnalysis(settings, draft.evaluation_interval);
-      if (dailyChanged || ["window", "metric", "reference_mode", "sensitivity"].includes(name)) {
+      if (name === "parts") {
+        const hint = panel.shadowRoot?.querySelector?.("[data-interval-hint]");
+        if (hint) hint.textContent = intervalHint(draft.analysis, (key, vars) => panel._t(key, vars));
+      }
+      if (["window", "metric", "reference_mode", "sensitivity"].includes(name)) {
         draft.analysis = historySettings(draft);
-        panel._refreshRuleConditionSection({ openAdvanced: dailyChanged || (name === "sensitivity" && value === "custom") });
+        panel._refreshRuleConditionSection({ openAdvanced: name === "sensitivity" && value === "custom" });
       } else onPreviewChange?.();
     });
   }
@@ -177,12 +199,17 @@ export function renderAnalysisFields({ rule, t, renderTextField, renderNumberFie
     !period && label(config.reference_mode ? `${config.reference_mode}_help` : "anomaly_help"),
     config.reference_mode && !daily && label("slot_help"),
     !period && label("threshold_help"),
-    label("confirmations_help"), label("simulate_help"),
+    label("confirmations_help"), label("recorder_help"), label("simulate_help"),
   ].filter(Boolean).join(" ");
   const referencePeriods = config.sensitivity
     ? numeric("reference_periods", limits.min, limits.max, label(`${unitName}_unit`), "reference", `reference_${unitName}s`)
     : "";
   const custom = config.sensitivity === "custom";
+  const toggle = (name, title, enabled) => `<div class="switch-field-row">
+    <span class="field-label">${esc(label(title))}</span>
+    <ha-switch id="rule-analysis-${name}" aria-label="${esc(label(title))}" ${enabled ? "checked" : ""}></ha-switch>
+  </div>`;
+  const regular = config.parts > 1;
   const advanced = `
     <ha-expansion-panel class="analysis-advanced" ${expanded ? "expanded" : ""}>
       <div slot="header" class="analysis-advanced-title">
@@ -191,13 +218,15 @@ export function renderAnalysisFields({ rule, t, renderTextField, renderNumberFie
         ${custom ? `<small data-analysis-margins>${esc(analysisMargins(config, unit, t))}</small>` : ""}
       </div>
       <div class="analysis-grid analysis-settings">
-        ${select("step")}${select("confirmations")}${select("parts")}
+        ${select("step")}${select("confirmations")}
       </div>
-      ${period ? "" : `<div class="switch-field-row">
-        <span class="field-label">${esc(label("require_threshold"))}</span>
-        <ha-switch id="rule-analysis-threshold" aria-label="${esc(label("require_threshold"))}" ${comparison ? "checked" : ""}></ha-switch>
-      </div>
-      ${comparison ? `<div class="analysis-grid analysis-threshold">${comparison}</div>` : ""}`}
+      ${choices.parts?.length ? toggle("regular", "require_regular", regular) : ""}
+      ${regular ? `<div class="analysis-grid analysis-regular">
+        ${select("parts")}
+        <small data-interval-hint>${esc(intervalHint(config, t))}</small>
+      </div>` : ""}
+      ${period ? "" : toggle("threshold", "require_threshold", Boolean(comparison))}
+      ${!period && comparison ? `<div class="analysis-grid analysis-threshold">${comparison}</div>` : ""}
       ${custom ? `<div class="analysis-grid analysis-three">
         ${numeric("min_percent", 0, 10000, "%")}
         ${numeric("min_absolute", 0, 1e12, analysisUnit(config, unit))}

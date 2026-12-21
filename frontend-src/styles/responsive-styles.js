@@ -8,7 +8,7 @@ export const responsiveStyles = `
     }
   }
   @container (max-width: 530px) {
-    .analysis-settings > .field { grid-column: 1 / -1; }
+    .analysis-settings, .analysis-regular { grid-template-columns: minmax(0, 1fr); }
     .analysis-advanced-title {
       display: grid;
       grid-template-columns: auto minmax(0, 1fr);

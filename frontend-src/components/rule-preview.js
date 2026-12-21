@@ -1,7 +1,7 @@
 import { RANGE_RULE_OPERATORS, TEXT_RULE_OPERATORS, TRANSITION_RULE_SOURCES, VARIATION_RULE_SOURCES } from "../utils/constants.js";
 import { comparisonFreeRule, durationText, isAnalysisSource } from "../utils/formatting.js";
 import { esc } from "../utils/escaping.js";
-import { historySettings, analysisUnit, isDailyAnalysis, referenceLimits } from "./history-rule.js";
+import { historySettings, analysisUnit, confirmationDelay, referenceLimits } from "./history-rule.js";
 
 // Describe the draft only. The rule tester remains the sole source of evaluation results.
 function previewComparison(rule, subject, unit, tr, format) {
@@ -28,7 +28,7 @@ function previewComparison(rule, subject, unit, tr, format) {
 function historyPreview(rule, unit, tr, duration, format) {
   const config = historySettings(rule);
   const step = rule.evaluation_interval || config.window;
-  const daily = isDailyAnalysis(config, step);
+  const daily = step === 86400;
   const mode = config.reference_mode;
   const limits = referenceLimits(mode);
   const state = String(config.target_state ?? "").trim();
@@ -46,11 +46,13 @@ function historyPreview(rule, unit, tr, duration, format) {
     || (config.sensitivity && (!Number.isInteger(lookback) || lookback < limits.min || lookback > limits.max))) return [];
   const details = [];
   if (config.parts > 1) {
-    details.push(tr("parts", { count: config.parts, duration: duration(config.window / config.parts) }));
+    details.push(tr("parts", { duration: duration(config.window / config.parts) }));
   }
-  // The first detection already counts. Calendar days can span 23 or 25 hours.
-  const confirmation = daily ? tr(count === 1 ? "first_day" : "consecutive_days", { count })
-    : count === 1 ? tr("once") : tr("checks", { count, delay: duration((count - 1) * step) });
+  if (count > 1) {
+    const confirmation = daily ? tr("consecutive_days", { count })
+      : tr("confirmation_delay", { delay: confirmationDelay(count, step, duration) });
+    details.push({ emphasis: confirmation });
+  }
   const schedule = [];
   if (lookback) {
     const key = mode ? (daily ? `${mode}_daily` : mode) : daily ? "days" : "periods";
@@ -62,7 +64,7 @@ function historyPreview(rule, unit, tr, duration, format) {
     config.direction && hasThreshold
       ? tr(`also_${config.direction}`, { condition }) : condition,
     "",
-    [...details, { emphasis: confirmation }, schedule.join(" ")],
+    [...details, schedule.join(" ")],
   ];
 }
 

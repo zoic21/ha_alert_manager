@@ -760,6 +760,10 @@ test("history defaults follow sensor classes only on entry and compatible settin
   for (const [stateClass, metric] of [["measurement", "mean"], ["total_increasing", "change"], [undefined, "change"]]) {
     const { controls, draft } = conditionEditor(rule(), stateClass);
     controls["rule-source"].change("period");
+    assert.equal(draft.analysis.confirmations, 1);
+    const fresh = conditionEditor(rule(), stateClass);
+    fresh.controls["rule-source"].change("anomaly");
+    assert.equal(serializeRuleDraft(fresh.draft).analysis.confirmations, 1);
     assert.equal(draft.analysis.metric, metric);
     Object.assign(draft.analysis, { metric: "duration", target_state: "off", window: 3600, confirmations: 3 });
     draft.evaluation_interval = 600;

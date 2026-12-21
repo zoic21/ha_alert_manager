@@ -1188,7 +1188,7 @@ export function hydrateRuleEditorControls() {
           const ids = rule.entity_ids;
           const measurements = ids?.length && ids.every((id) =>
             this._hass?.states?.[id]?.attributes?.state_class === "measurement");
-          rule.analysis = { metric: measurements ? "mean" : "change" };
+          rule.analysis = { metric: measurements ? "mean" : "change", confirmations: 1 };
           rule.evaluation_interval = 0;
         } else if (value === "anomaly" && rule.evaluation_interval > 0
           && rule.evaluation_interval < rule.analysis.window && rule.analysis.window < 86400) {

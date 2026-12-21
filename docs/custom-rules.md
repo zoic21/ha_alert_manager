@@ -99,7 +99,7 @@ A Jinja rendering error is indeterminate, **not a recovery**: it preserves exist
 
 ### Period analysis and unusual behavior
 
-Select an entity, choose **Period analysis** or **Unusual behavior**, then choose the measurement and window. The editor suggests the mean when all selected sensors have `state_class: measurement`. Otherwise it starts with **Meter total**. Switching between the two historical modes keeps the measurement and window. Each entity has its own history. No extra helper or automation is required. The optional message can use `{{ value }}` for the computed measurement. These operations use recorded states or statistics, so they omit attribute selection and Jinja conditions. Use **Consecutive checks** (1–12) for confirmation.
+Select an entity, choose **Period analysis** or **Unusual behavior**, then choose the measurement and window. The editor suggests the mean when all selected sensors have `state_class: measurement`. Otherwise it starts with **Meter total**. Switching between the two historical modes keeps the measurement and window. Each entity has its own history. No extra helper or automation is required. The optional message can use `{{ value }}` for the computed measurement. These operations use recorded states or statistics, so they omit attribute selection and Jinja conditions.
 
 | Measurement | Data required from Home Assistant Recorder |
 | --- | --- |
@@ -111,12 +111,15 @@ Select an entity, choose **Period analysis** or **Unusual behavior**, then choos
 
 Choose a window from 5 minutes to 24 hours. Checks run five minutes after a window closes to allow for Recorder processing. Daily checks use local midnight including daylight saving changes. Other checks align to UTC clock boundaries. Whole-hour windows use hourly statistics when the interval and subdivisions allow it. Finer checks require five-minute statistics, which may have shorter retention. Raw metrics need the `recorder.get_history` action. Statistic metrics need `recorder.get_statistics`.
 
-For both rule types, open **Advanced settings → When to alert?** and choose from 1 to 12 consecutive detections. In YAML this is `analysis.confirmations`. A check that does not match breaks the sequence. For unusual behavior, all detections must also be on the same side of the usual range.
+In **Advanced settings**, choose how often to check the condition and how long it must keep matching. New rules in the visual editor start with **Confirmation delay → None**. A matching check can then open an alert immediately.
 
-- The first detection counts. With ten detections and checks every ten minutes, the alert can open 90 minutes after the first detection. The five-minute Recorder delay applies to every check and does not add another five minutes between detections.
-- For a full calendar day, select the first day or a number of consecutive days. A rolling 24-hour window checked more often uses detections at the chosen frequency.
+- **Check frequency** moves the analysis window forward. Checking a two-hour window every ten minutes reuses 110 minutes of data. **End of period** uses consecutive whole windows.
+- **Confirmation delay** starts at the first matching check. A non-matching check resets the delay. For unusual behavior, all checks must be on the same side of the usual range. With a ten-minute frequency and a 90-minute delay, the first match at 08:05 can trigger an alert at 09:35. The Recorder offset is already included.
+- In YAML, `analysis.confirmations` still counts matching checks from 1 to 12, including the first. The example above uses `confirmations: 10`. Changing frequency keeps that count and updates the displayed delay. For full calendar days, a one-day delay requires two consecutive matching days, including across daylight saving changes.
 
-**Period analysis** compares the measurement against a number or range. Choose a shorter calculation interval to use overlapping windows. A zero interval or an interval equal to the window uses consecutive whole windows. The editor shows these as **End of period**. For a five-minute window the interval and subdivision controls are hidden as there is only one possible setting. For a meter, **Total distribution** shows the duration of each interval and requires positive consumption in every interval. For example, four intervals over two hours each last 30 minutes. The following example detects more than 6 litres in two hours on a meter in m³, with consumption in all four half-hours. A single large draw would fail that distribution check.
+For **Meter total**, optionally turn on **Require regular increases**. Choose an **Interval** within the analysis window. A two-hour window with a 30-minute interval requires a positive increase in each of four half-hours (`analysis.parts: 4`). A single large draw fails this check. Several separate draws can pass it even if water did not flow continuously. Turning this off uses `parts: 1`. This option works independently of **Add a fixed threshold** in unusual behavior rules. A five-minute window cannot be subdivided.
+
+**Period analysis** compares the measurement against a number or range. This example detects more than 6 litres in two hours on a meter in m³, with consumption in all four half-hours.
 
 ```yaml
 name: Sustained water use
@@ -176,7 +179,7 @@ Under **Unusual behavior → Compare with**, choose which past measurements are 
 - For shorter windows, all three time-based comparisons allow a shorter calculation interval. A rolling check covering 19:10–21:10 uses those local hours on earlier comparable dates. Ten minutes later, it uses 19:20–21:20. A slot spanning midnight belongs to the day it starts in Home Assistant's time zone. A repeated hour counts at most once per date. Missing hours and slots crossing a clock change are skipped.
 - Each check needs **seven complete matching observations**. A short history keeps the rule in learning mode. Other days or hours never fill the gaps. The confirmation sequence and any open incident are excluded from learning, including after a restart.
 
-This example requires a consumption above 5.9 litres over two hours on a meter in m³, a positive change in each half-hour, and an unusually high reading for each of 11 consecutive checks.
+This example requires a consumption above 5.9 litres over two hours on a meter in m³, a positive change in each half-hour, and an unusually high reading. The confirmation delay is 1 hour 40 minutes with checks every 10 minutes (`confirmations: 11`).
 
 ```yaml
 name: Unusual sustained water use

@@ -379,8 +379,10 @@ export const ruleEditorStyles = `
     align-items: start;
   }
   .analysis-detection > .analysis-reference_mode, .analysis-detection:has(.analysis-reference_mode) > .field:last-child,
-  .analysis-settings > .analysis-step, .analysis-settings > .analysis-confirmations:last-child,
+  .analysis-settings > .analysis-confirmations:only-child, .analysis-regular > small:only-child,
   .analysis-measure > .analysis-target, .analysis-grid > .full { grid-column: 1 / -1; }
+  .analysis-regular { align-items: center; }
+  .analysis-regular > small { margin: 0; }
   .analysis-detection, .analysis-settings { margin-top: 12px; }
   .analysis-advanced .analysis-three { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.17fr); margin-top: 6px; }
   .analysis-advanced {
