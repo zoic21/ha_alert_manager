@@ -58,8 +58,12 @@ export function normalizeRuleTarget(rule) {
   return { ...rule, source: legacy[source] ?? source, attribute };
 }
 
+export function isAnalysisSource(source) {
+  return source === "period" || source === "anomaly";
+}
+
 export function supportsEvaluationInterval(source) {
-  return !TRANSITION_RULE_SOURCES.has(source) && source !== "value_sequence";
+  return !TRANSITION_RULE_SOURCES.has(source) && source !== "value_sequence" && source !== "anomaly";
 }
 
 const ruleToYaml = (rule) => {
@@ -76,12 +80,18 @@ const ruleToYaml = (rule) => {
   if (ATTRIBUTE_RULE_SOURCES.has(source)) {
     lines.push(`attribute: ${yamlValue(rule.attribute)}`);
   }
-  if (!["jinja", "unchanged"].includes(source) && !TRANSITION_RULE_SOURCES.has(source) && source !== "value_sequence") {
+  if (!["jinja", "unchanged", "anomaly"].includes(source) && !TRANSITION_RULE_SOURCES.has(source) && source !== "value_sequence") {
     lines.push(`operator: ${yamlValue(rule.operator)}`);
     if (rule.operator !== "unchanged") {
       lines.push(Array.isArray(rule.value)
         ? "value:\n" + rule.value.map((value) => `  - ${yamlValue(value)}`).join("\n")
         : `value: ${yamlValue(rule.value)}`);
+    }
+  }
+  if (isAnalysisSource(source)) {
+    lines.push("analysis:");
+    for (const [key, value] of Object.entries(rule.analysis ?? {})) {
+      lines.push(`  ${JSON.stringify(key)}: ${JSON.stringify(value)}`);
     }
   }
   if (source === "value_sequence") {
@@ -106,11 +116,11 @@ const ruleToYaml = (rule) => {
     lines.push(`resolve_condition: ${JSON.stringify(rule.resolve_condition)}`);
   }
   lines.push(
-    `duration: ${yamlValue(source === "value_sequence" ? 0 : rule.duration)}`,
+    `duration: ${yamlValue(source === "value_sequence" || isAnalysisSource(source) ? 0 : rule.duration)}`,
     ...(supportsEvaluationInterval(source) ? [`evaluation_interval: ${yamlValue(rule.evaluation_interval ?? 0)}`] : []),
     `message: ${yamlValue(rule.message)}`,
     `update_message_when_active: ${yamlValue(rule.update_message_when_active ?? false)}`,
-    `condition_template: ${yamlValue(source === "value_sequence" ? null : rule.condition_template)}`,
+    `condition_template: ${yamlValue(source === "value_sequence" || isAnalysisSource(source) ? null : rule.condition_template)}`,
     `flapping_enabled: ${yamlValue(rule.flapping_enabled ?? false)}`,
     `flapping_occurrences: ${yamlValue(rule.flapping_occurrences)}`,
     `flapping_window: ${yamlValue(rule.flapping_window)}`,

@@ -34,6 +34,7 @@ from .const import (
     CATEGORY_UNAVAILABLE,
     DATA_COHERENCE_RESULT,
     DOMAIN,
+    HISTORY_SOURCES,
     STARTUP_RECONCILIATION_DELAY_SECONDS,
     TRANSITION_SOURCES,
     VARIATION_SOURCES,
@@ -392,6 +393,7 @@ class _RuntimeMixin:
         self._commit_reconciliation_lifecycle(previous_records)
         self._publish_if_changed(force=True)
         self._schedule_deferred_runtime_work()
+        self._reset_analysis_schedule()
         # Restored reminders must use the committed records, even when no
         # registry event was received during startup.
         await self._async_refresh_notification_runtime()
@@ -626,6 +628,7 @@ class _RuntimeMixin:
             self.notification_runtime.begin_shutdown()
             return
         self._runtime_phase = RuntimePhase.STOPPING
+        self._reset_analysis_schedule()
         self.notification_runtime.begin_shutdown()
         if self._periodic_check_unsubscribe is not None:
             self._periodic_check_unsubscribe()
@@ -1703,6 +1706,8 @@ class _RuntimeMixin:
             load_key = self._apply_load_error(entity_id, state, candidates)
             if load_key:
                 indeterminate_candidate_ids.discard(load_key)
+        if existing_ids or self._analysis_ready:
+            self._apply_analysis_candidates(entity_id, state, existing_ids, candidates)
         coherence_preserved = self._add_coherence_candidate(entity_id, candidates)
         preserved_ids = self._preserved_record_ids_for_observation(
             entity_id,
@@ -2479,7 +2484,7 @@ class _RuntimeMixin:
             return result, indeterminate_ids
 
         for rule in self._rules_by_entity.get(entity_id, ()):
-            if rule.source in TRANSITION_SOURCES:
+            if rule.source in TRANSITION_SOURCES or rule.source in HISTORY_SOURCES:
                 continue
             alert_id = f"rule:{rule.id}:{entity_id}"
             # A trailing check must not start another window on a sibling rule.

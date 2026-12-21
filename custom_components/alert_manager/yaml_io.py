@@ -13,7 +13,7 @@ from typing import Any
 import yaml
 
 from .config_defaults import CATEGORIES, DEFAULT_CONFIG
-from .const import ATTRIBUTE_SOURCES, TRANSITION_SOURCES
+from .const import ATTRIBUTE_SOURCES, HISTORY_SOURCES, TRANSITION_SOURCES
 from .models import Rule, normalize_rule_source
 from .notifications import validate_notification_profiles
 from .pack_migration import (
@@ -45,6 +45,7 @@ _RULE_YAML_KEYS = {
     "attribute",
     "operator",
     "value",
+    "analysis",
     "evaluation_interval",
     "duration",
     "message",
@@ -178,9 +179,11 @@ def rule_to_yaml_data(
         "label_ids": data.get("label_ids", []),
         "source": source,
     }
+    if source in HISTORY_SOURCES:
+        result["analysis"] = data.get("analysis")
     if result["source"] in ATTRIBUTE_SOURCES:
         result["attribute"] = data.get("attribute")
-    if result["source"] not in ("jinja", "unchanged", *TRANSITION_SOURCES):
+    if result["source"] not in ("jinja", "unchanged", "anomaly", *TRANSITION_SOURCES):
         result["operator"] = data.get("operator")
         if result["operator"] != "unchanged":
             result["value"] = data.get("value")

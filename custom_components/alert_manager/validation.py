@@ -13,6 +13,7 @@ from .const import (
     ALERT_MANAGER_ENTITY_IDS,
     COHERENCE_SCHEDULES,
     CUSTOM_RULE_ALLOWED_ENTITY_IDS,
+    HISTORY_SOURCES,
     MAX_DELAY,
     MAX_HISTORY_LIMIT,
     MAX_RULE_ENTITY_IDS,
@@ -69,6 +70,7 @@ _RULE_CLIENT_KEYS = {
     "attribute",
     "operator",
     "value",
+    "analysis",
     "evaluation_interval",
     "duration",
     "message",
@@ -493,6 +495,12 @@ def merge_rule_update(
     merged = {**existing, **changes}
     if (
         "source" in changes
+        and "analysis" not in changes
+        and changes["source"] not in HISTORY_SOURCES
+    ):
+        merged.pop("analysis", None)
+    if (
+        "source" in changes
         and "evaluation_interval" not in changes
         and normalize_rule_source(merged)["source"] in TRANSITION_SOURCES
     ):
@@ -512,6 +520,8 @@ def validate_rule_payload(data: Any, *, rule_id: str | None = None) -> Rule:
     if not isinstance(data, dict):
         raise ValueError("Rule must be an object")
     data = normalize_rule_source(data)
+    if data["source"] in HISTORY_SOURCES:
+        data.setdefault("duration", 0)
     if data.get("source") in TRANSITION_SOURCES:
         data = {
             "duration": 0,
@@ -520,7 +530,7 @@ def validate_rule_payload(data: Any, *, rule_id: str | None = None) -> Rule:
             "value": data.get("to_value", ""),
         }
     missing = _REQUIRED_RULE_KEYS - data.keys()
-    if data.get("source", "state") not in ("none", "jinja", "unchanged"):
+    if data.get("source", "state") not in ("none", "jinja", "unchanged", "anomaly"):
         missing |= {"operator"} - data.keys()
         if data.get("operator") != "unchanged":
             missing |= {"value"} - data.keys()

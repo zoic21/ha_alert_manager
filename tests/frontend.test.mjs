@@ -4009,6 +4009,8 @@ test("custom rule choices use native Home Assistant selects", () => {
     { value: "value_transition", label: "Transition" },
     { value: "value_sequence", label: "Séquence" },
     { value: "value_variation", label: "Variation" },
+    { value: "period", label: "Analyse sur une période" },
+    { value: "anomaly", label: "Comportement inhabituel" },
     { value: "unchanged", label: "Aucun changement" },
     { value: "jinja", label: "Jinja" },
   ]);

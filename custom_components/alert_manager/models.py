@@ -29,6 +29,7 @@ from .const import (
     VALUE_SOURCES,
     VARIATION_SOURCES,
 )
+from .history_analysis import HISTORY_SOURCES, validate_analysis
 
 
 def validate_label_list(value: Any, *, path: str = "excluded_labels") -> list[str]:
@@ -815,6 +816,7 @@ class Rule:
     duration: int
     enabled: bool = True
     evaluation_interval: int = field(default=0, kw_only=True)
+    analysis: dict[str, Any] | None = field(default=None, kw_only=True)
     source: str = "state"
     attribute: str | None = None
     message: str | None = None
@@ -855,18 +857,20 @@ class Rule:
         if not isinstance(data, dict):
             raise ValueError("Rule must be an object")
         normalized = normalize_rule_source(data)
+        if normalized["source"] in HISTORY_SOURCES:
+            normalized.setdefault("duration", 0)
         if normalized.get("source") in TRANSITION_SOURCES:
             normalized.setdefault("duration", 0)
             normalized["operator"] = "equals"
             normalized["value"] = normalized.get("to_value", "")
         required = {"id", "name", "entity_ids", "duration"}
-        if normalized.get("source", "state") not in ("jinja", "unchanged"):
+        if normalized.get("source", "state") not in ("jinja", "unchanged", "anomaly"):
             required.add("operator")
             if normalized.get("operator") != "unchanged":
                 required.add("value")
         if missing := required - normalized.keys():
             raise ValueError(f"Missing rule field: {sorted(missing)[0]}")
-        if normalized.get("source", "state") in ("jinja", "unchanged"):
+        if normalized.get("source", "state") in ("jinja", "unchanged", "anomaly"):
             # Keep canonical internal values for the dataclass; as_dict omits them
             # and runtime evaluation bypasses them for comparison-free rules.
             normalized["operator"] = "equals"
@@ -986,6 +990,7 @@ class Rule:
             or not 0 <= self.evaluation_interval <= MAX_DELAY
         ):
             raise ValueError("Invalid rule evaluation interval")
+        validate_analysis(self)
         if self.evaluation_interval and self.source in TRANSITION_SOURCES:
             raise ValueError(
                 "Transitions and sequences require event-driven evaluation"
@@ -1047,7 +1052,7 @@ class Rule:
                     "Automatic resolution must be between 1 and 31536000 seconds"
                 )
             return
-        if self.source in ("jinja", "unchanged"):
+        if self.source in ("jinja", "unchanged", "anomaly"):
             return
         if self.operator not in OPERATORS:
             raise ValueError(f"Unsupported operator: {self.operator}")
@@ -1190,7 +1195,7 @@ class Rule:
                 "resolve_condition",
             ):
                 result.pop(key, None)
-        if self.source in ("jinja", "unchanged", *TRANSITION_SOURCES):
+        if self.source in ("jinja", "unchanged", "anomaly", *TRANSITION_SOURCES):
             result.pop("operator", None)
             result.pop("value", None)
         elif self.operator == "unchanged":
@@ -1199,7 +1204,10 @@ class Rule:
 
     def matches(self, current: Any) -> bool:
         """Safely compare a current value to the configured value."""
-        if self.source in ("jinja", "unchanged") or self.operator == "unchanged":
+        if (
+            self.source in ("jinja", "unchanged", "anomaly")
+            or self.operator == "unchanged"
+        ):
             return True
         current_values = (
             list(current)
