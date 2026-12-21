@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 from homeassistant.config_entries import ConfigEntry, ConfigEntryChange
 from homeassistant.const import (
     ATTR_UNIT_OF_MEASUREMENT,
+    STATE_OFF,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
 )
@@ -104,6 +105,7 @@ _PACK_CONDITION_FALLBACKS = {
     "automatic.system_storage": "Home Assistant detected corrupt storage",
     "automatic.system_supervisor": "Supervisor reports an unhealthy system",
     "automatic.system_app_start": "Application failed to start",
+    "automatic.system_app_stopped": "Application stopped",
     "automatic.system_database": "Critical Recorder database error",
     "automatic.system_restart": "Home Assistant still needs a restart",
     "automatic.system_reboot": "The host still needs a reboot",
@@ -693,6 +695,16 @@ class _RuntimeMixin:
             )
         ):
             affected_entities.update(self._related_batteries(entity_id))
+        state = event.data.get("new_state")
+        if source := self._track_app_sensor(entity_id, state):
+            affected_entities.add(source)
+            # A brief recovery can interrupt a pending delay within one batch.
+            if (
+                (state is None or state.state != STATE_OFF)
+                and (record := self.records.get(source))
+                and record.status is AlertStatus.PENDING
+            ):
+                self._interrupted_pending.add(source)
         if self._state_event_affects_source(event, entity_id):
             affected_entities.add(entity_id)
         self._queue_entity_evaluations(affected_entities, collect_occurrences=True)
@@ -977,6 +989,10 @@ class _RuntimeMixin:
             and not self._has_nonstatic_templates
         ):
             targets = {new_entity_id}
+            if source := self._track_app_sensor(
+                new_entity_id, self.hass.states.get(new_entity_id)
+            ):
+                targets.add(source)
             if self.config["automatic"][CATEGORY_BATTERY]["enabled"]:
                 targets.update(self._related_batteries(new_entity_id))
         if not self._registry_evaluation_dirty:
@@ -1267,6 +1283,14 @@ class _RuntimeMixin:
                 ):
                     self._schedule_registry_evaluation()
 
+    def _track_app_sensor(self, entity_id: str, state: State | None) -> str | None:
+        if not entity_id.startswith("binary_sensor."):
+            return None
+        config = self.config["automatic"][system_health.PACK_ID]
+        if not config["enabled"] or not config["monitor_stopped_apps"]:
+            return None
+        return self._health.track_app_sensor(entity_id, state)
+
     def _health_enabled(self, source: str) -> bool:
         pack_id = (
             source.partition(":")[0]
@@ -1553,14 +1577,10 @@ class _RuntimeMixin:
             or self.hass.state is not CoreState.running
         ):
             return False
-        self._refresh_custom_tracking()
-        self._automatic_tracked_entities.clear()
-        self._battery_devices.clear()
+        self._reset_tracking()
         for index, state in enumerate(self.hass.states.async_all(), 1):
             # Read the current state after each yield, including removals.
-            self._update_automatic_tracking_for_entity(
-                state.entity_id, self.hass.states.get(state.entity_id)
-            )
+            self._index_state(state.entity_id, self.hass.states.get(state.entity_id))
             if index % _EVALUATION_BATCH_SIZE == 0:
                 await asyncio.sleep(0)
                 if self._unloading or not self._runtime_phase.can_evaluate:
@@ -1949,6 +1969,19 @@ class _RuntimeMixin:
         candidates[key] = details, config["delay"]
         return key
 
+    def _app_monitored(
+        self, config: dict[str, Any], sensor: str | None, *, stopped: bool
+    ) -> bool:
+        """Respect exclusions for both signals, even with stop detection off."""
+        if sensor and (
+            sensor in config["entity_overrides"]
+            or not self._is_automatic_eligible(sensor)
+        ):
+            return False
+        return not stopped or bool(
+            config["monitor_stopped_apps"] and sensor and self._is_base_eligible(sensor)
+        )
+
     def _add_health_candidate(
         self, key: str, candidates: dict[str, tuple[AlertDetails, int]], now: datetime
     ) -> None:
@@ -2005,6 +2038,42 @@ class _RuntimeMixin:
             name = self._localized_pack_condition("automatic.backup_name", {})
             domain, condition_key = "backup", result.condition_key
             value = condition_key.removeprefix("automatic.")
+        elif key.startswith(system_health.APP_PREFIX):
+            entity_id = self._health.app_sensor(key)
+            if self._health.ignored(key) or not self._app_monitored(
+                config, entity_id, stopped=issue is None
+            ):
+                return
+            state = self.hass.states.get(entity_id) if entity_id else None
+            result = system_health.app_condition(issue, state, config)
+            if result is None:
+                return
+            if isinstance(result, PackNeutral):
+                # An uncertain state cannot start or complete a pending delay.
+                record = self.records.get(key)
+                if record and record.status is AlertStatus.ACTIVE:
+                    candidates[key] = record.details, record.delay
+                return
+            condition_key, delay = result
+            domain = "hassio"
+            value = condition_key.removeprefix("automatic.system_")
+            if entity_id:
+                entry = self._entity_registry.async_get(entity_id)
+                device = (
+                    self._device_registry.async_get(entry.device_id)
+                    if entry and entry.device_id
+                    else None
+                )
+                name = (
+                    device and (device.name_by_user or device.name)
+                ) or entity_display_name(self.hass, entity_id, state=state)
+            else:
+                fields = issue.translation_placeholders or {}
+                name = (
+                    fields.get("addon")
+                    or fields.get("reference")
+                    or self._localized_pack_condition("automatic.system_name", {})
+                )
         else:
             if key in (system_health.RESTART, system_health.REBOOT):
                 if not self._health.restart_requested(key):
@@ -2013,8 +2082,6 @@ class _RuntimeMixin:
                 return
             condition_key, delay = system_health.condition(key, config)
             name = self._localized_pack_condition("automatic.system_name", {})
-            if issue and condition_key == "automatic.system_app_start":
-                name = (issue.translation_placeholders or {}).get("addon") or name
             domain = issue.domain if issue else "homeassistant"
             value = source.partition(":")[0]
         message = self._localized_pack_condition(condition_key, {})
@@ -2779,6 +2846,14 @@ class _RuntimeMixin:
             )
         if details.type in (backups.PACK_ID, system_health.PACK_ID):
             config = self.config["automatic"][details.type]
+            if details.id.startswith(
+                system_health.APP_PREFIX
+            ) and not self._app_monitored(
+                config,
+                self._health.app_sensor(details.id),
+                stopped=details.condition_key == system_health.APP_STOPPED,
+            ):
+                return False
             return (
                 config["enabled"]
                 and (details.id != backups.LOCAL_ONLY or config["check_offsite"])
@@ -2924,13 +2999,22 @@ class _RuntimeMixin:
         """Count enabled custom instances and unique automatic sources."""
         return self._custom_tracked_count + len(self._automatic_tracked_entities)
 
-    def _refresh_tracking(self) -> None:
-        """Refresh tracked-source caches during infrequent full evaluations."""
+    def _reset_tracking(self) -> None:
+        """Reset derived indexes before reconciliation or configuration rollback."""
         self._refresh_custom_tracking()
         self._automatic_tracked_entities.clear()
         self._battery_devices.clear()
+        self._health.clear_app_sensors()
+
+    def _index_state(self, entity_id: str, state: State | None) -> None:
+        self._update_automatic_tracking_for_entity(entity_id, state)
+        self._track_app_sensor(entity_id, state)
+
+    def _refresh_tracking(self) -> None:
+        """Refresh tracked-source caches during infrequent full evaluations."""
+        self._reset_tracking()
         for state in self.hass.states.async_all():
-            self._update_automatic_tracking_for_entity(state.entity_id, state)
+            self._index_state(state.entity_id, state)
 
     def _refresh_custom_tracking(self) -> None:
         """Refresh enabled custom rule/entity pairs after config changes."""

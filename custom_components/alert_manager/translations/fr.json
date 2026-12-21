@@ -63,7 +63,8 @@
       "sequence_progress_label": "Progression de la séquence",
       "timeline_notification_started_resolved": "Notification d’activation et de résolution envoyée",
       "open_backup": "Ouvrir les sauvegardes",
-      "open_repairs": "Ouvrir les réparations"
+      "open_repairs": "Ouvrir les réparations",
+      "open_apps": "Ouvrir les applications"
     },
     "automatic": {
       "aria_enable": "Activer {name}",
@@ -132,7 +133,8 @@
           "label": "Exceptions par entité"
         },
         "excluded_update_entities": {
-          "label": "Entités exclues"
+          "label": "Entités exclues",
+          "help": "Toutes les entités de mise à jour sont surveillées sauf celles sélectionnées ici. Ajouter une entité l’exclut du pack après enregistrement."
         },
         "setup_delay": {
           "label": "Délai après un échec de chargement"
@@ -164,6 +166,17 @@
         },
         "restart_delay": {
           "label": "Délai avant de signaler un redémarrage requis"
+        },
+        "monitor_stopped_apps": {
+          "label": "Surveiller les applications arrêtées",
+          "help": "Activez le capteur « En cours d’exécution » de chaque application à surveiller."
+        },
+        "app_stop_delay": {
+          "label": "Délai avant de signaler une application arrêtée"
+        },
+        "excluded_apps": {
+          "label": "Applications exclues",
+          "help": "Sélectionnez les capteurs des applications à ignorer, y compris en cas d’échec du démarrage."
         }
       },
       "enable_source_pack": "Activer le pack source {name}",
@@ -194,8 +207,7 @@
       "hours_short": "h",
       "minutes_short": "min",
       "monitor_target": "Surveiller",
-      "blocked_device": "Surveillance désactivée pour cet appareil.",
-      "exclusions_help": "Toutes les entités de mise à jour sont surveillées sauf celles sélectionnées ici. Ajouter une entité l’exclut du pack après enregistrement."
+      "blocked_device": "Surveillance désactivée pour cet appareil."
     },
     "buttons": {
       "add": "Ajouter",
@@ -250,7 +262,8 @@
         "system_app_start": "Échec du démarrage de l’application",
         "system_database": "Erreur critique de la base de données de Recorder",
         "system_restart": "Home Assistant doit toujours être redémarré",
-        "system_reboot": "La machine hôte doit toujours être redémarrée"
+        "system_reboot": "La machine hôte doit toujours être redémarrée",
+        "system_app_stopped": "L’application est arrêtée"
       },
       "fragments": {
         "duration": "pendant {duration}"
@@ -710,7 +723,7 @@
       },
       "system_health": {
         "name": "Santé du système",
-        "description": "Signale les problèmes de stockage, de base de données, de Supervisor, de démarrage d’application et d’horloge, ainsi que les redémarrages en attente."
+        "description": "Surveille le stockage, la base de données, le Supervisor, les applications, l’horloge et les demandes de redémarrage."
       }
     },
     "rules": {

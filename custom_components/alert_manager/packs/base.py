@@ -79,6 +79,22 @@ class PackConfigField:
         }
 
 
+def entity_exclusions(domain: str, translation_key: str) -> PackConfigField:
+    """Keep exclusions as ordinary overrides that can only disable a target."""
+    return PackConfigField(
+        "entity_overrides",
+        "entity_settings_map",
+        translation_key,
+        {},
+        entity_domains=(domain,),
+        fields=(
+            PackConfigField(
+                "enabled", "boolean", "monitoring", False, options=(False,)
+            ),
+        ),
+    )
+
+
 def exception_fields(
     *settings: PackConfigField, delay: bool = True
 ) -> tuple[PackConfigField, ...]:

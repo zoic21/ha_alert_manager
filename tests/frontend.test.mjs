@@ -1784,7 +1784,12 @@ test("late history response cannot restore pending sequence details after activa
 });
 
 test("backup and system alerts expose the correct HA page only to admins", async () => {
-  for (const [type, condition, path] of [["backups", "backup_overdue", "/config/backup"], ["system_health", "system_restart", "/config/repairs"]]) {
+  for (const [type, condition, path] of [
+    ["backups", "backup_overdue", "/config/backup"],
+    ["system_health", "system_restart", "/config/repairs"],
+    ["system_health", "system_app_start", "/config/repairs"],
+    ["system_health", "system_app_stopped", "/config/apps"],
+  ]) {
     const panel = tablePanel();
     panel._packs.push({ id: type, translation_key: type, state_based: false, exception_targets: [] });
     const key = type + ":source";
@@ -1799,7 +1804,8 @@ test("backup and system alerts expose the correct HA page only to admins", async
     const links = [];
     panel._navigate = (path) => links.push(path);
     panel._closeAlertDetailsDialog = (afterClose) => afterClose();
-    const open = (packId) => handleAlertTableAction.call(panel, "open-alert-health", { dataset: { packId } }, {});
+    const apps = html.match(/data-action="open-alert-health"[^>]*data-apps="(true)"/)?.[1];
+    const open = (packId) => handleAlertTableAction.call(panel, "open-alert-health", { dataset: { packId, apps } }, {});
     await open(type);
     await open("constructor");
     panel._hass.user = { is_admin: false };

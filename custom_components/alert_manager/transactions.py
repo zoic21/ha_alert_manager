@@ -271,7 +271,11 @@ class StartupReconciliationTransaction:
     @staticmethod
     def _alert_id(record: AlertRecord, entity_id: str) -> str:
         """Map the entity suffix while retaining compound pack identity."""
-        if record.details.source == "coherence":
+        # Health sources already use the full alert ID as their source key.
+        if (
+            record.details.source == "coherence"
+            or record.details.id == record.details.entity_id
+        ):
             return record.details.id
         alert_id = record.details.id
         previous_entity_id = record.details.entity_id

@@ -58,6 +58,17 @@ def add_targets(hass):
     dr.async_get(hass).entries["a" * 32] = SimpleNamespace(labels={"device_keep"})
 
 
+def _assert_health_defaults(pack_id, pack):
+    assert not pack["enabled"] and "delay" not in pack
+    assert "device_overrides" not in pack
+    if pack_id == "system_health":
+        assert pack["entity_overrides"] == {}
+        assert pack["monitor_stopped_apps"] is False
+        assert pack["app_stop_delay"] == 900
+    else:
+        assert "entity_overrides" not in pack
+
+
 def test_conversion_preserves_effective_values_and_sparse_inheritance():
     raw = legacy_config()
     before = deepcopy(raw)
@@ -68,8 +79,7 @@ def test_conversion_preserves_effective_values_and_sparse_inheritance():
     config = validate_config(converted)
     for pack_id, pack in config["automatic"].items():
         if pack_id in ("integration_errors", "backups", "system_health"):
-            assert not pack["enabled"] and "delay" not in pack
-            assert "entity_overrides" not in pack and "device_overrides" not in pack
+            _assert_health_defaults(pack_id, pack)
             continue
         if pack_id == "update_available":
             assert pack["delay"] == 300
@@ -107,8 +117,7 @@ def test_exclusions_become_disabled_pack_exceptions_without_registry_writes(hass
     assert "excluded_entities" not in config and "excluded_devices" not in config
     for pack_id, pack in config["automatic"].items():
         if pack_id in ("integration_errors", "backups", "system_health"):
-            assert not pack["enabled"] and "delay" not in pack
-            assert "entity_overrides" not in pack and "device_overrides" not in pack
+            _assert_health_defaults(pack_id, pack)
             continue
         if pack_id == "update_available":
             assert pack["entity_overrides"] == {}
@@ -152,8 +161,7 @@ def test_orphan_exclusions_are_retained_and_override_enabled_exceptions():
     config = migrate_exclusions(converted)
     for pack_id, pack in config["automatic"].items():
         if pack_id in ("integration_errors", "backups", "system_health"):
-            assert not pack["enabled"] and "delay" not in pack
-            assert "entity_overrides" not in pack and "device_overrides" not in pack
+            _assert_health_defaults(pack_id, pack)
             continue
         if pack_id == "update_available":
             assert pack["entity_overrides"] == {}

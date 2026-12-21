@@ -2434,6 +2434,7 @@ function alertDetailsItems(kind, row) {
         && Number.isFinite(new Date(value * 1000).getTime()))
       .map((value) => new Date(value * 1000).toISOString());
     const integrationError = row.source?.type === "integration_errors";
+    const stoppedApp = row.source?.condition_key === "automatic.system_app_stopped";
     const monitoringPack = !row.source?.rule_id && (this._packs ?? []).find((pack) => pack.id === row.source?.type);
     const monitoringSource = flapping ? (row.source?.source ?? row.source?.id?.replace(/^flapping:/, "") ?? "").split(":")[0] : "";
     const targetPack = flapping ? (this._packs ?? []).find((pack) => pack.id === monitoringSource) : monitoringPack;
@@ -2446,7 +2447,7 @@ function alertDetailsItems(kind, row) {
     const canConfigureMonitoring = targetExists && targetMatches && !this._readOnly && monitoringPack && monitoringPack.available !== false && (!flapping || (this._packs ?? []).some((pack) => pack.id === monitoringSource && pack.available !== false));
     const items = [
       ...(!this._readOnly && Object.hasOwn(healthPage, row.source?.type)
-        ? [linked("health", this._t("table.columns.rule"), this._t(row.source.type === "backups" ? "alert_details.open_backup" : "alert_details.open_repairs"), "open-alert-health", { packId: row.source.type })] : []),
+        ? [linked("health", this._t("table.columns.rule"), this._t(stoppedApp ? "alert_details.open_apps" : row.source.type === "backups" ? "alert_details.open_backup" : "alert_details.open_repairs"), "open-alert-health", { packId: row.source.type, ...(stoppedApp ? { apps: "true" } : {}) })] : []),
       ...(canConfigureMonitoring ? [linked("monitoring", this._t("tabs.automatic"), this._t("automatic.configure_monitoring"), "configure-alert-monitoring", { packId: monitoringPack.id, sourceId: monitoringSource, entityId: row.entityId })] : []),
       ...(row.source?.condition_params?.resolution_reason === "monitoring_disabled" ? [{ key: "resolution_reason", label: this._t("rules.resolution_reason"), value: this._t("automatic.administrative_resolution") }] : []),
       ...(!this._readOnly && row.source?.type === "coherence" ? [linked("coherence", this._t("coherence.title"), this._t("coherence.open"), "open-alert-coherence")] : []),
@@ -3290,7 +3291,8 @@ async function handleAlertTableAction(action, button, event) {
     event.stopPropagation?.();
     const packId = button.dataset.packId;
     if (this._readOnly || !Object.hasOwn(healthPage, packId)) return true;
-    this._closeAlertDetailsDialog(() => this._navigate(healthPage[packId]));
+    const path = packId === "system_health" && button.dataset.apps === "true" ? "/config/apps" : healthPage[packId];
+    this._closeAlertDetailsDialog(() => this._navigate(path));
     return true;
   }
   if (action === "open-alert-integration") {
@@ -8090,7 +8092,8 @@ function renderSetting(field, value, id, attributes, t, sparse = false, disabled
       const target = esc(t("automatic.monitor_target"));
       return `<ha-switch id="${id}" ${attrs} aria-label="${target}" title="${target}" ${value !== false ? "checked" : ""}></ha-switch>`;
     }
-    const help = field.translation_key === "backup_check_offsite" ? t("automatic.fields.backup_check_offsite.help") : "";
+    const help = ["backup_check_offsite", "monitor_stopped_apps"].includes(field.translation_key)
+      ? t(`automatic.fields.${field.translation_key}.help`) : "";
     return `<ha-switch id="${id}" ${attrs} ${(value ?? field.default) ? "checked" : ""}>
       <span class="field"><span class="field-label">${esc(label)}</span>${help ? `<small>${esc(help)}</small>` : ""}</span>
     </ha-switch>`;
@@ -8124,7 +8127,7 @@ function renderPackField(pack, field, config, context) {
   const scope = scopeFor(draft[pack.id], sourceId);
   if (!EXCEPTION_FIELDS.includes(field.id)) return "";
   const rows = scope?.[field.id] ?? [];
-  if (exclusionField(field)) return `<section class="field full"><span class="field-label">${esc(t(`automatic.fields.${field.translation_key}.label`))} (${rows.length})</span><ha-selector id="auto-${pack.id}-${field.id}-exclusions" aria-label="${esc(t(`automatic.fields.${field.translation_key}.label`))}"></ha-selector><small>${esc(t("automatic.exclusions_help"))}</small></section>`;
+  if (exclusionField(field)) return `<section class="field full"><span class="field-label">${esc(t(`automatic.fields.${field.translation_key}.label`))} (${rows.length})</span><ha-selector id="auto-${pack.id}-${field.id}-exclusions" aria-label="${esc(t(`automatic.fields.${field.translation_key}.label`))}"></ha-selector><small>${esc(t(`automatic.fields.${field.translation_key}.help`))}</small></section>`;
   return `<section class="field full pack-map-field"><div class="configuration-section-heading"><span class="field-label">${esc(t(`automatic.fields.${field.translation_key}.label`))} (${rows.length})</span><ha-button appearance="plain" data-action="add-pack-map-row" data-pack-id="${pack.id}" data-field-id="${field.id}"><ha-svg-icon slot="start" path="${MDI_PLUS}"></ha-svg-icon>${esc(t("buttons.add"))}</ha-button></div>
     ${rows.length ? rows.map((row, index) => {
       const parent = inheritedPackSetting(draft[pack.id], "enabled", row.target_id, field.id, sourceId, hass?.entities, hass?.devices);

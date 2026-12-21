@@ -112,7 +112,8 @@ function renderSetting(field, value, id, attributes, t, sparse = false, disabled
       const target = esc(t("automatic.monitor_target"));
       return `<ha-switch id="${id}" ${attrs} aria-label="${target}" title="${target}" ${value !== false ? "checked" : ""}></ha-switch>`;
     }
-    const help = field.translation_key === "backup_check_offsite" ? t("automatic.fields.backup_check_offsite.help") : "";
+    const help = ["backup_check_offsite", "monitor_stopped_apps"].includes(field.translation_key)
+      ? t(`automatic.fields.${field.translation_key}.help`) : "";
     return `<ha-switch id="${id}" ${attrs} ${(value ?? field.default) ? "checked" : ""}>
       <span class="field"><span class="field-label">${esc(label)}</span>${help ? `<small>${esc(help)}</small>` : ""}</span>
     </ha-switch>`;
@@ -146,7 +147,7 @@ export function renderPackField(pack, field, config, context) {
   const scope = scopeFor(draft[pack.id], sourceId);
   if (!EXCEPTION_FIELDS.includes(field.id)) return "";
   const rows = scope?.[field.id] ?? [];
-  if (exclusionField(field)) return `<section class="field full"><span class="field-label">${esc(t(`automatic.fields.${field.translation_key}.label`))} (${rows.length})</span><ha-selector id="auto-${pack.id}-${field.id}-exclusions" aria-label="${esc(t(`automatic.fields.${field.translation_key}.label`))}"></ha-selector><small>${esc(t("automatic.exclusions_help"))}</small></section>`;
+  if (exclusionField(field)) return `<section class="field full"><span class="field-label">${esc(t(`automatic.fields.${field.translation_key}.label`))} (${rows.length})</span><ha-selector id="auto-${pack.id}-${field.id}-exclusions" aria-label="${esc(t(`automatic.fields.${field.translation_key}.label`))}"></ha-selector><small>${esc(t(`automatic.fields.${field.translation_key}.help`))}</small></section>`;
   return `<section class="field full pack-map-field"><div class="configuration-section-heading"><span class="field-label">${esc(t(`automatic.fields.${field.translation_key}.label`))} (${rows.length})</span><ha-button appearance="plain" data-action="add-pack-map-row" data-pack-id="${pack.id}" data-field-id="${field.id}"><ha-svg-icon slot="start" path="${MDI_PLUS}"></ha-svg-icon>${esc(t("buttons.add"))}</ha-button></div>
     ${rows.length ? rows.map((row, index) => {
       const parent = inheritedPackSetting(draft[pack.id], "enabled", row.target_id, field.id, sourceId, hass?.entities, hass?.devices);

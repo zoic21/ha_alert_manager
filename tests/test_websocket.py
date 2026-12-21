@@ -192,7 +192,10 @@ def test_websocket_exposes_backend_pack_metadata(hass, entry):
     for pack in packs:
         fields = {field["id"]: field for field in pack["config_fields"]}
         if pack["id"] in {"backups", "system_health", "integration_errors"}:
-            assert not pack["uses_delay"] and not pack["exception_targets"]
+            assert not pack["uses_delay"]
+            assert pack["exception_targets"] == (
+                ["entity"] if pack["id"] == "system_health" else []
+            )
             assert not pack["state_based"]
         if pack["id"] == "backups":
             assert set(fields) == {"max_age", "check_offsite"}
@@ -200,8 +203,22 @@ def test_websocket_exposes_backend_pack_metadata(hass, entry):
             assert fields["check_offsite"]["type"] == "boolean"
             continue
         if pack["id"] == "system_health":
-            assert set(fields) == {"restart_delay"}
+            assert set(fields) == {
+                "restart_delay",
+                "monitor_stopped_apps",
+                "app_stop_delay",
+                "entity_overrides",
+            }
             assert fields["restart_delay"]["unit"] == "s"
+            assert fields["monitor_stopped_apps"]["default"] is False
+            assert fields["app_stop_delay"]["default"] == 900
+            assert fields["app_stop_delay"]["unit"] == "s"
+            assert fields["entity_overrides"]["fields"][0]["options"] == [False]
+            assert pack["target_filter"] == {
+                "domain": "binary_sensor",
+                "integration": "hassio",
+                "device_class": "running",
+            }
             continue
         if pack["id"] == "integration_errors":
             assert fields["excluded_entries"]["type"] == "config_entries"

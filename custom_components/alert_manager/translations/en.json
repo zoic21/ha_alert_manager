@@ -63,7 +63,8 @@
       "sequence_progress_label": "Sequence progress",
       "timeline_notification_started_resolved": "Activation and resolution notification sent",
       "open_backup": "Open backups",
-      "open_repairs": "Open repairs"
+      "open_repairs": "Open repairs",
+      "open_apps": "Open apps"
     },
     "automatic": {
       "aria_enable": "Enable {name}",
@@ -132,7 +133,8 @@
           "label": "Entity exceptions"
         },
         "excluded_update_entities": {
-          "label": "Excluded entities"
+          "label": "Excluded entities",
+          "help": "All update entities are monitored except those selected here. Adding an entity excludes it from the pack after saving."
         },
         "setup_delay": {
           "label": "Setup failure delay"
@@ -164,6 +166,17 @@
         },
         "restart_delay": {
           "label": "Wait before reporting a required restart"
+        },
+        "monitor_stopped_apps": {
+          "label": "Monitor stopped apps",
+          "help": "Enable the Running binary sensor for each app you want to monitor."
+        },
+        "app_stop_delay": {
+          "label": "Wait before reporting a stopped app"
+        },
+        "excluded_apps": {
+          "label": "Excluded apps",
+          "help": "Select the sensors of apps to ignore, including when they fail to start."
         }
       },
       "enable_source_pack": "Enable source pack {name}",
@@ -194,8 +207,7 @@
       "hours_short": "h",
       "minutes_short": "min",
       "monitor_target": "Monitor",
-      "blocked_device": "Monitoring is disabled for this device.",
-      "exclusions_help": "All update entities are monitored except those selected here. Adding an entity excludes it from the pack after saving."
+      "blocked_device": "Monitoring is disabled for this device."
     },
     "buttons": {
       "add": "Add",
@@ -250,7 +262,8 @@
         "system_app_start": "Application failed to start",
         "system_database": "Critical Recorder database error",
         "system_restart": "Home Assistant still needs a restart",
-        "system_reboot": "The host still needs a reboot"
+        "system_reboot": "The host still needs a reboot",
+        "system_app_stopped": "Application stopped"
       },
       "fragments": {
         "duration": "for {duration}"
@@ -710,7 +723,7 @@
       },
       "system_health": {
         "name": "System health",
-        "description": "Reports storage, database, Supervisor, application startup and clock faults, and outstanding restart requests."
+        "description": "Monitors storage, the database, Supervisor, apps, clock synchronization and pending restart requests."
       }
     },
     "rules": {

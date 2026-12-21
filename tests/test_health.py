@@ -11,7 +11,7 @@ from homeassistant.config_entries import (
     ConfigEntryChange,
     ConfigEntryState,
 )
-from homeassistant.const import EVENT_COMPONENT_LOADED
+from homeassistant.const import EVENT_COMPONENT_LOADED, EVENT_STATE_CHANGED
 from homeassistant.core import Event
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.dispatcher import async_dispatcher_send
@@ -299,6 +299,242 @@ def test_system_issues_are_grouped_filtered_and_targeted(hass, entry):
     asyncio.run(scenario())
 
 
+APP_SENSOR = "binary_sensor.mon_serveur_mqtt"
+APP_KEY = system_health.APP_PREFIX + "core_mosquitto"
+
+
+def _app_state(hass, value, entity_id=APP_SENSOR):
+    previous = hass.states.get(entity_id)
+    state = hass.states.set(
+        entity_id, value, {"device_class": "running", "friendly_name": "MQTT"}
+    )
+    _fire(
+        hass,
+        EVENT_STATE_CHANGED,
+        entity_id=entity_id,
+        old_state=previous,
+        new_state=state,
+    )
+
+
+def _boot_failure(hass, **changes):
+    _repair(
+        hass,
+        "hassio",
+        "uuid",
+        "issue_addon_boot_fail",
+        translation_placeholders={"reference": "core_mosquitto"},
+        **changes,
+    )
+
+
+def test_stopped_app_uses_continuous_delay_and_one_lifecycle(
+    hass, entry, registry_entry, set_now
+):
+    async def scenario():
+        registry_entry(
+            hass, APP_SENSOR, platform="hassio", unique_id="core_mosquitto_state"
+        )
+        _app_state(hass, "off")
+        manager = AlertManager(hass, entry)
+        await manager.async_setup()
+        await _enable(manager, "system_health")
+        assert not manager.records
+        await _enable(manager, "system_health", monitor_stopped_apps=True)
+        record = manager.records[APP_KEY]
+        assert record.status is AlertStatus.PENDING and record.delay == 900
+        assert record.details.name == "MQTT"
+        hass.states.async_all = Mock(side_effect=AssertionError("global scan"))
+        set_now(dt_util.now() + timedelta(seconds=899))
+        _app_state(hass, "on")
+        _app_state(hass, "off")
+        await _flush()
+        assert manager.records[APP_KEY].detected_at == dt_util.now()
+        set_now(dt_util.now() + timedelta(seconds=900))
+        manager._timer_due(APP_KEY)
+        await _flush()
+        record = manager.records[APP_KEY]
+        assert record.status is AlertStatus.ACTIVE
+        assert record.details.condition_key == system_health.APP_STOPPED
+        _boot_failure(hass)
+        await _flush()
+        assert list(manager.records) == [APP_KEY]
+        assert record.details.condition_key == "automatic.system_app_start"
+        _boot_failure(hass, remove=True)
+        await _flush()
+        assert manager.records[APP_KEY] is record
+        assert record.details.condition_key == system_health.APP_STOPPED
+        _app_state(hass, "unknown")
+        await _flush()
+        assert manager.records[APP_KEY] is record
+        _app_state(hass, "on")
+        await _flush()
+        assert not manager.records and not manager._timers
+        assert sum(name == EVENT_ALERT_STARTED for name, _ in hass.bus.fired) == 1
+        assert sum(name == EVENT_ALERT_RESOLVED for name, _ in hass.bus.fired) == 1
+        hass.states.async_all.assert_not_called()
+
+    asyncio.run(scenario())
+
+
+def test_stopped_apps_only_monitor_enabled_supervisor_sensors(
+    hass, entry, registry_entry
+):
+    async def scenario():
+        for slug, platform, disabled in [
+            ("other", "mqtt", None),
+            ("test", "hassio", "user"),
+            ("core_mosquitto", "hassio", None),
+        ]:
+            sensor = APP_SENSOR if slug == "core_mosquitto" else "binary_sensor." + slug
+            registry_entry(
+                hass,
+                sensor,
+                platform=platform,
+                disabled_by=disabled,
+                unique_id=slug + "_state",
+            )
+            _app_state(hass, "off", sensor)
+        registry_entry(
+            hass, "binary_sensor.mount", platform="hassio", unique_id="share_state"
+        )
+        hass.states.set("binary_sensor.mount", "off", {"device_class": "connectivity"})
+        manager = AlertManager(hass, entry)
+        await manager.async_setup()
+        await _enable(
+            manager, "system_health", monitor_stopped_apps=True, app_stop_delay=60
+        )
+        assert manager.records[APP_KEY].delay == 60
+        assert [
+            k for k in manager.records if k.startswith(system_health.APP_PREFIX)
+        ] == [APP_KEY]
+        _boot_failure(hass)
+        await _flush()
+        assert manager.records[APP_KEY].status is AlertStatus.ACTIVE
+        assert APP_KEY not in manager._timers
+        await _enable(
+            manager,
+            "system_health",
+            monitor_stopped_apps=True,
+            entity_overrides={APP_SENSOR: {"enabled": False}},
+        )
+        assert APP_KEY not in manager.records
+        assert not any(name == EVENT_ALERT_RESOLVED for name, _ in hass.bus.fired)
+        _repair(hass, "hassio", "disk", "issue_system_free_space")
+        await _flush()
+        assert "system_health:disk_space" in manager.records
+        assert (
+            parse_config_yaml(dump_config_yaml(manager.config))["automatic"][
+                "system_health"
+            ]
+            == manager.config["automatic"]["system_health"]
+        )
+
+    asyncio.run(scenario())
+
+
+def test_stopped_app_restore_rename_and_rollback(
+    hass, entry, registry_entry, device_entry
+):
+    async def scenario():
+        device = device_entry(hass, name="Mosquitto")
+        sensor = registry_entry(
+            hass,
+            APP_SENSOR,
+            platform="hassio",
+            unique_id="core_mosquitto_state",
+            device_id=device.id,
+        )
+        manager = AlertManager(hass, entry)
+        await manager.async_setup()
+        await _enable(
+            manager, "system_health", monitor_stopped_apps=True, app_stop_delay=0
+        )
+        _app_state(hass, "off")
+        await _flush()
+        assert manager.records[APP_KEY].details.name == "Mosquitto"
+        await manager.async_acknowledge(APP_KEY, "Admin")
+        save = manager.storage.async_save
+        manager.storage.async_save = AsyncMock(side_effect=OSError("disk unavailable"))
+        with pytest.raises(OSError):
+            await _enable(manager, "system_health", monitor_stopped_apps=False)
+        manager.storage.async_save = save
+        await _flush()
+        assert manager._health.app_sensor(APP_KEY) == APP_SENSOR
+        await manager.async_unload()
+        renamed = "binary_sensor.mqtt_running"
+        sensor.entity_id = renamed
+        hass.entity_registry.entries[renamed] = hass.entity_registry.entries.pop(
+            APP_SENSOR
+        )
+        del hass.states.data[APP_SENSOR]
+        _app_state(hass, "off", renamed)
+        _boot_failure(hass)
+        restored = AlertManager(hass, entry)
+        await restored.async_setup()
+        await restored._async_finish_startup_reconciliation()
+        assert list(restored.records) == [APP_KEY]
+        assert restored.records[APP_KEY].acknowledged
+        _boot_failure(hass, remove=True)
+        await _flush()
+        assert restored.records[APP_KEY].acknowledged
+        _app_state(hass, "on", renamed)
+        await _flush()
+        assert not restored.records
+        assert sum(name == EVENT_ALERT_STARTED for name, _ in hass.bus.fired) == 1
+
+    asyncio.run(scenario())
+
+
+def test_stopped_app_cancels_pending_on_unknown_and_respects_labels(
+    hass, entry, registry_entry
+):
+    async def scenario():
+        sensor = registry_entry(
+            hass, APP_SENSOR, platform="hassio", unique_id="core_mosquitto_state"
+        )
+        _app_state(hass, "off")
+        manager = AlertManager(hass, entry)
+        await manager.async_setup()
+        await _enable(manager, "system_health", monitor_stopped_apps=True)
+        assert APP_KEY in manager._timers
+        _app_state(hass, "unknown")
+        await _flush()
+        assert APP_KEY not in manager.records and APP_KEY not in manager._timers
+        assert not manager.history
+        sensor.labels.add("ignored")
+        await manager.async_update_config({"excluded_labels": ["ignored"]})
+        _app_state(hass, "off")
+        await _flush()
+        assert APP_KEY not in manager.records
+
+    asyncio.run(scenario())
+
+
+def test_restored_boot_failure_keeps_legacy_uuid(hass, entry, registry_entry):
+    async def scenario():
+        registry_entry(
+            hass, APP_SENSOR, platform="hassio", unique_id="core_mosquitto_state"
+        )
+        _repair(hass, "hassio", "uuid", "issue_addon_boot_fail")
+        legacy = system_health.APP_PREFIX + "uuid"
+        manager = AlertManager(hass, entry)
+        await manager.async_setup()
+        await _enable(manager, "system_health")
+        await manager.async_acknowledge(legacy, "Admin")
+        await manager.async_unload()
+        _boot_failure(hass)
+        _app_state(hass, "off")
+        restored = AlertManager(hass, entry)
+        await restored.async_setup()
+        await restored._async_finish_startup_reconciliation()
+        await _enable(restored, "system_health", monitor_stopped_apps=True)
+        assert list(restored.records) == [legacy]
+        assert restored.records[legacy].acknowledged
+
+    asyncio.run(scenario())
+
+
 def test_restart_flags_share_a_delay_with_repairs(hass, entry, set_now):
     async def scenario():
         manager = AlertManager(hass, entry)
@@ -377,6 +613,8 @@ def test_automatic_backup_failures_use_one_incident(hass, entry):
         await restored.async_setup()
         await restored._async_finish_startup_reconciliation()
         assert restored.records[backups.AUTOMATIC].acknowledged
+        assert sum(name == EVENT_ALERT_STARTED for name, _ in hass.bus.fired) == 1
+        assert not any(name == EVENT_ALERT_RESOLVED for name, _ in hass.bus.fired)
         _repair(hass, "backup", "automatic_backup_failed", remove=True)
         await _flush()
         assert not restored.records

@@ -302,7 +302,7 @@ class AlertManager(
             self._runtime_phase = RuntimePhase.STARTUP_GRACE
 
         self._unsubscribers.append(self._health.stop)
-        self._health.start()
+        self._health.start(self.records.keys())
         self._unsubscribers.extend(
             (
                 self.hass.bus.async_listen(EVENT_STATE_CHANGED, self._state_changed),
