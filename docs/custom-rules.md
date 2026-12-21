@@ -153,13 +153,21 @@ In **Unusual behavior → Advanced settings**, turn on **Also require a threshol
 
 In YAML, set `operator` and `value` together at the top level, or omit both to use the anomaly alone. If you omit `analysis.direction`, `above` defaults to `up`, `below` to `down` and other cases to `both`. A meter can also require positive consumption in each subdivision, with or without a threshold.
 
-#### Compare the same time of day
+#### Compare similar days and times
 
-In **Unusual behavior**, choose a window shorter than 24 hours and select **Comparison → Same time of day**. A check covering 19:10–21:10 uses that exact interval on previous days in Home Assistant's local time zone. The analysis window sets the slot length. With a rolling interval of ten minutes, the next check learns from 19:20–21:20. The five-minute Recorder delay does not shift these times.
+Under **Unusual behavior → Comparison**, choose which past measurements are comparable. For example, a check on Monday from 08:00 to 10:00 can use any of these references.
 
-- Choose **Previous periods** for adjacent, non-overlapping windows. Only **Same time of day** allows a shorter calculation interval in an anomaly rule.
-- Set **Reference days** to 7–90. At least seven complete observations of each slot are needed. All days of the week contribute. A repeated hour counts at most once per date, and a missing hour or a window crossing a clock change is skipped.
-- Each consecutive check uses its own slot. No part of the confirmation sequence contributes to its baseline. During an open alert, each new slot uses observations from before that sequence, including after a restart.
+| Comparison | Reference for Monday 08:00–10:00 | YAML `analysis.reference_mode` | `analysis.reference_periods` |
+| --- | --- | --- | --- |
+| Previous periods | Adjacent two-hour periods | Omit | 7–90 periods, default 30 |
+| Same time of day | 08:00–10:00 on all previous days | `time_slot` | 7–90 days, default 14 |
+| Same time · weekday or weekend | 08:00–10:00 on Mondays through Fridays | `day_type` | 28–90 days, default 28 |
+| Same weekday and time | 08:00–10:00 on Mondays only | `same_weekday` | 7–12 weeks, default 8 |
+
+- **Weekday or weekend** groups Monday through Friday together and Saturday and Sunday together. Holidays follow their regular day of the week. A 28-day reference contains up to 20 weekdays or 8 weekend days.
+- For **1 day**, choose **Previous days**, **Weekday or weekend** or **Same day of the week**. Each measurement covers the full local day from midnight to midnight, including 23- or 25-hour days. For example, `same_weekday` with `reference_periods: 8` compares a Monday with up to eight earlier Mondays. Two confirmations still mean two consecutive days, each compared with its own references.
+- For shorter windows, all three time-based comparisons allow a shorter calculation interval. A rolling check covering 19:10–21:10 uses those local hours on earlier comparable dates. Ten minutes later, it uses 19:20–21:20. A slot spanning midnight belongs to the day it starts in Home Assistant's time zone. A repeated hour counts at most once per date. Missing hours and slots crossing a clock change are skipped.
+- Each check needs **seven complete matching observations**. A short history keeps the rule in learning mode. Other days or hours never fill the gaps. The confirmation sequence and any open incident are excluded from learning, including after a restart.
 
 This example requires a consumption above 5.9 litres over two hours on a meter in m³, a positive change in each half-hour, and an unusually high reading for each of 11 consecutive checks.
 
@@ -181,7 +189,9 @@ analysis:
   sensitivity: normal
 ```
 
-Use `source: anomaly` with `analysis.reference_mode: time_slot` for this comparison. With `source: period`, omit all reference, direction and sensitivity fields. **Simulate** shows the slot, the number of comparable days and the learned range for the latest window and each activation. A seven-day replay needs at least seven usable days *before* the first check to cover the full replay, plus any confirmation and measurement lookback. With shorter retention, early checks may still be learning. This is especially relevant to rolling meters that need five-minute statistics.
+For this example, change `reference_mode` to `day_type` and `reference_periods` to `28` to separate weekdays and weekends. For the same day and time each week, use `same_weekday` and `8`. With `source: period`, omit all reference, direction and sensitivity fields.
+
+**Simulate** replays seven days and shows the number of comparable observations and learned range for each activation. The reference history must also be available *before* the replay. For example, an eight-week reference plus a seven-day simulation can use nine weeks of data, plus any confirmation and measurement lookback. Check Recorder retention if results show learning or missing data, particularly for raw history and five-minute statistics.
 
 ### Variations
 

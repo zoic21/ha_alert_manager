@@ -280,7 +280,7 @@ for (const language of ["en", "fr"]) {
 const { AlertManagerApi } = await import("../frontend-src/api/transport.js");
 const { normalizeRuleDraft, serializeRuleDraft, captureRuleDraftFromForm } =
   await import("../frontend-src/components/rule-editor.js");
-const { hydrateAnalysis } = await import("../frontend-src/components/history-rule.js");
+const { hydrateAnalysis, analysisSummary, renderAnalysisResult } = await import("../frontend-src/components/history-rule.js");
 const { ruleToYaml } = await import("../frontend-src/utils/formatting.js");
 
 function historyPanel(language, source, analysis = {}) {
@@ -449,7 +449,7 @@ test("periods are threshold-only and anomaly drafts toggle thresholds independen
     hydrateAnalysis(panel);
     const mode = "rule-analysis-reference_mode";
     assert.equal(controls[mode].value, "time_slot");
-    assert.deepEqual(controls[mode].options.map((item) => item.value), ["previous", "time_slot"]);
+    assert.deepEqual(controls[mode].options.map((item) => item.value), ["previous", "time_slot", "day_type", "same_weekday"]);
     assert.equal(controls[mode].options[1].label, language === "fr" ? "Même créneau horaire" : "Same time of day");
     const markup = panel._renderRuleEditor();
     assert.match(markup, /rule-analysis-reference_mode[\s\S]*rule-analysis-direction[\s\S]*rule-analysis-sensitivity[\s\S]*analysis-advanced[\s\S]*ha-switch id="rule-analysis-threshold"/);
@@ -485,7 +485,7 @@ test("anomaly comparison preserves sensitivity and goes back to regular referenc
     metric: "mean", window: 3600, reference_periods: 21, direction: "down", sensitivity: "low",
   });
   const controls = {};
-  panel._configureSelect = (key, options, value, change) => { controls[key] = { value, change }; };
+  panel._configureSelect = (key, options, value, change) => { controls[key] = { options, value, change }; };
   panel._captureRuleDraft = () => panel._editingRule;
   panel._refreshRuleConditionSection = () => hydrateAnalysis(panel);
   hydrateAnalysis(panel);
@@ -498,9 +498,72 @@ test("anomaly comparison preserves sensitivity and goes back to regular referenc
   assert.equal(dto.analysis.sensitivity, "low");
   assert.equal(dto.analysis.direction, "down");
   controls["rule-analysis-window"].change("86400");
-  assert.doesNotMatch(panel._renderRuleEditor(), /rule-analysis-reference_mode/);
+  assert.deepEqual(controls["rule-analysis-reference_mode"].options.map((item) => item.value),
+    ["previous", "day_type", "same_weekday"]);
+  assert.equal(controls["rule-analysis-reference_mode"].value, "previous");
   assert.equal(serializeRuleDraft(panel._editingRule).analysis.reference_mode, undefined);
   assert.equal(serializeRuleDraft(panel._editingRule).analysis.reference_periods, 21);
+});
+
+test("weekday comparisons adapt the reference, summary and YAML to the selected window", () => {
+  for (const language of ["en", "fr"]) {
+    const panel = historyPanel(language, "anomaly", { window: 7200, reference_mode: "time_slot", metric: "change" });
+    const rule = panel._editingRule;
+    rule.evaluation_interval = 600;
+    const controls = {};
+    panel._configureSelect = (key, options, value, change) => { controls[key] = { options, value, change }; };
+    panel._captureRuleDraft = () => rule;
+    panel._refreshRuleConditionSection = () => hydrateAnalysis(panel);
+    hydrateAnalysis(panel);
+    const mode = "rule-analysis-reference_mode";
+    const change = (value) => controls[mode].change(value);
+    change("day_type");
+    assert.equal(rule.analysis.reference_periods, 28);
+    assert.equal(rule.evaluation_interval, 600);
+    assert.match(renderRulePreview(rule, panel._t), /28 .*week-?end/i);
+    assert.match(analysisSummary(rule, panel._t), /week-?end/i);
+    assert.match(ruleToYaml(serializeRuleDraft(rule)), /"reference_mode": "day_type"[\s\S]*evaluation_interval: 600/);
+    change("same_weekday");
+    assert.equal(rule.analysis.reference_periods, 8);
+    assert.equal(rule.evaluation_interval, 600);
+    assert.match(panel._renderRuleEditor(), /Semaines de référence|Reference weeks/);
+    assert.match(renderRulePreview(rule, panel._t), /8 (semaines|weeks)/);
+    assert.match(analysisSummary(rule, panel._t), /Même jour et même créneau|Same weekday and time/);
+    rule.analysis.reference_periods = 12;
+    controls["rule-analysis-window"].change("86400");
+    assert.equal(rule.evaluation_interval, 0);
+    assert.equal(rule.analysis.reference_periods, 12);
+    assert.equal(controls[mode].value, "same_weekday");
+    assert.deepEqual(controls[mode].options.map((o) => o.label), language === "fr"
+      ? ["Jours précédents", "Semaine ou week-end", "Même jour de la semaine"]
+      : ["Previous days", "Weekday or weekend", "Same day of the week"]);
+    assert.doesNotMatch(panel._renderRuleEditor(), /rule-analysis-step|rules\.(analysis|preview)\./);
+    assert.match(analysisSummary(rule, panel._t), /Même jour de la semaine|Same day of the week/);
+    assert.match(renderRulePreview(rule, panel._t), /12 (semaines|weeks)/);
+    const yaml = ruleToYaml(serializeRuleDraft(rule));
+    assert.match(yaml, /"reference_mode": "same_weekday"/);
+    assert.doesNotMatch(yaml, /evaluation_interval/);
+    change("day_type");
+    assert.equal(rule.analysis.reference_periods, 28);
+    assert.match(renderRulePreview(rule, panel._t), /week-?end.*28/i);
+    change("previous");
+    assert.equal(rule.analysis.reference_periods, 30);
+    assert.doesNotMatch(ruleToYaml(serializeRuleDraft(rule)), /reference_mode/);
+  }
+});
+
+test("calendar replay labels the day when the window starts, including for daily results", () => {
+  const panel = historyPanel("fr", "anomaly");
+  const start = Date.parse("2026-12-20T23:00:00Z") / 1000;
+  const item = { entity_id: "sensor.meter", unit: "m³", reference_mode: "same_weekday",
+    start, end: start + 86400, window: 86400, valid: 1, missing: 0, learning: 0, reference_count: 8,
+    count: 1, episodes: [{ start: start + 86700, window_start: start, window_end: start + 86400, reference_count: 7 }] };
+  const display = () => renderAnalysisResult({ history_days: 7, results: [item] },
+    { t: panel._t, language: "fr", timeZone: "Europe/Paris" });
+  assert.match(display(), /lundi · 8 jours de référence[\s\S]*lundi · 7 jours de référence/);
+  assert.doesNotMatch(display(), /00:00 – 00:00|undefined|NaN|rules\.analysis\./);
+  Object.assign(item, { reference_mode: "day_type", window: 7200, end: start + 7200, count: 0, episodes: [] });
+  assert.match(display(), /lundi de 00:00 à 02:00 · 8 jours de référence/);
 });
 
 test("time slot simulations send the unsaved mode and show the actual local window and coverage", async () => {

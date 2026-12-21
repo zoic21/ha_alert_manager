@@ -246,8 +246,21 @@ def test_midnight_raw_state_spans_and_custom_floor():
     assert result["match"] and result["value"] == HOUR
 
 
-def test_replay_matches_live_across_changing_slots_and_long_incident(hass, monkeypatch):
-    rule = slot_rule(reference_periods=7, confirmations=1, direction="up")
+@pytest.mark.parametrize(
+    ("mode", "periods"), [("time_slot", 7), ("day_type", 28), ("same_weekday", 8)]
+)
+def test_replay_matches_live_across_changing_slots_and_long_incident(
+    hass, monkeypatch, mode, periods
+):
+    rule = Rule.create(
+        payload(
+            anomaly=True,
+            reference_mode=mode,
+            reference_periods=periods,
+            confirmations=1,
+            direction="up",
+        )
+    )
     key = f"rule:{rule.id}:{ID}"
     first = int(NOW.replace(minute=0).timestamp()) - 8 * DAY
     last = first + 6 * DAY
@@ -400,3 +413,136 @@ def test_change_distribution_also_applies_without_fixed_threshold():
     for bucket in rows[-6:]:
         bucket["change"] = 0
     assert analyze(rule, plan, rows)["match"] is False
+
+
+@pytest.mark.parametrize(("mode", "count"), [("day_type", 28), ("same_weekday", 8)])
+@pytest.mark.parametrize("width", [2 * HOUR, DAY])
+def test_calendar_reference_settings_round_trip(mode, count, width):
+    data = payload(anomaly=True, reference_mode=mode, window=width)
+    rule = Rule.create(data)
+    assert rule.analysis["reference_periods"] == count
+    assert parse_rule_yaml(dump_rule_yaml(rule)).analysis == rule.analysis
+    assert Rule.from_dict(rule.as_dict()) == rule
+    with pytest.raises(ValueError, match="Invalid history reference mode"):
+        Rule.create(payload(reference_mode=mode, window=width))
+    if width == DAY:
+        with pytest.raises(ValueError, match="Invalid history interval"):
+            Rule.create({**data, "evaluation_interval": HOUR})
+    else:
+        rolling = Rule.create({**data, "evaluation_interval": 600})
+        assert make_plan(rolling, NOW).next_run == NOW + timedelta(minutes=5)
+
+
+@pytest.mark.parametrize(
+    ("mode", "count"),
+    [("day_type", 27), ("day_type", 91), ("same_weekday", 6), ("same_weekday", 13)],
+)
+def test_calendar_reference_bounds(mode, count):
+    with pytest.raises(ValueError, match="Invalid anomaly settings"):
+        Rule.create(payload(anomaly=True, reference_mode=mode, reference_periods=count))
+
+
+@pytest.mark.parametrize(
+    ("mode", "day", "level", "count"),
+    [
+        ("day_type", 18, 10, 20),
+        ("day_type", 19, 40, 8),
+        ("day_type", 20, 40, 8),
+        ("same_weekday", 18, 10, 8),
+        ("same_weekday", 19, 40, 8),
+        ("same_weekday", 20, 80, 8),
+    ],
+)
+@pytest.mark.parametrize("width", [HOUR, DAY])
+def test_calendar_reference_only_uses_matching_local_days(
+    mode, day, level, count, width
+):
+    rule = Rule.create(
+        payload(anomaly=True, reference_mode=mode, window=width, confirmations=1)
+    )
+    # Start at local midnight, when UTC still falls on the previous date.
+    now = datetime(2026, 12, day, 0, 5, tzinfo=PARIS) + timedelta(seconds=width)
+    plan = make_plan(rule, now)
+    start = plan.ranges[0][0]
+
+    def baseline(dt):
+        if dt.timestamp() >= start:
+            return 60
+        if width < DAY and dt.hour:
+            return 999
+        # Both weekend days have the same baseline unless testing a specific weekday.
+        if dt.weekday() == 6 and mode == "same_weekday":
+            return 80
+        return 40 if dt.weekday() >= 5 else 10
+
+    sample = analyze(rule, plan, series(plan, "mean", baseline, days=65))
+    assert sample["reference_mode"] == mode
+    assert sample["reference_count"] == count
+    assert sample["band"][0] == level
+    assert sample["match"] and sample["slot_cutoff"] == start
+    assert sample["episodes"][0]["reference_count"] == count
+
+
+@pytest.mark.parametrize(("mode", "days"), [("same_weekday", 48), ("day_type", 21)])
+def test_short_history_never_falls_back_to_other_weekdays(mode, days):
+    rule = Rule.create(payload(anomaly=True, reference_mode=mode, confirmations=1))
+    plan = make_plan(rule, datetime(2026, 12, 19, 10, 5, tzinfo=PARIS))
+    data = series(plan, "mean", lambda dt: 20, days=days)
+    data[-1]["mean"] = 100
+    for active in (False, True):
+        result = analyze(rule, plan, data, active=active)
+        assert result["learning"] == 1 and result["reference_count"] == 6
+        assert result["match"] is None and result["band"] is None
+
+
+@pytest.mark.parametrize(("month", "day", "hours"), [(3, 30, 23), (10, 26, 25)])
+def test_same_weekday_uses_whole_local_day_across_dst(month, day, hours):
+    rule = Rule.create(
+        payload(
+            anomaly=True, reference_mode="same_weekday", window=DAY, confirmations=1
+        )
+    )
+    plan = make_plan(rule, datetime(2026, month, day, 0, 5, tzinfo=PARIS))
+    start, end = plan.ranges[0]
+    assert end - start == hours * HOUR
+    rows = series(plan, "mean", lambda dt: 10 if dt.weekday() == 6 else 100, days=61)
+    sample = analyze(rule, plan, rows)
+    assert sample["value"] == 10 and sample["band"][0] == 10
+    assert sample["reference_count"] == 8 and sample["match"] is False
+
+
+@pytest.mark.parametrize("mode", ["day_type", "same_weekday"])
+def test_confirmation_across_weekend_uses_each_days_own_group(mode):
+    rule = Rule.create(
+        payload(anomaly=True, reference_mode=mode, window=DAY, confirmations=2)
+    )
+    plan = make_plan(rule, datetime(2026, 12, 20, 0, 5, tzinfo=PARIS))
+    first = plan.ranges[0][0]
+
+    def baseline(dt):
+        if dt.timestamp() >= first:
+            return 60
+        return 60 if dt.weekday() >= 5 else 10
+
+    rows = series(plan, "mean", baseline, days=60)
+    assert analyze(rule, plan, rows)["match"] is False
+    for bucket in rows[-24:]:
+        bucket["mean"] = 100
+    result = analyze(rule, plan, rows)
+    assert result["match"] is True and result["slot_cutoff"] == first
+    assert result["band"][0] == 60
+
+
+def test_rolling_window_across_midnight_uses_start_weekday():
+    data = payload(
+        anomaly=True, reference_mode="day_type", window=2 * HOUR, confirmations=1
+    )
+    rule = Rule.create({**data, "evaluation_interval": HOUR})
+    plan = make_plan(rule, datetime(2026, 12, 19, 1, 5, tzinfo=PARIS))
+
+    def baseline(dt):
+        return 10 if (dt - timedelta(hours=1)).weekday() < 5 else 100
+
+    result = analyze(rule, plan, series(plan, "mean", baseline, days=35))
+    assert result["value"] == 10 and result["band"][0] == 10
+    assert result["reference_count"] == 20

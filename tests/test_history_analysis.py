@@ -641,12 +641,15 @@ def test_preview_never_delays_live_checks_or_updates_alerts(
     asyncio.run(asyncio.wait_for(scenario(), timeout=3))
 
 
+@pytest.mark.parametrize(
+    ("mode", "count"), [("time_slot", 14), ("day_type", 20), ("same_weekday", 8)]
+)
 def test_slot_reference_restored_and_preview_cannot_change_active_rule(
-    hass, entry, recorder, set_now
+    hass, entry, recorder, set_now, mode, count
 ):
     calls, values = recorder
-    values[:] = [10] * 24 * 15 + [25]
-    data = payload(anomaly=True, reference_mode="time_slot", confirmations=1)
+    values[:] = [10] * 24 * 60 + [25]
+    data = payload(anomaly=True, reference_mode=mode, confirmations=1)
     run = asyncio.run
     manager = AlertManager(hass, entry)
     run(manager.async_setup())
@@ -654,9 +657,9 @@ def test_slot_reference_restored_and_preview_cannot_change_active_rule(
     key = f"rule:{rule['id']}:{ID}"
     run(tick(manager, hass))
     params = manager.records[key].details.condition_params
-    assert params["reference_count"] == 14 and params["reference"] == 10
+    assert params["reference_count"] == count and params["reference"] == 10
     cutoff = params["slot_cutoff"]
-    assert manager.records[key].details.condition_key == "rule.time_slot"
+    assert manager.records[key].details.condition_key == f"rule.{mode}"
     run(manager.async_unload())
     restored = AlertManager(hass, entry)
     set_now(NOW + timedelta(hours=1))

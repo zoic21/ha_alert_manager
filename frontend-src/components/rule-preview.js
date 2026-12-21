@@ -1,7 +1,7 @@
 import { RANGE_RULE_OPERATORS, TEXT_RULE_OPERATORS, TRANSITION_RULE_SOURCES, VARIATION_RULE_SOURCES } from "../utils/constants.js";
 import { comparisonFreeRule, durationText, isAnalysisSource } from "../utils/formatting.js";
 import { esc } from "../utils/escaping.js";
-import { historySettings, analysisUnit } from "./history-rule.js";
+import { historySettings, analysisUnit, referenceLimits } from "./history-rule.js";
 
 // Describe the draft only. The rule tester remains the sole source of evaluation results.
 function previewComparison(rule, subject, unit, tr, format) {
@@ -21,7 +21,8 @@ function previewComparison(rule, subject, unit, tr, format) {
 function historyPreview(rule, unit, tr, duration, format) {
   const config = historySettings(rule);
   const daily = config.window === 86400 && (!rule.evaluation_interval || rule.evaluation_interval === 86400);
-  const slot = config.reference_mode === "time_slot";
+  const mode = config.reference_mode;
+  const limits = referenceLimits(mode);
   const state = String(config.target_state ?? "").trim();
   if (config.target_state !== undefined && !state) return [];
   const subject = tr(config.metric, { state });
@@ -30,13 +31,16 @@ function historyPreview(rule, unit, tr, duration, format) {
     ? tr(config.direction, { subject })
     : previewComparison(rule, subject, analysisUnit(config, unit), tr, format);
   const count = config.confirmations;
-  const days = config.reference_periods;
+  const lookback = config.reference_periods;
   if (!condition || !Number.isInteger(count) || count < 1 || count > 12
-    || (config.sensitivity && (!Number.isInteger(days) || days < 7 || days > 90))) return [];
+    || (config.sensitivity && (!Number.isInteger(lookback) || lookback < limits.min || lookback > limits.max))) return [];
   const details = [];
   if (!daily) details.push(tr("window", { duration: duration(config.window) }));
   if (config.parts > 1) details.push(tr("parts", { count: config.parts }));
-  if (days) details.push(tr(slot ? "slot" : daily ? "days" : "periods", { count: days }));
+  if (lookback) {
+    const key = mode ? (daily ? `${mode}_daily` : mode) : daily ? "days" : "periods";
+    details.push(tr(key, { count: lookback }));
+  }
   const step = rule.evaluation_interval;
   details.push(daily ? tr("midnight") : step && step < config.window
     ? tr("rolling", { duration: duration(step) }) : tr("settle"));

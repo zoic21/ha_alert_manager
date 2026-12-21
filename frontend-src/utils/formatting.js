@@ -68,7 +68,7 @@ export function comparisonFreeRule(source, operator) {
 }
 
 export function supportsEvaluationInterval(source, analysis) {
-  if (source === "anomaly") return analysis?.reference_mode === "time_slot";
+  if (source === "anomaly") return Boolean(analysis?.reference_mode) && analysis.window < 86400;
   return !TRANSITION_RULE_SOURCES.has(source) && source !== "value_sequence";
 }
 
