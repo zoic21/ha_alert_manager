@@ -8,7 +8,7 @@ Custom rules monitor situations specific to your installation: a fridge drawing 
 
 Choose a name, select the entities, choose an operation and configure its comparison or condition. Set a trigger delay when brief anomalies should be ignored. An optional Jinja message explains the problem when the alert activates.
 
-Select the rule type next to **Condition**. The eight choices are grouped by purpose in a desktop menu or a bottom sheet on mobile. The check mark shows the current choice. The sentence below the fields updates as you edit the draft, without querying Home Assistant or evaluating templates.
+Select the rule type next to **Condition**. The eight choices are grouped by purpose in a desktop menu or a bottom sheet on mobile. The check mark shows the current choice. The summary below **Advanced settings** stays visible when you collapse the panel. It updates as you edit the draft without querying Home Assistant or evaluating templates.
 
 For example, **Current value** can alert when a fridge stays above 9.5 °C for 40 uninterrupted minutes. **Period analysis** can alert when its average exceeds 9.5 °C over an hour, even if it cooled down briefly. **Unusual behavior** compares a measurement with its history.
 

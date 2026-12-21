@@ -688,6 +688,15 @@ test("history help toggles without touching the draft or stacking listeners", ()
   assert.deepEqual(panel._editingRule, before);
 });
 
+test("the live summary follows advanced settings and precedes message options for both historical modes", () => {
+  for (const source of ["period", "anomaly"]) {
+    const panel = historyPanel("fr", source, { window: 7200 });
+    const markup = panel._renderRuleEditor();
+    assert.equal(markup.match(/data-rule-preview/g).length, 1);
+    assert.match(markup, /class="analysis-advanced"[\s\S]*?<\/ha-expansion-panel>\s*<div class="rule-preview">[\s\S]*data-rule-preview[\s\S]*class="rule-options"/);
+  }
+});
+
 test("the compact editor keeps history controls and all picker descriptions translated", () => {
   for (const language of ["fr", "en"]) {
     const panel = historyPanel(language, "period", {
@@ -698,8 +707,8 @@ test("the compact editor keeps history controls and all picker descriptions tran
     const html = panel._renderRuleEditor();
     assert.doesNotMatch(html, /rules\.(picker|enabled|message_settings|source_)|undefined|NaN/);
     const [main, advanced] = html.split('<ha-expansion-panel class="analysis-advanced"');
-    assert.match(main, /rule-analysis-metric[\s\S]*rule-analysis-window[\s\S]*rule-operator[\s\S]*data-rule-preview/);
-    assert.doesNotMatch(main, /rule-analysis-(step|parts|confirmations)/);
+    assert.match(main, /rule-analysis-metric[\s\S]*rule-analysis-window[\s\S]*rule-operator/);
+    assert.doesNotMatch(main, /rule-analysis-(step|parts|confirmations)|data-rule-preview/);
     assert.match(advanced, /rule-analysis-step[\s\S]*rule-analysis-confirmations[\s\S]*rule-analysis-parts/);
     assert.deepEqual(serializeRuleDraft(panel._editingRule), before);
   }

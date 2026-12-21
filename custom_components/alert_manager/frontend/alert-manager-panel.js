@@ -5854,6 +5854,7 @@ function renderRuleConditionSection(context) {
     const unit = historical ? analysisUnit(historySettings(rule), sequenceUnit) : sequenceUnit;
     const comparison = comparisonFree ? "" : `<div class="field${RANGE_RULE_OPERATORS.has(rule.operator) ? " full" : ""}"><ha-select id="rule-operator" data-field="operator" label="${esc(t("rules.operator"))}"></ha-select></div>${renderRuleValues({ rule, t, unit, inset: true })}`;
     const analysis = historical ? renderAnalysisFields({ rule, t, renderTextField, renderNumberField, comparison, unit: sequenceUnit, expanded }) : null;
+    const options = renderRuleOptions(context, requiredTemplate ? "" : template);
     return `<div data-rule-condition-section><section class="rule-editor-section">
         <div class="rule-section-heading rule-condition-heading">
           <div class="rule-condition-title"><h3>${esc(t("rules.condition"))}</h3>${analysis?.help ?? ""}</div>
@@ -5868,9 +5869,9 @@ function renderRuleConditionSection(context) {
           ${requiredTemplate ? template : ""}
           ${delay}
         </div>`}
+        ${analysis?.advanced ?? options}
         <div class="rule-preview"><ha-icon icon="mdi:bell-ring-outline" aria-hidden="true"></ha-icon><div role="status" aria-atomic="true" data-rule-preview>${renderRulePreview(rule, t, sequenceUnit, language)}</div></div>
-        ${analysis?.advanced ?? ""}
-        ${renderRuleOptions(context, requiredTemplate ? "" : template)}
+        ${historical ? options : ""}
       </section></div>`;
 }
 
