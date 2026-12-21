@@ -99,7 +99,7 @@ export function hydrateAnalysis(panel, onPreviewChange) {
         : name === "step" && (!value || value === settings.window) ? t("aligned")
         : name === "window" || name === "step" ? panel._durationText(value)
         : name === "reference_mode" ? t(referenceLabel(value, settings.window === 86400))
-        : name === "parts" ? value === 1 ? t("none") : t("part_count", { count: value })
+        : name === "parts" ? value === 1 ? t("none") : t("part_count", { count: value, duration: panel._durationText(settings.window / value) })
         : t(value),
     }));
     panel._configureSelect(`rule-analysis-${name}`, options, String(current), (value) => {
@@ -166,7 +166,7 @@ export function renderAnalysisFields({ rule, t, renderTextField, renderNumberFie
     !period && label("threshold_help"),
     label("simulate_help"),
   ].filter(Boolean).join(" ");
-  const confirmation = numeric("confirmations", 1, 12, label(config.confirmations === 1 ? "check_unit" : "checks_unit"), "confirmation", "confirmations");
+  const confirmation = numeric("confirmations", 1, 12, "");
   const referencePeriods = config.sensitivity
     ? numeric("reference_periods", limits.min, limits.max, label(`${unitName}_unit`), "reference", `reference_${unitName}s`)
     : "";

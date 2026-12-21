@@ -15,6 +15,9 @@ export const responsiveStyles = `
     }
     .analysis-advanced-title small { grid-column: 2; margin: 0; text-align: start; }
   }
+  @container (min-width: 496px) {
+    .analysis-measure { grid-template-columns: minmax(282px, 1fr) minmax(0, 1fr); }
+  }
   @container (max-width: 495px) {
     .analysis-grid { gap: 10px; }
     .analysis-measure > .analysis-metric, .analysis-settings > .analysis-step:has(+ .analysis-parts),
@@ -35,6 +38,9 @@ export const responsiveStyles = `
   }
 
   @container (max-width: 440px) {
+    .analysis-direction, .analysis-sensitivity {
+      grid-column: 1 / -1;
+    }
     .sequence-comparison, .sequence-timing, .sequence-duration-bounds {
       grid-template-columns: minmax(0, 1fr);
     }

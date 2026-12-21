@@ -545,7 +545,7 @@ test("weekday comparisons adapt the reference, summary and YAML to the selected 
     assert.doesNotMatch(yaml, /evaluation_interval/);
     change("day_type");
     assert.equal(rule.analysis.reference_periods, 28);
-    assert.match(renderRulePreview(rule, panel._t), /week-?end.*28/i);
+    assert.match(renderRulePreview(rule, panel._t), /28 .*week-?end/i);
     change("previous");
     assert.equal(rule.analysis.reference_periods, 30);
     assert.doesNotMatch(ruleToYaml(serializeRuleDraft(rule)), /reference_mode/);
@@ -631,7 +631,7 @@ test("the historical editor puts Simulate beside Save with no range picker and s
     assert.match(html, /aria-controls="analysis-help"/);
     assert.match(html, /id="analysis-help" hidden/);
     assert.match(html, /rule-analysis-reference_periods"[^>]+inset-label/);
-    assert.match(html, language === "fr" ? /2 jours de suite[\s\S]*14 jours · Contrôle à 00 h 05/ : /2 consecutive days[\s\S]*14 days · Checked at 00:05/);
+    assert.match(html, language === "fr" ? /2 jours consécutifs[\s\S]*14 jours précédents\. Vérification à 00 h 05/ : /2 consecutive days[\s\S]*14 days\. Checked at 00:05/);
     assert.doesNotMatch(html, /rules\.(preview|analysis)\.|\{(count|duration|subject)\}/);
     assert.equal(panel._editingRule.analysis.min_percent, 35);
   }
@@ -644,12 +644,55 @@ test("anomaly preview combines a rolling threshold with the direction and refere
   });
   const dto = { ...panel._editingRule, operator: "above", value: "0.0059", evaluation_interval: 600 };
   const markup = renderRulePreview(dto, panel._t, "m³", "fr");
-  assert.match(markup, /0,0059 m³.*au-dessus de la normale.*11 contrôles de suite/);
-  assert.match(markup, /2 h.*4 tranches.*14 jours.*10 min/);
+  assert.match(markup, /la consommation sur 2 h dépasse 5,9 L.*au-dessus de la normale.*pendant 11 contrôles consécutifs/);
+  assert.match(markup, /2 h.*4 tranches de 30 min.*14 derniers jours.*10 min.*5 min de décalage/);
   assert.doesNotMatch(markup, /00 h 05/);
-  assert.doesNotMatch(renderRulePreview({ ...dto, analysis: { ...dto.analysis, window: 86400, reference_mode: undefined } }, panel._t), /00 h 05|jours de suite/);
+  assert.doesNotMatch(renderRulePreview({ ...dto, analysis: { ...dto.analysis, window: 86400, reference_mode: undefined } }, panel._t), /00 h 05|jours consécutifs/);
   assert.match(renderRulePreview({ ...dto, value: "" }, panel._t), /Complétez/);
   assert.equal(dto.value, "0.0059");
+});
+
+test("history labels describe the comparison and show the length of each consumption interval", () => {
+  for (const language of ["fr", "en"]) {
+    const panel = historyPanel(language, "anomaly", { metric: "change", window: 7200, parts: 4, reference_mode: "day_type" });
+    Object.assign(panel._editingRule, { operator: "above", value: "0.0059" });
+    panel._hass = { states: { "sensor.temperature": { attributes: { unit_of_measurement: "m³" } } } };
+    const controls = {};
+    panel._configureSelect = (key, options) => { controls[key] = options; };
+    hydrateAnalysis(panel);
+    const labels = (key) => controls[`rule-analysis-${key}`].map((item) => item.label);
+    assert.deepEqual(labels("direction"), language === "fr"
+      ? ["Dans les deux sens", "Plus que d’habitude", "Moins que d’habitude"]
+      : ["Either direction", "Higher than usual", "Lower than usual"]);
+    assert.equal(labels("metric")[0], language === "fr" ? "Consommation" : "Consumption");
+    const parts = controls["rule-analysis-parts"];
+    assert.equal(parts.find((item) => item.value === "4").label, language === "fr" ? "4 tranches de 30 min" : "4 intervals of 30 min");
+    assert.doesNotMatch(labels("parts")[0], /[0-9]/);
+    const markup = panel._renderRuleEditor();
+    assert.match(markup, language === "fr"
+      ? /Période analysée.*Comparer avec.*Alerter si.*Historique utilisé.*Contrôles consécutifs.*Fréquence de vérification.*Répartition de la consommation.*Ajouter un seuil fixe/s
+      : /Analysis period.*Compare with.*Alert when.*History used.*Consecutive checks.*Check frequency.*Consumption distribution.*Add a fixed threshold/s);
+    assert.match(markup, /id="rule-operator"[^>]+label="Condition"/);
+    assert.match(markup, /value="0.0059"[^>]*>.*m³/s);
+    assert.match(markup, language === "fr" ? /5,9 L/ : /5\.9 L/);
+    assert.doesNotMatch(markup, /rules\.(preview|analysis)\.|\{(count|duration|subject)\}/);
+    assert.equal(serializeRuleDraft(panel._editingRule).value, "0.0059");
+  }
+});
+
+test("only sub-cubic-metre consumption thresholds use litres in the summary", () => {
+  const panel = historyPanel("fr", "period", { metric: "change", window: 7200 });
+  const preview = (value, { unit = "m³", metric = "change", operator = "above" } = {}) =>
+    renderRulePreview({ ...panel._editingRule, operator, value, analysis: { metric, window: 7200 } }, panel._t, unit, "fr");
+  assert.match(preview("0.0041"), /dépasse 4,1 L /);
+  assert.match(preview("1"), /dépasse 1 m³ /);
+  assert.match(preview("1.2"), /dépasse 1,2 m³ /);
+  assert.match(preview("0.0059", { unit: "kWh" }), /0,0059 kWh/);
+  assert.match(preview("0.0059", { metric: "mean" }), /0,0059 m³/);
+  assert.match(preview("0.0059", { unit: "" }), /0,0059 <strong>/);
+  assert.match(preview(["0.001", "0.05"], { operator: "between" }), /entre 1 L et 50 L/);
+  assert.match(preview(["0.5", "1.5"], { operator: "outside" }), /0,5 m³.*1,5 m³/);
+  assert.match(renderRulePreview(draft({ operator: "above", value: "0.0059" }), panel._t, "m³", "fr"), /0,0059 m³/);
 });
 
 test("the live sentence reflects the draft, escapes user values and never evaluates Jinja", () => {
@@ -671,16 +714,18 @@ test("the live sentence reflects the draft, escapes user values and never evalua
 
 test("draft edits update the summary in place and preserve the original numeric inputs", () => {
   const panel = historyPanel("fr", "anomaly", { window: 86400, confirmations: 2, sensitivity: "custom" });
-  const preview = {}, margins = {}, suffix = {};
-  const elements = { "[data-rule-preview]": preview, "[data-analysis-margins]": margins, '#rule-analysis-confirmations [slot="end"]': suffix };
+  const preview = {}, margins = {};
+  const elements = { "[data-rule-preview]": preview, "[data-analysis-margins]": margins };
   const section = { querySelector: (selector) => elements[selector] };
   panel.shadowRoot.querySelector = (selector) => selector === "[data-rule-condition-section]" ? section : null;
   panel._captureRuleDraft = () => { panel._editingRule.analysis.confirmations = 3; };
   panel._refreshRuleEditor = panel._refreshRuleConditionSection = () => assert.fail("input focus must survive edits");
   panel._handleRuleInput({ target: { closest: () => true } });
-  assert.match(preview.innerHTML, /3 jours de suite/);
+  assert.match(preview.innerHTML, /pendant 3 jours consécutifs/);
   assert.match(margins.textContent, /20 %/);
-  assert.equal(suffix.textContent, "contrôles");
+  const markup = panel._renderRuleEditor();
+  assert.match(markup, /id="rule-analysis-confirmations"[^>]+value="3"[^>]+label="Contrôles consécutifs"/);
+  assert.doesNotMatch(markup, /id="rule-analysis-confirmations"[^>]*><span slot="end">contrôles/);
 });
 
 test("historical time and event metrics use seconds or counts instead of the sensor unit", () => {

@@ -9,7 +9,14 @@ function previewComparison(rule, subject, unit, tr, format) {
   const range = RANGE_RULE_OPERATORS.has(rule.operator);
   if (!values.length || values.some((v) => !v) || (range && values.length !== 2)) return "";
   const text = TEXT_RULE_OPERATORS.has(rule.operator);
-  const items = values.map((value) => text ? tr("quoted", { value }) : [format(value), unit].filter(Boolean).join(" "));
+  // Only the summary changes units. Keep both bounds of a range in the same unit.
+  const litres = isAnalysisSource(rule.source) && rule.analysis?.metric === "change"
+    && unit === "m³" && values.every((value) => Math.abs(Number(value)) < 1);
+  const items = values.map((value) => {
+    if (text) return tr("quoted", { value });
+    if (litres) return `${format((Number(value) * 1000).toPrecision(15))} L`;
+    return [format(value), unit].filter(Boolean).join(" ");
+  });
   const negative = items.length > 1 && ["not_equals", "not_contains"].includes(rule.operator);
   const value = items.join(` ${tr(negative ? "nor" : "or")} `);
   const key = negative ? (rule.operator === "not_equals" ? "neither" : "contains_none") : rule.operator;
@@ -25,7 +32,9 @@ function historyPreview(rule, unit, tr, duration, format) {
   const limits = referenceLimits(mode);
   const state = String(config.target_state ?? "").trim();
   if (config.target_state !== undefined && !state) return [];
-  const subject = tr(config.metric, { state });
+  const subject = tr(daily ? "daily" : "window", {
+    subject: tr(config.metric, { state }), duration: duration(config.window),
+  });
   const hasThreshold = !comparisonFreeRule(rule.source, rule.operator);
   const condition = !hasThreshold
     ? tr(config.direction, { subject })
@@ -35,20 +44,22 @@ function historyPreview(rule, unit, tr, duration, format) {
   if (!condition || !Number.isInteger(count) || count < 1 || count > 12
     || (config.sensitivity && (!Number.isInteger(lookback) || lookback < limits.min || lookback > limits.max))) return [];
   const details = [];
-  if (!daily) details.push(tr("window", { duration: duration(config.window) }));
-  if (config.parts > 1) details.push(tr("parts", { count: config.parts }));
+  if (config.parts > 1) {
+    details.push(tr("parts", { count: config.parts, duration: duration(config.window / config.parts) }));
+  }
+  const schedule = [];
   if (lookback) {
     const key = mode ? (daily ? `${mode}_daily` : mode) : daily ? "days" : "periods";
-    details.push(tr(key, { count: lookback }));
+    schedule.push(tr(key, { count: lookback }));
   }
   const step = rule.evaluation_interval;
-  details.push(daily ? tr("midnight") : step && step < config.window
+  schedule.push(daily ? tr("midnight") : step && step < config.window
     ? tr("rolling", { duration: duration(step) }) : tr("settle"));
   return [
     config.direction && hasThreshold
       ? tr(`also_${config.direction}`, { condition }) : condition,
     tr(count === 1 ? "once" : daily ? "consecutive_days" : "checks", { count }),
-    details,
+    [...details, schedule.join(" ")],
   ];
 }
 
@@ -85,7 +96,7 @@ function standardPreview(rule, unit, tr, duration, format) {
   }
   const hold = rule.duration > 0
     ? tr(TRANSITION_RULE_SOURCES.has(source) ? "maintained" : "hold", { duration: duration(rule.duration) }) : "";
-  return [condition, hold, details];
+  return [condition, hold, details.length ? [details.join(" · ")] : []];
 }
 
 export function renderRulePreview(rule, t, unit = "", language) {
@@ -96,5 +107,6 @@ export function renderRulePreview(rule, t, unit = "", language) {
   const [condition, timing, details] = isAnalysisSource(rule.source)
     ? historyPreview(rule, unit, tr, duration, format) : standardPreview(rule, unit, tr, duration, format);
   if (!condition) return esc(tr("incomplete"));
-  return `<div>${esc(condition)}${timing ? ` <strong>${esc(timing)}</strong>` : ""}.</div>${details.length ? `<small>${esc(details.join(" · "))}</small>` : ""}`;
+  const lines = details.map((detail) => `<small>${esc(detail)}</small>`).join("");
+  return `<div>${esc(condition)}${timing ? ` <strong>${esc(timing)}</strong>` : ""}.</div>${lines}`;
 }

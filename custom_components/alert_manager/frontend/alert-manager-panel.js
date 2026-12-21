@@ -4923,7 +4923,7 @@ function hydrateAnalysis(panel, onPreviewChange) {
         : name === "step" && (!value || value === settings.window) ? t("aligned")
         : name === "window" || name === "step" ? panel._durationText(value)
         : name === "reference_mode" ? t(referenceLabel(value, settings.window === 86400))
-        : name === "parts" ? value === 1 ? t("none") : t("part_count", { count: value })
+        : name === "parts" ? value === 1 ? t("none") : t("part_count", { count: value, duration: panel._durationText(settings.window / value) })
         : t(value),
     }));
     panel._configureSelect(`rule-analysis-${name}`, options, String(current), (value) => {
@@ -4990,7 +4990,7 @@ function renderAnalysisFields({ rule, t, renderTextField, renderNumberField, com
     !period && label("threshold_help"),
     label("simulate_help"),
   ].filter(Boolean).join(" ");
-  const confirmation = numeric("confirmations", 1, 12, label(config.confirmations === 1 ? "check_unit" : "checks_unit"), "confirmation", "confirmations");
+  const confirmation = numeric("confirmations", 1, 12, "");
   const referencePeriods = config.sensitivity
     ? numeric("reference_periods", limits.min, limits.max, label(`${unitName}_unit`), "reference", `reference_${unitName}s`)
     : "";
@@ -5088,7 +5088,14 @@ function previewComparison(rule, subject, unit, tr, format) {
   const range = RANGE_RULE_OPERATORS.has(rule.operator);
   if (!values.length || values.some((v) => !v) || (range && values.length !== 2)) return "";
   const text = TEXT_RULE_OPERATORS.has(rule.operator);
-  const items = values.map((value) => text ? tr("quoted", { value }) : [format(value), unit].filter(Boolean).join(" "));
+  // Only the summary changes units. Keep both bounds of a range in the same unit.
+  const litres = isAnalysisSource(rule.source) && rule.analysis?.metric === "change"
+    && unit === "m³" && values.every((value) => Math.abs(Number(value)) < 1);
+  const items = values.map((value) => {
+    if (text) return tr("quoted", { value });
+    if (litres) return `${format((Number(value) * 1000).toPrecision(15))} L`;
+    return [format(value), unit].filter(Boolean).join(" ");
+  });
   const negative = items.length > 1 && ["not_equals", "not_contains"].includes(rule.operator);
   const value = items.join(` ${tr(negative ? "nor" : "or")} `);
   const key = negative ? (rule.operator === "not_equals" ? "neither" : "contains_none") : rule.operator;
@@ -5104,7 +5111,9 @@ function historyPreview(rule, unit, tr, duration, format) {
   const limits = referenceLimits(mode);
   const state = String(config.target_state ?? "").trim();
   if (config.target_state !== undefined && !state) return [];
-  const subject = tr(config.metric, { state });
+  const subject = tr(daily ? "daily" : "window", {
+    subject: tr(config.metric, { state }), duration: duration(config.window),
+  });
   const hasThreshold = !comparisonFreeRule(rule.source, rule.operator);
   const condition = !hasThreshold
     ? tr(config.direction, { subject })
@@ -5114,20 +5123,22 @@ function historyPreview(rule, unit, tr, duration, format) {
   if (!condition || !Number.isInteger(count) || count < 1 || count > 12
     || (config.sensitivity && (!Number.isInteger(lookback) || lookback < limits.min || lookback > limits.max))) return [];
   const details = [];
-  if (!daily) details.push(tr("window", { duration: duration(config.window) }));
-  if (config.parts > 1) details.push(tr("parts", { count: config.parts }));
+  if (config.parts > 1) {
+    details.push(tr("parts", { count: config.parts, duration: duration(config.window / config.parts) }));
+  }
+  const schedule = [];
   if (lookback) {
     const key = mode ? (daily ? `${mode}_daily` : mode) : daily ? "days" : "periods";
-    details.push(tr(key, { count: lookback }));
+    schedule.push(tr(key, { count: lookback }));
   }
   const step = rule.evaluation_interval;
-  details.push(daily ? tr("midnight") : step && step < config.window
+  schedule.push(daily ? tr("midnight") : step && step < config.window
     ? tr("rolling", { duration: duration(step) }) : tr("settle"));
   return [
     config.direction && hasThreshold
       ? tr(`also_${config.direction}`, { condition }) : condition,
     tr(count === 1 ? "once" : daily ? "consecutive_days" : "checks", { count }),
-    details,
+    [...details, schedule.join(" ")],
   ];
 }
 
@@ -5164,7 +5175,7 @@ function standardPreview(rule, unit, tr, duration, format) {
   }
   const hold = rule.duration > 0
     ? tr(TRANSITION_RULE_SOURCES.has(source) ? "maintained" : "hold", { duration: duration(rule.duration) }) : "";
-  return [condition, hold, details];
+  return [condition, hold, details.length ? [details.join(" · ")] : []];
 }
 
 function renderRulePreview(rule, t, unit = "", language) {
@@ -5175,7 +5186,8 @@ function renderRulePreview(rule, t, unit = "", language) {
   const [condition, timing, details] = isAnalysisSource(rule.source)
     ? historyPreview(rule, unit, tr, duration, format) : standardPreview(rule, unit, tr, duration, format);
   if (!condition) return esc(tr("incomplete"));
-  return `<div>${esc(condition)}${timing ? ` <strong>${esc(timing)}</strong>` : ""}.</div>${details.length ? `<small>${esc(details.join(" · "))}</small>` : ""}`;
+  const lines = details.map((detail) => `<small>${esc(detail)}</small>`).join("");
+  return `<div>${esc(condition)}${timing ? ` <strong>${esc(timing)}</strong>` : ""}.</div>${lines}`;
 }
 
 // Source: frontend-src/components/rule-editor.js
@@ -5867,8 +5879,6 @@ function updateRulePreview(panel) {
   if (!isAnalysisSource(rule.source)) return;
   const margins = section.querySelector("[data-analysis-margins]");
   if (margins) margins.textContent = analysisMargins(rule.analysis, unit, t);
-  const suffix = section.querySelector('#rule-analysis-confirmations [slot="end"]');
-  if (suffix) suffix.textContent = t(rule.analysis.confirmations === 1 ? "rules.analysis.check_unit" : "rules.analysis.checks_unit");
 }
 
 function renderRuleConditionSection(context) {
@@ -5888,7 +5898,7 @@ function renderRuleConditionSection(context) {
     const template = historical || sequence ? "" : `<div class="field full rule-template-field"><ha-selector id="rule-condition-template" label="${esc(t(templateKey))}" ${requiredTemplate ? 'required aria-required="true"' : ""} helper="${esc(t(templateHelp))}"></ha-selector></div>`;
     const delay = historical || sequence ? "" : renderNumberField("duration", t("rules.duration"), rule.duration, t("units.seconds"), 0, MAX_DURATION_SECONDS, { nameMode: "name" });
     const unit = historical ? analysisUnit(historySettings(rule), sequenceUnit) : sequenceUnit;
-    const comparison = comparisonFree ? "" : `<div class="field${RANGE_RULE_OPERATORS.has(rule.operator) ? " full" : ""}"><ha-select id="rule-operator" data-field="operator" label="${esc(t("rules.operator"))}"></ha-select></div>${renderRuleValues({ rule, t, unit, inset: true })}`;
+    const comparison = comparisonFree ? "" : `<div class="field${RANGE_RULE_OPERATORS.has(rule.operator) ? " full" : ""}"><ha-select id="rule-operator" data-field="operator" label="${esc(t(historical ? "rules.condition" : "rules.operator"))}"></ha-select></div>${renderRuleValues({ rule, t, unit, inset: true })}`;
     const analysis = historical ? renderAnalysisFields({ rule, t, renderTextField, renderNumberField, comparison, unit: sequenceUnit, expanded }) : null;
     const options = renderRuleOptions(context, requiredTemplate ? "" : template);
     return `<div data-rule-condition-section><section class="rule-editor-section">
@@ -11745,7 +11755,7 @@ const ruleEditorStyles = `
     color: var(--primary-color);
     --mdc-icon-size: 20px;
   }
-  .rule-preview small { margin-top: 3px; }
+  .rule-preview small { display: block; margin-top: 4px; }
   .rule-preview strong { font-weight: var(--ha-font-weight-bold, 700); }
   .rule-preview > div { min-width: 0; }
   .fields.rule-condition-fields { margin-top: 0; gap: 12px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -11953,6 +11963,9 @@ const responsiveStyles = `
     }
     .analysis-advanced-title small { grid-column: 2; margin: 0; text-align: start; }
   }
+  @container (min-width: 496px) {
+    .analysis-measure { grid-template-columns: minmax(282px, 1fr) minmax(0, 1fr); }
+  }
   @container (max-width: 495px) {
     .analysis-grid { gap: 10px; }
     .analysis-measure > .analysis-metric, .analysis-settings > .analysis-step:has(+ .analysis-parts),
@@ -11973,6 +11986,9 @@ const responsiveStyles = `
   }
 
   @container (max-width: 440px) {
+    .analysis-direction, .analysis-sensitivity {
+      grid-column: 1 / -1;
+    }
     .sequence-comparison, .sequence-timing, .sequence-duration-bounds {
       grid-template-columns: minmax(0, 1fr);
     }

@@ -352,7 +352,7 @@ export const ruleEditorStyles = `
     color: var(--primary-color);
     --mdc-icon-size: 20px;
   }
-  .rule-preview small { margin-top: 3px; }
+  .rule-preview small { display: block; margin-top: 4px; }
   .rule-preview strong { font-weight: var(--ha-font-weight-bold, 700); }
   .rule-preview > div { min-width: 0; }
   .fields.rule-condition-fields { margin-top: 0; gap: 12px; grid-template-columns: repeat(2, minmax(0, 1fr)); }

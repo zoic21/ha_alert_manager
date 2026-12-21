@@ -696,8 +696,6 @@ function updateRulePreview(panel) {
   if (!isAnalysisSource(rule.source)) return;
   const margins = section.querySelector("[data-analysis-margins]");
   if (margins) margins.textContent = analysisMargins(rule.analysis, unit, t);
-  const suffix = section.querySelector('#rule-analysis-confirmations [slot="end"]');
-  if (suffix) suffix.textContent = t(rule.analysis.confirmations === 1 ? "rules.analysis.check_unit" : "rules.analysis.checks_unit");
 }
 
 export function renderRuleConditionSection(context) {
@@ -717,7 +715,7 @@ export function renderRuleConditionSection(context) {
     const template = historical || sequence ? "" : `<div class="field full rule-template-field"><ha-selector id="rule-condition-template" label="${esc(t(templateKey))}" ${requiredTemplate ? 'required aria-required="true"' : ""} helper="${esc(t(templateHelp))}"></ha-selector></div>`;
     const delay = historical || sequence ? "" : renderNumberField("duration", t("rules.duration"), rule.duration, t("units.seconds"), 0, MAX_DURATION_SECONDS, { nameMode: "name" });
     const unit = historical ? analysisUnit(historySettings(rule), sequenceUnit) : sequenceUnit;
-    const comparison = comparisonFree ? "" : `<div class="field${RANGE_RULE_OPERATORS.has(rule.operator) ? " full" : ""}"><ha-select id="rule-operator" data-field="operator" label="${esc(t("rules.operator"))}"></ha-select></div>${renderRuleValues({ rule, t, unit, inset: true })}`;
+    const comparison = comparisonFree ? "" : `<div class="field${RANGE_RULE_OPERATORS.has(rule.operator) ? " full" : ""}"><ha-select id="rule-operator" data-field="operator" label="${esc(t(historical ? "rules.condition" : "rules.operator"))}"></ha-select></div>${renderRuleValues({ rule, t, unit, inset: true })}`;
     const analysis = historical ? renderAnalysisFields({ rule, t, renderTextField, renderNumberField, comparison, unit: sequenceUnit, expanded }) : null;
     const options = renderRuleOptions(context, requiredTemplate ? "" : template);
     return `<div data-rule-condition-section><section class="rule-editor-section">
