@@ -6,6 +6,7 @@ const VALIDATION_ERROR_KEYS = new Map([
   ["Invalid history settings", "invalid_history_settings"],
   ["History requires complete periods", "history_requires_complete_periods"],
   ["Invalid history metric", "invalid_history_metric"],
+  ["Invalid history reference mode", "invalid_history_reference_mode"],
   ["Invalid history window", "invalid_history_window"],
   ["Invalid history target state", "invalid_history_target_state"],
   ["Invalid history confirmations", "invalid_history_confirmations"],

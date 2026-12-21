@@ -178,6 +178,10 @@ class _AnalysisMixin:
                 else rule.value
             )
         key = f"rule.{rule.source}"
+        if sample.get("reference_mode") == "time_slot":
+            params["slot_cutoff"] = sample["slot_cutoff"]
+            params["reference_count"] = sample["reference_count"]
+            key = "rule.time_slot"
         text = self._localized_pack_condition(key, params)
         details = self._details(
             state,

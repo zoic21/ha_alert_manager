@@ -540,3 +540,34 @@ def test_preview_never_delays_live_checks_or_updates_alerts(
 
     monkeypatch.setattr(hass.services, "async_call", waiting_preview)
     asyncio.run(asyncio.wait_for(scenario(), timeout=3))
+
+
+def test_slot_reference_restored_and_preview_cannot_change_active_rule(
+    hass, entry, recorder, set_now
+):
+    calls, values = recorder
+    values[:] = [10] * 24 * 15 + [25]
+    data = payload(anomaly=True, reference_mode="time_slot", confirmations=1)
+    run = asyncio.run
+    manager = AlertManager(hass, entry)
+    run(manager.async_setup())
+    rule = run(manager.async_create_rule(data))
+    key = f"rule:{rule['id']}:{ID}"
+    run(tick(manager, hass))
+    params = manager.records[key].details.condition_params
+    assert params["reference_count"] == 14 and params["reference"] == 10
+    cutoff = params["slot_cutoff"]
+    assert manager.records[key].details.condition_key == "rule.time_slot"
+    run(manager.async_unload())
+    restored = AlertManager(hass, entry)
+    set_now(NOW + timedelta(hours=1))
+    values.append(30)
+    run(restored.async_setup())
+    run(restored._async_finish_startup_reconciliation())
+    run(tick(restored, hass))
+    assert restored.records[key].details.condition_params["slot_cutoff"] == cutoff
+    due = restored._analysis_due.copy()
+    run(restored.async_test_rule(data, history_days=7))
+    assert restored.records[key].details.condition_params["slot_cutoff"] == cutoff
+    assert restored._analysis_due == due
+    assert len(calls) == 3
