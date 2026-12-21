@@ -1000,6 +1000,12 @@ test("system health shows a switch, a separate app delay and filtered app exclus
   assert.match(markup, /<ha-switch id="auto-system_health-monitor_stopped_apps"[^>]*checked/);
   assert.match(markup, /auto-system_health-app_stop_delay/);
   assert.match(markup, /automatic\.fields\.excluded_apps\.help/);
+  const help = markup.indexOf("automatic.system_health_help.title");
+  assert.ok(help > markup.indexOf("automatic.fields.excluded_apps.help"));
+  assert.ok(help < markup.indexOf('data-action="save-automatic"'));
+  for (const topic of ["storage", "system", "apps"]) {
+    assert.ok(markup.includes(`<li>automatic.system_health_help.${topic}</li>`));
+  }
   assert.doesNotMatch(markup, /excluded_update_entities|add-pack-map-row|auto-system_health-delay/);
   let filter;
   hydrateAutomaticControls.call({
@@ -1020,6 +1026,7 @@ test("update pack shows only exclusions and saves disabled rows through the shar
   const context = { availablePacks: [pack], config, draft, configurationDrawer: drawer, t };
   const markup = renderAutomatic(context);
   assert.match(markup, /auto-update_available-entity_overrides-exclusions/);
+  assert.doesNotMatch(markup, /automatic\.system_health_help/);
   assert.match(markup, /auto-update_available-labels/);
   assert.match(markup, /auto-update_available-delay/);
   assert.doesNotMatch(markup, /data-pack-setting|device_overrides|inheritance_help|add-pack-map-row/);

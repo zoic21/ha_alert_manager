@@ -179,6 +179,12 @@
           "help": "Sélectionnez les capteurs des applications à ignorer, y compris en cas d’échec du démarrage."
         }
       },
+      "system_health_help": {
+        "title": "Ce que surveille ce pack",
+        "storage": "Espace disque insuffisant, usure du disque, données corrompues et erreurs critiques de la base de données.",
+        "system": "Problèmes du Supervisor, échecs de synchronisation de l’heure et redémarrages requis.",
+        "apps": "Échecs de démarrage des applications et, en option, arrêts au-delà du délai choisi."
+      },
       "enable_source_pack": "Activer le pack source {name}",
       "pack_delay": "Délai propre au pack",
       "save": "Enregistrer la surveillance automatique",

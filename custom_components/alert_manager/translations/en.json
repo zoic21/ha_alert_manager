@@ -179,6 +179,12 @@
           "help": "Select the sensors of apps to ignore, including when they fail to start."
         }
       },
+      "system_health_help": {
+        "title": "What this pack monitors",
+        "storage": "Low disk space, disk wear, corrupted data and critical database errors.",
+        "system": "Supervisor issues, clock synchronization failures and required restarts or reboots.",
+        "apps": "Apps that fail to start and, if enabled, apps that stay stopped beyond the configured delay."
+      },
       "enable_source_pack": "Enable source pack {name}",
       "pack_delay": "Pack delay",
       "save": "Save automatic monitoring",

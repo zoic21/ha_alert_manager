@@ -196,6 +196,14 @@ export function renderAutomaticConfigurationDrawer(context) {
     ${sourceField(pack) ? `<div class="field full"><span class="field-label">${esc(t("automatic.source_context"))}</span><ha-selector id="auto-${pack.id}-source-context"></ha-selector></div>` : ""}
     ${sourceId ? `<div class="field full switch-field-row"><span class="field-label">${esc(t("automatic.source_enabled"))}</span><ha-switch id="auto-${pack.id}-source-enabled" aria-label="${esc(t("automatic.source_enabled"))}" ${scope && scope.enabled !== false ? "checked" : ""}></ha-switch></div>` : `<div class="field full"><span class="field-label">${esc(t("automatic.labels"))}</span><ha-selector id="auto-${pack.id}-labels"></ha-selector></div>`}
     ${scope ? `<div class="automatic-pack-settings">${fields.map((field) => renderSetting(field, scope[field.id], `auto-${pack.id}-${field.id}`, { "data-pack-default": pack.id, "data-setting-id": field.id }, t, Boolean(sourceId))).join("")}</div>` + exceptions.map((field) => renderPackField(pack, field, settings, context)).join("") : ""}
+    ${pack.id === "system_health" ? `<section class="full automatic-pack-help">
+      <h3 class="field-label">${esc(t("automatic.system_health_help.title"))}</h3>
+      <ul>
+        <li>${esc(t("automatic.system_health_help.storage"))}</li>
+        <li>${esc(t("automatic.system_health_help.system"))}</li>
+        <li>${esc(t("automatic.system_health_help.apps"))}</li>
+      </ul>
+    </section>` : ""}
   </div>`;
   return renderConfigurationDrawer({ resizeLabel: t("rules.aria_resize"), title, ariaLabel: t("automatic.close_configuration_aria", { name: title }), headerAction: renderConfigurationYamlMenu(drawer, t), content: renderConfigurationYamlContent(drawer, content, t), saveAction: "save-automatic", saveLabel: t("buttons.save"), busy, bottomSheetTag });
 }

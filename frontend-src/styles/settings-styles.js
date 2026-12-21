@@ -963,6 +963,20 @@ export const settingsStyles = `
   .automatic-configuration-fields .full {
     margin-top: 0;
   }
+  .automatic-pack-help {
+    border-top: 1px solid var(--divider-color);
+    padding-top: 12px;
+  }
+  .automatic-pack-help h3 {
+    margin: 0;
+  }
+  .automatic-pack-help ul {
+    margin: 6px 0 0;
+    padding-inline-start: 18px;
+    color: var(--secondary-text-color);
+    font-size: var(--ha-font-size-s, 12px);
+    line-height: 1.5;
+  }
   .automatic-pack-settings,
   .automatic-exception .pack-settings-values {
     display: grid;
