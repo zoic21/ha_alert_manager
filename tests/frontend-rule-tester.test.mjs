@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { renderRulePreview } from "../frontend-src/components/rule-preview.js";
 
 globalThis.HTMLElement = class {
   constructor() { this.isConnected = true; }
@@ -506,4 +507,143 @@ test("time slot simulations send the unsaved mode and show the actual local wind
   assert.match(markup, /Créneau 02:20 – 04:20 · 9 jours de référence/);
   assert.match(markup, /moins de sept jours de référence/);
   assert.doesNotMatch(markup, /undefined|NaN|rules\.analysis\./);
+});
+
+test("the historical editor keeps one action and result beside its range, below the condition", () => {
+  for (const language of ["fr", "en"]) {
+    const panel = historyPanel(language, "anomaly", {
+      metric: "change", window: 86400, direction: "up", confirmations: 2,
+      sensitivity: "custom", min_percent: 35, min_absolute: 0, deviations: 3, reference_periods: 14,
+    });
+    panel._hass = { states: { "sensor.temperature": { attributes: { unit_of_measurement: "m³" } } } };
+    panel._ruleTestLoading = true;
+    const html = panel._renderRuleEditor();
+    assert.equal(html.match(/data-action="test-rule"/g).length, 1);
+    assert.equal(html.match(/data-rule-test-result/g).length, 1);
+    const simulation = html.split('class="rule-editor-section analysis-simulation"')[1].split("</section>")[0];
+    assert.match(simulation, /rule-analysis-days[\s\S]+data-action="test-rule" disabled loading[\s\S]+data-rule-test-result/);
+    assert.match(html, /ha-dropdown id="rule-source"/);
+    assert.match(html, /ha-expansion-panel class="analysis-advanced" >/);
+    assert.match(html, /data-analysis-margins>[^<]*35[^<]*0 m³[^<]*×3/);
+    assert.match(html, /aria-controls="analysis-help"/);
+    assert.match(html, /id="analysis-help" hidden/);
+    assert.match(html, /rule-analysis-reference_periods"[^>]+inset-label/);
+    assert.match(html, language === "fr" ? /2 jours de suite[\s\S]*14 jours · Contrôle à 00 h 05/ : /2 consecutive days[\s\S]*14 days · Checked at 00:05/);
+    assert.doesNotMatch(html, /rules\.(preview|analysis)\.|\{(count|duration|subject)\}/);
+    assert.equal(panel._editingRule.analysis.min_percent, 35);
+  }
+});
+
+test("period preview uses the rolling cadence and keeps values separate from the simulation", () => {
+  const panel = historyPanel("fr", "period", {
+    metric: "change", window: 7200, parts: 4, confirmations: 11,
+    reference_mode: "time_slot", reference_periods: 14,
+  });
+  const dto = { ...panel._editingRule, operator: "above", value: "0.0059", evaluation_interval: 600 };
+  const markup = renderRulePreview(dto, panel._t, "m³", "fr");
+  assert.match(markup, /0,0059 m³.*créneau.*11 contrôles de suite/);
+  assert.match(markup, /2 h.*4 tranches.*14 jours.*10 min/);
+  assert.doesNotMatch(markup, /00 h 05/);
+  assert.doesNotMatch(renderRulePreview({ ...dto, analysis: { ...dto.analysis, window: 86400, reference_mode: undefined } }, panel._t), /00 h 05|jours de suite/);
+  assert.match(renderRulePreview({ ...dto, value: "" }, panel._t), /Complétez/);
+  assert.equal(dto.value, "0.0059");
+});
+
+test("the live sentence reflects the draft, escapes user values and never evaluates Jinja", () => {
+  const t = historyPanel("fr", "anomaly")._t;
+  const describe = (options) => renderRulePreview(draft(options), t, "°C", "fr");
+  assert.match(describe({}), /l’état passe sous 19 °C.*10 min/);
+  assert.match(describe({ source: "value", attribute: "x<y", operator: "contains", value: ["<script>", "on"] }), /x&lt;y.*&lt;script&gt;.* ou .*on/);
+  assert.match(describe({ source: "value", operator: "between", value: ["0", "7"] }), /entre 0 °C et 7 °C/);
+  assert.match(describe({ source: "value_variation", value: "0", condition_template: "{{ x }}" }), /variation de l’état.*0 °C.*Jinja/);
+  assert.match(describe({ source: "value_transition", from_value: "off", to_value: "on" }), /off.*on.*garde cette valeur pendant 10 min/);
+  assert.match(describe({ source: "value_sequence", sequence_timeout: 3600, steps: [{}, {enabled:false}, {}] }), /2 étapes actives.*1 h/);
+  assert.match(describe({ source: "value_sequence", steps: [{enabled:false}] }), /Aucune alerte possible/);
+  assert.match(describe({ source: "unchanged" }), /ni l’état ni les attributs/);
+  assert.match(describe({ operator: "unchanged" }), /l’état ne change pas/);
+  const template = describe({ source: "jinja", condition_template: "{{ secret }}" });
+  assert.match(template, /condition Jinja.*10 min/);
+  assert.doesNotMatch(template, /secret/);
+});
+
+test("draft edits update the summary in place and preserve the original numeric inputs", () => {
+  const panel = historyPanel("fr", "anomaly", { window: 86400, confirmations: 2, sensitivity: "custom" });
+  const preview = {}, margins = {}, suffix = {};
+  const elements = { "[data-rule-preview]": preview, "[data-analysis-margins]": margins, '#rule-analysis-confirmations [slot="end"]': suffix };
+  const section = { querySelector: (selector) => elements[selector] };
+  panel.shadowRoot.querySelector = (selector) => selector === "[data-rule-condition-section]" ? section : null;
+  panel._captureRuleDraft = () => { panel._editingRule.analysis.confirmations = 3; };
+  panel._refreshRuleEditor = panel._refreshRuleConditionSection = () => assert.fail("input focus must survive edits");
+  panel._handleRuleInput({ target: { closest: () => true } });
+  assert.match(preview.innerHTML, /3 jours de suite/);
+  assert.match(margins.textContent, /20 %/);
+  assert.equal(suffix.textContent, "contrôles");
+});
+
+test("historical time and event metrics use seconds or counts instead of the sensor unit", () => {
+  const panel = historyPanel("fr", "period", { metric: "duration", target_state: "on", sensitivity: "custom", reference_mode: "time_slot" });
+  panel._hass = { states: { "sensor.temperature": { attributes: { unit_of_measurement: "°C" } } } };
+  const duration = panel._renderRuleEditor();
+  assert.match(duration, /temps passé.*on.*19 s/);
+  assert.match(duration, /ha-input [^>]+id="rule-analysis-min_absolute"[^>]+step="any"/);
+  assert.doesNotMatch(duration, /°C|data-duration-value/);
+  panel._editingRule.analysis.metric = "count";
+  const count = panel._renderRuleEditor();
+  assert.match(count, /nombre de passages.*on/);
+  assert.doesNotMatch(count, /°C|19 s/);
+});
+
+test("simulation results scroll the form to the simulation controls and errors reopen collapsed inputs", () => {
+  const panel = historyPanel("en", "anomaly");
+  let scrolled;
+  const form = {
+    scrollTop: 210, scrollTo: ({ top }) => { scrolled = top; },
+    getBoundingClientRect: () => ({ top: 100 }),
+  };
+  const result = { closest: () => ({ getBoundingClientRect: () => ({ top: 460 }) }) };
+  panel.shadowRoot.querySelector = (selector) => ({ "#rule-form": form, "[data-rule-test-result]": result })[selector];
+  panel._updateRuleTestDisplay({scroll:true});
+  assert.equal(scrolled, 570);
+  const advanced = {expanded:false};
+  const field = { reportValidity: () => false, closest: (name) => name === ".analysis-advanced" ? advanced : null };
+  form.querySelectorAll = (selector) => selector === "ha-input" ? [field] : [];
+  assert.equal(panel._reportFormValidity(form), false);
+  assert.equal(advanced.expanded, true);
+});
+
+test("the native source menu handles one selection once and ignores irrelevant events", () => {
+  const panel = historyPanel("en", "anomaly");
+  const calls = [];
+  const menu = {
+    localName: "ha-dropdown",
+    addEventListener(type, cb) { assert.equal(type, "wa-select"); this.choose = cb; },
+  };
+  panel.shadowRoot.querySelector = (selector) => selector === "#rule-source" ? menu : null;
+  panel._refreshRuleAttributeSelector = () => {};
+  const setup = () => panel._configureSelect("rule-source", [{ value: "period" }, { value: "anomaly" }], "anomaly", (choice) => calls.push(choice));
+  setup();
+  const original = menu.choose;
+  setup();
+  assert.equal(original, menu.choose);
+  for (const value of ["anomaly", "unsupported", "period"]) {
+    menu.choose({ detail: { item: { value } }, stopPropagation() {} });
+  }
+  assert.deepEqual(calls, ["period"]);
+});
+
+test("history help toggles without touching the draft or stacking listeners", () => {
+  const panel = historyPanel("fr", "period", { window: 7200 });
+  const button = { setAttribute(key, value) { this[key] = value; } };
+  const help = { hidden: true };
+  const before = structuredClone(panel._editingRule);
+  panel.shadowRoot.querySelector = (selector) => ({ "[data-analysis-help]": button, "#analysis-help": help })[selector];
+  hydrateAnalysis(panel);
+  hydrateAnalysis(panel);
+  button.onclick();
+  assert.equal(help.hidden, false);
+  assert.equal(button["aria-expanded"], "true");
+  button.onclick();
+  assert.equal(help.hidden, true);
+  assert.equal(button["aria-expanded"], "false");
+  assert.deepEqual(panel._editingRule, before);
 });

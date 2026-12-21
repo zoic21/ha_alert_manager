@@ -49,7 +49,13 @@ function analysisControls(rule) {
   return controls;
 }
 
-export function hydrateAnalysis(panel) {
+export function hydrateAnalysis(panel, onPreviewChange) {
+  const help = panel.shadowRoot?.querySelector?.("[data-analysis-help]");
+  const description = panel.shadowRoot?.querySelector?.("#analysis-help");
+  if (help && description) help.onclick = () => {
+    description.hidden = !description.hidden;
+    help.setAttribute("aria-expanded", String(!description.hidden));
+  };
   const rule = panel._editingRule;
   const settings = historySettings(rule);
   const t = (id, args) => panel._t(`rules.analysis.${id}`, args);
@@ -57,8 +63,9 @@ export function hydrateAnalysis(panel) {
     const current = name === "days" ? rule._historyDays ?? 7 : name === "step" ? rule.evaluation_interval ?? 0 : settings[name] ?? values[0];
     const options = values.map((value) => ({
       value: String(value),
-      label: name === "window" || name === "step" ? value ? panel._durationText(value) : t("aligned")
-        : name === "days" ? t("day_count", { count: value })
+      label: name === "days" ? t(value === 1 ? "one_day" : "more_days", { count: value })
+        : name === "window" && value === 86400 ? t("one_day")
+        : name === "window" || name === "step" ? value ? panel._durationText(value) : t("aligned")
         : name === "parts" ? value === 1 ? t("none") : t("part_count", { count: value })
         : t(value),
     }));
@@ -78,31 +85,91 @@ export function hydrateAnalysis(panel) {
       panel._ruleDirty = true;
       if (["window", "metric", "reference_mode", "sensitivity"].includes(name)) {
         draft.analysis = historySettings(draft);
-        panel._refreshRuleConditionSection();
-      }
+        panel._refreshRuleConditionSection({ openAdvanced: name === "sensitivity" && value === "custom" });
+      } else onPreviewChange?.();
     });
   }
 }
 
-export function renderAnalysisFields({ rule, t, renderTextField, renderNumberField }) {
+export function analysisUnit(settings, unit) {
+  return settings.metric === "duration" ? "s" : settings.metric === "count" ? "" : unit;
+}
+
+export function analysisMargins(config, unit, t) {
+  return t("rules.analysis.advanced_values", {
+    percent: config.min_percent,
+    absolute: [config.min_absolute, analysisUnit(config, unit)].filter((v) => v !== "").join(" "),
+    factor: config.deviations,
+  });
+}
+
+function analysisSelect(name, t) {
+  return `<div class="field analysis-${name}"><ha-select id="rule-analysis-${name}" data-field="rule-analysis-${name}" label="${esc(t(`rules.analysis.${name}`))}"></ha-select></div>`;
+}
+
+export function renderAnalysisFields({ rule, t, renderTextField, renderNumberField, comparison, unit, expanded }) {
   const config = historySettings(rule);
   const label = (name) => t(`rules.analysis.${name}`);
-  const select = (name) => `<div class="field"><ha-select id="rule-analysis-${name}" data-field="rule-analysis-${name}" label="${esc(label(name))}"></ha-select></div>`;
+  const select = (name) => analysisSelect(name, t);
+  const period = rule.source === "period";
   const slotted = config.reference_mode === "time_slot";
-  const numeric = (name, min, max, step = 1) => renderNumberField(`rule-analysis-${name}`, label(slotted && name === "reference_periods" ? "reference_days" : name), config[name], "", min, max, { nameMode: "name", step: String(step) });
-  return `${select("metric")}${select("window")}
-    ${config.target_state !== undefined ? renderTextField("rule-analysis-target_state", label("target_state"), config.target_state, true, "name") : ""}
-    ${rule.source === "period" ? select("step") + (config.parts !== undefined ? select("parts") : "") : select("direction")}
-    ${config.window < 86400 ? select("reference_mode") : ""}
-    ${config.sensitivity ? `
-      ${numeric("reference_periods", 7, 90)}${select("sensitivity")}
-      ${config.sensitivity === "custom" ? numeric("min_percent",0,10000,"any") + numeric("min_absolute",0,1e12,"any") + numeric("deviations",0,20,"any") : ""}
-    ` : ""}
-    ${numeric("confirmations",1,12)}
-    <small class="full">${esc(label(`help_${config.metric}`))} ${rule.source === "period" ? esc(label("period_help")) : slotted ? "" : esc(label("anomaly_help"))}</small>
-    ${slotted ? `<small class="full">${esc(label("slot_help"))} ${rule.source === "period" ? esc(label("slot_threshold")) : ""}</small>` : ""}
-    ${config.window === 86400 ? `<small class="full">${esc(label("slot_daily"))}</small>` : ""}
-    ${select("days")}<small class="field">${esc(label("dry_run"))}</small>`;
+  const daily = config.window === 86400;
+  const numeric = (name, min, max, suffix, title = name, accessible = title) => renderNumberField(
+    `rule-analysis-${name}`, label(title), config[name], suffix, min, max,
+    { nameMode: "name", step: min === 0 ? "any" : "1", inset: true, accessible: label(accessible) },
+  );
+  const reference = slotted || daily ? "day_unit" : "period_unit";
+  const info = [
+    label(`help_${config.metric}`), period && label("period_help"),
+    slotted ? label("slot_help") : !period && label("anomaly_help"),
+    slotted && period && label("slot_threshold"), daily && label("slot_daily"),
+  ].filter(Boolean).join(" ");
+  const advanced = config.sensitivity === "custom" ? `
+    <ha-expansion-panel class="analysis-advanced" ${expanded ? "expanded" : ""}>
+      <div slot="header" class="analysis-advanced-title">
+        <ha-icon icon="mdi:tune-variant" aria-hidden="true"></ha-icon>
+        <span>${esc(label("advanced"))}</span>
+        <small data-analysis-margins>${esc(analysisMargins(config, unit, t))}</small>
+      </div>
+      <div class="analysis-grid analysis-three">
+        ${numeric("min_percent", 0, 10000, "%")}
+        ${numeric("min_absolute", 0, 1e12, analysisUnit(config, unit))}
+        ${numeric("deviations", 0, 20, "")}
+      </div>
+      <small>${esc(label("advanced_help"))}</small>
+    </ha-expansion-panel>` : "";
+  return `<div class="analysis-heading">
+      <h4>${esc(label(config.sensitivity ? "measure_heading" : "metric"))}</h4>
+      <ha-icon-button data-analysis-help aria-label="${esc(label("help"))}" title="${esc(label("help"))}" aria-expanded="false" aria-controls="analysis-help">
+        <ha-icon icon="mdi:help-circle-outline"></ha-icon>
+      </ha-icon-button>
+    </div>
+    <small id="analysis-help" hidden>${esc(info)}</small>
+    <div class="analysis-grid analysis-measure${!period && daily && config.target_state === undefined ? " analysis-three" : ""}">
+      ${select("metric")}${select("window")}
+      ${config.sensitivity ? numeric("reference_periods", 7, 90, label(reference), "reference", slotted || daily ? "reference_days" : "reference_periods") : select("step")}
+      ${!daily ? select("reference_mode") : ""}
+      ${config.target_state !== undefined ? renderTextField("rule-analysis-target_state", label("target_state"), config.target_state, true, "name", "analysis-target", true) : ""}
+      ${period && slotted ? select("step") : ""}
+      ${config.parts !== undefined ? select("parts") : ""}
+    </div>
+    <div class="analysis-heading"><h4>${esc(t("rules.editor_trigger"))}</h4></div>
+    <div class="analysis-grid analysis-detection${period ? "" : " analysis-three"}">
+      ${period ? comparison : select("direction")}
+      ${numeric("confirmations", 1, 12, label(config.confirmations === 1 ? "check_unit" : "checks_unit"), "confirmation", "confirmations")}
+      ${config.sensitivity ? select("sensitivity") : ""}
+    </div>${advanced}`;
+}
+
+export function renderAnalysisSimulation({ t, testLoading, result }) {
+  return `<section class="rule-editor-section analysis-simulation">
+    <div class="analysis-simulation-row">
+      <div><h4>${esc(t("rules.analysis.simulation"))}</h4><small>${esc(t("rules.analysis.no_notifications"))}</small></div>
+      ${analysisSelect("days", t)}
+      <ha-button type="button" appearance="accent" variant="brand" data-action="test-rule" ${testLoading ? "disabled loading" : ""}><ha-icon slot="start" icon="mdi:play"></ha-icon>${esc(t("rules.analysis.simulate"))}</ha-button>
+    </div>
+    ${result}
+  </section>`;
 }
 
 export function analysisSummary(rule, t) {
