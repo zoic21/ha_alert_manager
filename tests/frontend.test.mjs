@@ -3113,6 +3113,7 @@ test("overview status summaries filter the table directly", async () => {
   panel._alerts.pending = [currentAlert({ id: "pending:test", entity_id: "sensor.pending" })];
   assert.deepEqual(panel._filteredTableRows("overview", panel._tableRows("overview")).map((row) => row.status), ["pending"]);
   const styles = compactCss(panel._styles());
+  assert.ok(styles.includes(".pending{color:color-mix(in srgb,var(--warning-color) 67%,var(--primary-text-color))}"));
   assert.match(styles, /\.acknowledged\{color:var\(--ha-color-on-primary-normal/);
   assert.match(styles, /\.summary\{display:grid;grid-template-columns:repeat\(4,minmax\(0,1fr\)\)/);
   assert.match(styles, /@media\(max-width:1000px\)\{\.summary\{grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);

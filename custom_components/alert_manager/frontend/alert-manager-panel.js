@@ -9232,7 +9232,8 @@ const baseStyles = `
     color: var(--ha-color-on-primary-normal, var(--primary-text-color));
   }
   .pending {
-    color: var(--ha-color-on-warning-normal, var(--primary-text-color));
+    /* Keep the amber count legible on both the card and its darker hover background. */
+    color: color-mix(in srgb, var(--warning-color) 67%, var(--primary-text-color));
   }
   .action-confirmation-description {
     white-space: pre-line;
