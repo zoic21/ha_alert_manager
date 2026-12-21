@@ -267,7 +267,10 @@ def recorder(hass, monkeypatch, set_now):
     return calls, values
 
 
-def test_ws_preview_batches_targets_and_is_read_only(hass, entry, recorder):
+@pytest.mark.parametrize(("options", "days"), [({}, 7), ({"history_days": 1}, 1)])
+def test_ws_preview_batches_targets_and_is_read_only(
+    hass, entry, recorder, options, days
+):
     calls, _ = recorder
     hass.states.set("sensor.other", "0")
     manager = AlertManager(hass, entry)
@@ -277,17 +280,16 @@ def test_ws_preview_batches_targets_and_is_read_only(hass, entry, recorder):
     data = {**payload(), "entity_ids": [ID, "sensor.other"]}
     before = (len(hass.bus.fired), len(hass.timers), hass.store_save_count)
     asyncio.run(
-        websocket_rule_test(
-            hass, connection, {"id": 1, "rule": data, "history_days": 1}
-        )
+        websocket_rule_test(hass, connection, {"id": 1, "rule": data, **options})
     )
     assert not connection.errors
     result = connection.results[0][1]
-    assert result["history_days"] == 1
+    assert result["history_days"] == days
     assert len(calls) == 1 and calls[0]["statistic_ids"] == data["entity_ids"]
+    assert calls[0]["end_time"] - calls[0]["start_time"] == timedelta(days=days)
     assert result["results"][0]["unit"] == "W"
     for item in result["results"]:
-        assert (item["count"], item["valid"], item["missing"]) == (2, 5, 19)
+        assert (item["count"], item["valid"], item["missing"]) == (2, 5, 24 * days - 5)
         assert item["episodes"][0]["end"] is None
         assert item["episodes"][1]["end"] == item["end"] - HOUR + 300
     assert before == (len(hass.bus.fired), len(hass.timers), hass.store_save_count)
@@ -296,9 +298,9 @@ def test_ws_preview_batches_targets_and_is_read_only(hass, entry, recorder):
         and not manager._analysis_due
         and not manager.config["rules"]
     )
-    for days in (0, True, 31):
+    for invalid_days in (0, True, 31):
         with pytest.raises(ValueError, match="Invalid history range"):
-            asyncio.run(manager.async_test_rule(data, history_days=days))
+            asyncio.run(manager.async_test_rule(data, history_days=invalid_days))
 
 
 async def tick(manager, hass):

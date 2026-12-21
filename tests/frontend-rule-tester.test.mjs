@@ -304,6 +304,8 @@ test("both historical modes use native fields, with appropriate comparison and c
     const period = historyPanel(language, "period");
     const markup = period._renderRuleEditor();
     assert.match(markup, /ha-select id="rule-analysis-metric"/);
+    assert.match(markup, /data-action="test-rule"[\s\S]*mdi:play[\s\S]*data-action="save-rule"/);
+    assert.doesNotMatch(markup, /rule-analysis-days|analysis-simulation/);
     assert.match(markup, /rule-analysis-parts/);
     assert.match(markup, /rule-analysis-step/);
     assert.match(markup, /rule-operator/);
@@ -325,7 +327,7 @@ test("period settings survive form capture and YAML without the preview range", 
   const form = formFor(rule);
   const fields = {
     "rule-analysis-step": "600", "rule-analysis-window": "7200",
-    "rule-analysis-parts": "4", "rule-analysis-days": "30",
+    "rule-analysis-parts": "4",
     "rule-analysis-confirmations": "3",
   };
   const lookup = form.querySelector;
@@ -334,7 +336,7 @@ test("period settings survive form capture and YAML without the preview range", 
     return key in fields ? { value: fields[key] } : lookup(selector);
   };
   const draft = captureRuleDraftFromForm(form, rule);
-  assert.equal(draft._historyDays, 30);
+  assert.equal("_historyDays" in draft, false);
   const dto = serializeRuleDraft(draft);
   assert.equal(dto.evaluation_interval, 600);
   assert.deepEqual(dto.analysis, { metric: "change", window: 7200, parts: 4, confirmations: 3 });
@@ -362,8 +364,7 @@ test("changing windows removes incompatible steps and subdivisions and restricts
   assert.doesNotMatch(html, /rule-analysis-step|rule-analysis-parts/);
   assert.match(html, /rule-analysis-confirmations/);
   assert.equal(panel._editingRule.evaluation_interval, 0);
-  controls["rule-analysis-days"].change("30");
-  assert.equal(panel._editingRule._historyDays, 30);
+  assert.equal(controls["rule-analysis-days"], undefined);
 });
 
 test("an interval equal to the window has one end-of-period option and preserves YAML", () => {
@@ -382,21 +383,20 @@ test("an interval equal to the window has one end-of-period option and preserves
   assert.equal(serializeRuleDraft(panel._editingRule).evaluation_interval, 3600);
 });
 
-test("simulate passes unsaved custom sensitivity through the admin tester separately from history_days", async () => {
+test("simulate passes unsaved custom sensitivity and leaves the replay range to the backend", async () => {
   const panel = historyPanel("fr", "anomaly", { metric: "mean", sensitivity: "custom", min_absolute: 0.02 });
-  panel._editingRule._historyDays = 30;
   panel._editingRule.id = "rule-1";
   let request;
   panel._api = new AlertManagerApi(() => ({
     callWS: async (message) => {
       request = message;
-      return { history_days: 30, results: [] };
+      return { history_days: 7, results: [] };
     },
   }));
   await panel._testRule(formFor(panel._editingRule));
   assert.equal(request.type, "alert_manager/rules/test");
   assert.equal(request.rule_id, "rule-1");
-  assert.equal(request.history_days, 30);
+  assert.equal("history_days" in request, false);
   assert.equal(request.rule.analysis.confirmations, 2);
   assert.equal(request.rule.analysis.min_absolute, 0.02);
   assert.equal(request.rule.evaluation_interval, 0);
@@ -511,7 +511,7 @@ test("time slot simulations send the unsaved mode and show the actual local wind
   const lookup = form.querySelector;
   const fields = {
     "rule-analysis-reference_mode": "time_slot", "rule-analysis-reference_periods": "12",
-    "rule-analysis-sensitivity": "normal", "rule-analysis-step": "600", "rule-analysis-days": "30",
+    "rule-analysis-sensitivity": "normal", "rule-analysis-step": "600",
   };
   form.querySelector = (selector) => {
     const key = selector.match(/^\[data-field="([^"]+)"\]$/)?.[1];
@@ -521,7 +521,7 @@ test("time slot simulations send the unsaved mode and show the actual local wind
   let request;
   panel._api.testRule = async (rule, id, days) => {
     request = { rule, days };
-    return { history_days: days, results: [{
+    return { history_days: 7, results: [{
       entity_id: "sensor.meter", unit: "m³", reference_mode: "time_slot",
       start: start + 3600, end: start + 10800, value: 0.001,
       valid: 20, missing: 0, learning: 3, reference_count: 9, band: [0, 0, 0],
@@ -532,7 +532,7 @@ test("time slot simulations send the unsaved mode and show the actual local wind
     }] };
   };
   await panel._testRule(form);
-  assert.equal(request.days, 30);
+  assert.equal(request.days, undefined);
   assert.equal(request.rule.analysis.reference_mode, "time_slot");
   assert.equal(request.rule.analysis.reference_periods, 12);
   assert.equal(request.rule.analysis.parts, 4);
@@ -546,7 +546,7 @@ test("time slot simulations send the unsaved mode and show the actual local wind
   assert.doesNotMatch(markup, /undefined|NaN|rules\.analysis\./);
 });
 
-test("the historical editor keeps one action and result beside its range, below the condition", () => {
+test("the historical editor puts Simulate beside Save with no range picker and shows results above the rule", () => {
   for (const language of ["fr", "en"]) {
     const panel = historyPanel(language, "anomaly", {
       metric: "change", window: 86400, direction: "up", confirmations: 2,
@@ -557,8 +557,11 @@ test("the historical editor keeps one action and result beside its range, below 
     const html = panel._renderRuleEditor();
     assert.equal(html.match(/data-action="test-rule"/g).length, 1);
     assert.equal(html.match(/data-rule-test-result/g).length, 1);
-    const simulation = html.split('class="rule-editor-section analysis-simulation"')[1].split("</section>")[0];
-    assert.match(simulation, /rule-analysis-days[\s\S]+data-action="test-rule" disabled loading[\s\S]+data-rule-test-result/);
+    assert.doesNotMatch(html, /rule-analysis-days|analysis-simulation/);
+    assert.ok(html.indexOf("data-rule-test-result") < html.indexOf("rule-information"));
+    const footer = html.split('class="actions side-drawer-actions rule-editor-actions"')[1];
+    assert.match(footer, /data-action="test-rule" disabled loading[\s\S]+mdi:play[\s\S]+data-action="save-rule"/);
+    assert.match(footer, language === "fr" ? /7 derniers jours sans envoyer de notification.*[\s\S]*Simuler/ : /last 7 days without sending notifications.*[\s\S]*Simulate/);
     assert.match(html, /ha-dropdown id="rule-source"/);
     assert.match(html, /ha-expansion-panel class="analysis-advanced" >/);
     assert.match(html, /data-analysis-margins>[^<]*35[^<]*0 m³[^<]*×3/);
@@ -631,17 +634,16 @@ test("historical time and event metrics use seconds or counts instead of the sen
   assert.doesNotMatch(count, /°C|19 s/);
 });
 
-test("simulation results scroll the form to the simulation controls and errors reopen collapsed inputs", () => {
+test("simulation results scroll to the top of the editor and errors reopen collapsed inputs", () => {
   const panel = historyPanel("en", "anomaly");
   let scrolled;
   const form = {
     scrollTop: 210, scrollTo: ({ top }) => { scrolled = top; },
-    getBoundingClientRect: () => ({ top: 100 }),
   };
-  const result = { closest: () => ({ getBoundingClientRect: () => ({ top: 460 }) }) };
+  const result = {};
   panel.shadowRoot.querySelector = (selector) => ({ "#rule-form": form, "[data-rule-test-result]": result })[selector];
   panel._updateRuleTestDisplay({scroll:true});
-  assert.equal(scrolled, 570);
+  assert.equal(scrolled, 0);
   const advanced = {expanded:false};
   const field = { reportValidity: () => false, closest: (name) => name === ".analysis-advanced" ? advanced : null };
   form.querySelectorAll = (selector) => selector === "ha-input" ? [field] : [];

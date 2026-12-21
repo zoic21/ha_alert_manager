@@ -315,10 +315,9 @@ class AlertManagerApi {
     }
   }
 
-  testRule(rule, ruleId = "", historyDays) {
+  testRule(rule, ruleId = "") {
     return this.call({
       type: "alert_manager/rules/test",
-      ...(historyDays !== undefined ? { history_days: historyDays } : {}),
       rule,
       ...(ruleId ? { rule_id: ruleId } : {}),
     });
@@ -4871,7 +4870,6 @@ function analysisControls(rule, settings) {
     controls.direction = ["both","up","down"];
     controls.sensitivity = ["high","normal","low","custom"];
   }
-  controls.days = [1,7,30];
   return controls;
 }
 
@@ -4903,11 +4901,10 @@ function hydrateAnalysis(panel, onPreviewChange) {
     };
   }
   for (const [name, values] of Object.entries(analysisControls(rule, settings))) {
-    const current = name === "days" ? rule._historyDays ?? 7 : name === "step" ? rule.evaluation_interval ?? 0 : settings[name] ?? values[0];
+    const current = name === "step" ? rule.evaluation_interval ?? 0 : settings[name] ?? values[0];
     const options = values.map((value) => ({
       value: String(value),
-      label: name === "days" ? t(value === 1 ? "one_day" : "more_days", { count: value })
-        : name === "window" && value === 86400 ? t("one_day")
+      label: name === "window" && value === 86400 ? t("one_day")
         : name === "step" && (!value || value === settings.window) ? t("aligned")
         : name === "window" || name === "step" ? panel._durationText(value)
         : name === "parts" ? value === 1 ? t("none") : t("part_count", { count: value })
@@ -4916,10 +4913,6 @@ function hydrateAnalysis(panel, onPreviewChange) {
     panel._configureSelect(`rule-analysis-${name}`, options, String(current), (value) => {
       panel._captureRuleDraft();
       const draft = panel._editingRule;
-      if (name === "days") {
-        draft._historyDays = Number(value);
-        return;
-      }
       if (name === "step") draft.evaluation_interval = Number(value);
       else draft.analysis[name] = typeof values[0] === "number" ? Number(value) : value;
       if (name === "reference_mode" && value === "previous") draft.evaluation_interval = 0;
@@ -4969,6 +4962,7 @@ function renderAnalysisFields({ rule, t, renderTextField, renderNumberField, com
     label(`help_${config.metric}`), period && label("period_help"),
     slotted ? label("slot_help") : !period && label("anomaly_help"),
     !period && label("threshold_help"), !period && daily && label("slot_daily"),
+    label("simulate_help"),
   ].filter(Boolean).join(" ");
   const confirmation = numeric("confirmations", 1, 12, label(config.confirmations === 1 ? "check_unit" : "checks_unit"), "confirmation", "confirmations");
   const referencePeriods = config.sensitivity
@@ -5008,17 +5002,6 @@ function renderAnalysisFields({ rule, t, renderTextField, renderNumberField, com
       ${period ? comparison : select("reference_mode") + select("direction") + select("sensitivity") + referencePeriods + confirmation}
     </div>`;
   return { fields, advanced, help };
-}
-
-function renderAnalysisSimulation({ t, testLoading, result }) {
-  return `<section class="rule-editor-section analysis-simulation">
-    <div class="analysis-simulation-row">
-      <div><h4>${esc(t("rules.analysis.simulation"))}</h4><small>${esc(t("rules.analysis.no_notifications"))}</small></div>
-      ${analysisSelect("days", t)}
-      <ha-button type="button" appearance="accent" variant="brand" data-action="test-rule" ${testLoading ? "disabled loading" : ""}><ha-icon slot="start" icon="mdi:play"></ha-icon>${esc(t("rules.analysis.simulate"))}</ha-button>
-    </div>
-    ${result}
-  </section>`;
 }
 
 function analysisSummary(rule, t) {
@@ -5245,10 +5228,7 @@ function captureRuleDraftFromForm(form, currentRule = {}, selectorValues = {}) {
       : selectorEntityIds ?? currentRule.entity_ids ?? [];
     return {
       ...currentRule,
-      ...(isAnalysisSource(source) ? {
-        analysis: historySettings({ ...currentRule, source }, value),
-        _historyDays: Number(value("rule-analysis-days") ?? currentRule._historyDays ?? 7),
-      } : {}),
+      ...(isAnalysisSource(source) ? { analysis: historySettings({ ...currentRule, source }, value) } : {}),
       name: String(value("name") ?? currentRule.name ?? ""),
       entity_ids: Array.isArray(entityIds) ? [...entityIds] : [String(entityIds)],
       enabled: Boolean(currentRule.enabled ?? true),
@@ -5558,12 +5538,6 @@ function updateRuleTestDisplay({ scroll = false } = {}) {
     }
     if (!scroll) return;
     const form = this.shadowRoot?.querySelector?.("#rule-form");
-    const simulation = result?.closest?.(".analysis-simulation");
-    if (simulation && form?.scrollTo) {
-      const top = form.scrollTop + simulation.getBoundingClientRect().top - form.getBoundingClientRect().top;
-      form.scrollTo({ top, behavior: "smooth" });
-      return;
-    }
     if (typeof form?.scrollTo === "function") {
       form.scrollTo({ top: 0, behavior: "smooth" });
     } else if (form) form.scrollTop = 0;
@@ -5618,11 +5592,18 @@ function renderRuleEditor(context) {
       flappingAvailable = false,
     } = context;
     const yamlMode = mode === "yaml";
+    const historical = isAnalysisSource(rule.source);
+    const simulationHelp = historical ? esc(t("rules.analysis.simulate_help")) : "";
+    const editorAlert = mode === "visual" && editorError ? `<ha-alert class="rule-editor-error" alert-type="error" role="alert">${esc(editorError)}</ha-alert>` : "";
+    const testButton = mode === "visual" ? `<ha-button type="button" appearance="plain" data-action="test-rule" ${testLoading ? "disabled loading" : ""}
+      ${historical ? `title="${simulationHelp}" aria-description="${simulationHelp}"` : ""}>
+      <ha-icon slot="start" icon="mdi:${historical ? "play" : "flask-outline"}"></ha-icon>${esc(t(historical ? "rules.analysis.simulate" : "buttons.test"))}
+    </ha-button>` : "";
     const editorContent = yamlMode
       ? renderRuleYamlEditor({ yamlError, t })
       : renderRuleVisualEditor({
         rule, t, renderTextField, renderNumberField, flappingAvailable,
-        testResult, testLoading,
+        testResult,
         renderTestResult: context.renderTestResult,
         sequenceUnit: context.sequenceUnit, language: context.language,
         mobile: context.mobile, informationOpen: context.informationOpen,
@@ -5639,7 +5620,10 @@ function renderRuleEditor(context) {
       <form id="rule-form" class="side-drawer-form rule-editor-form">
         ${editorContent}
       </form>
-        <div class="actions side-drawer-actions rule-editor-actions">${mode === "visual" && editorError ? `<ha-alert class="rule-editor-error" alert-type="error" role="alert">${esc(editorError)}</ha-alert>` : ""}${mode === "visual" && !isAnalysisSource(rule.source) ? `<ha-button type="button" appearance="plain" data-action="test-rule" ${testLoading ? "disabled loading" : ""}><ha-icon slot="start" icon="mdi:flask-outline"></ha-icon>${esc(t("buttons.test"))}</ha-button>` : ""}<span class="action-spacer"></span><ha-button appearance="accent" variant="brand" data-action="save-rule" ${busy ? "disabled" : ""}><ha-icon slot="start" icon="mdi:content-save"></ha-icon>${esc(t("buttons.save"))}</ha-button></div>
+        <div class="actions side-drawer-actions rule-editor-actions">${editorAlert}
+          ${testButton}<span class="action-spacer"></span>
+          <ha-button appearance="accent" variant="brand" data-action="save-rule" ${busy ? "disabled" : ""}><ha-icon slot="start" icon="mdi:content-save"></ha-icon>${esc(t("buttons.save"))}</ha-button>
+        </div>
     </ha-card>`;
     return renderSideDrawer({
       drawer,
@@ -5688,12 +5672,10 @@ function ruleIdentity(rule, t) {
 
 function renderRuleVisualEditor(context) {
     const { rule, t, renderTextField, testResult, renderTestResult = () => "" } = context;
-    const historical = isAnalysisSource(rule.source);
-    const result = `<div class="rule-test-result" data-rule-test-result>${renderTestResult(testResult)}</div>`;
     const identity = ruleIdentity(rule, t);
     const expanded = !rule.name || !rule.entity_ids?.length || (context.informationOpen ?? !rule.id);
     return `
-        ${historical ? "" : result}
+        <div class="rule-test-result" data-rule-test-result>${renderTestResult(testResult)}</div>
         <ha-expansion-panel class="rule-information" data-rule-id="${esc(rule.id ?? "")}" ${expanded ? "expanded" : ""}>
           <div slot="header" class="rule-identity">
             <ha-icon icon="mdi:bell-outline" aria-hidden="true"></ha-icon>
@@ -5705,8 +5687,7 @@ function renderRuleVisualEditor(context) {
             <div class="field full"><ha-selector id="rule-label-ids" label="${esc(t("rules.labels"))}" helper="${esc(t("rules.labels_help"))}"></ha-selector></div>
           </div>
         </ha-expansion-panel>
-        ${renderRuleConditionSection(context)}
-        ${historical ? renderAnalysisSimulation({ t, result, testLoading: context.testLoading }) : ""}`;
+        ${renderRuleConditionSection(context)}`;
 }
 
 // Two stored forms track different clocks. Group them only in the visual editor.
@@ -6166,9 +6147,7 @@ async function testRule(form) {
     this._ruleTestLoading = true;
     this._updateRuleTestDisplay();
     try {
-      const result = isAnalysisSource(rule.source)
-        ? await this._api.testRule(rule, id, draft._historyDays ?? 7)
-        : await this._api.testRule(rule, id);
+      const result = await this._api.testRule(rule, id);
       if (sequence !== this._ruleTestSequence) return;
       this._ruleTestResult = result;
     } catch (error) {
@@ -11729,7 +11708,7 @@ const ruleEditorStyles = `
     color: var(--primary-color);
     --mdc-icon-size: 20px;
   }
-  .rule-preview small, .analysis-simulation small { margin-top: 3px; }
+  .rule-preview small { margin-top: 3px; }
   .rule-preview strong { font-weight: var(--ha-font-weight-bold, 700); }
   .rule-preview > div { min-width: 0; }
   .fields.rule-condition-fields { margin-top: 0; gap: 12px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -11743,18 +11722,13 @@ const ruleEditorStyles = `
     font-size: var(--ha-font-size-s, 12px);
   }
   .rule-condition-title { display: flex; align-items: center; gap: 4px; }
-  .analysis-simulation h4 {
-    margin: 0;
-    font-size: var(--ha-font-size-m, 14px);
-    font-weight: var(--ha-font-weight-medium, 500);
-  }
   .rule-condition-title ha-icon-button {
     color: var(--secondary-text-color);
     --mdc-icon-size: 19px;
   }
   #analysis-help { margin: 0 0 12px; }
   #analysis-help[hidden] { display: none; }
-  .analysis-grid, .analysis-simulation-row {
+  .analysis-grid {
     display: grid;
     gap: 12px;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -11778,16 +11752,6 @@ const ruleEditorStyles = `
   }
   .analysis-advanced-title small { margin: 0; margin-inline-start: auto; text-align: end; overflow-wrap: anywhere; }
   .analysis-advanced[expanded] .analysis-advanced-title small { display: none; }
-  .analysis-simulation { container-type: inline-size; }
-  .analysis-simulation-row {
-    grid-template-columns: minmax(0, 1fr) 156px auto;
-    align-items: center;
-  }
-  .analysis-simulation .rule-test-result:not(:empty) {
-    padding: 16px 0 0;
-    border-bottom: 0;
-  }
-
   .analysis-results {
     display: grid;
     gap: 8px;
@@ -11953,8 +11917,6 @@ const responsiveStyles = `
     .analysis-advanced-title small { grid-column: 2; margin: 0; text-align: start; }
   }
   @container (max-width: 495px) {
-    .analysis-simulation-row { grid-template-columns: minmax(0, 1fr) auto; }
-    .analysis-simulation-row > :first-child { grid-column: 1 / -1; }
     .analysis-grid { gap: 10px; }
     .analysis-measure > .analysis-metric, .analysis-settings > .analysis-step:has(+ .analysis-parts),
     .analysis-settings > .analysis-parts {
@@ -11971,7 +11933,6 @@ const responsiveStyles = `
     .fields.rule-condition-fields, .analysis-grid, .analysis-advanced .analysis-three {
       grid-template-columns: minmax(0, 1fr);
     }
-    .analysis-simulation-row { gap: 8px; }
   }
 
   @container (max-width: 440px) {

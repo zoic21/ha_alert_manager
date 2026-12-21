@@ -46,7 +46,6 @@ function analysisControls(rule, settings) {
     controls.direction = ["both","up","down"];
     controls.sensitivity = ["high","normal","low","custom"];
   }
-  controls.days = [1,7,30];
   return controls;
 }
 
@@ -78,11 +77,10 @@ export function hydrateAnalysis(panel, onPreviewChange) {
     };
   }
   for (const [name, values] of Object.entries(analysisControls(rule, settings))) {
-    const current = name === "days" ? rule._historyDays ?? 7 : name === "step" ? rule.evaluation_interval ?? 0 : settings[name] ?? values[0];
+    const current = name === "step" ? rule.evaluation_interval ?? 0 : settings[name] ?? values[0];
     const options = values.map((value) => ({
       value: String(value),
-      label: name === "days" ? t(value === 1 ? "one_day" : "more_days", { count: value })
-        : name === "window" && value === 86400 ? t("one_day")
+      label: name === "window" && value === 86400 ? t("one_day")
         : name === "step" && (!value || value === settings.window) ? t("aligned")
         : name === "window" || name === "step" ? panel._durationText(value)
         : name === "parts" ? value === 1 ? t("none") : t("part_count", { count: value })
@@ -91,10 +89,6 @@ export function hydrateAnalysis(panel, onPreviewChange) {
     panel._configureSelect(`rule-analysis-${name}`, options, String(current), (value) => {
       panel._captureRuleDraft();
       const draft = panel._editingRule;
-      if (name === "days") {
-        draft._historyDays = Number(value);
-        return;
-      }
       if (name === "step") draft.evaluation_interval = Number(value);
       else draft.analysis[name] = typeof values[0] === "number" ? Number(value) : value;
       if (name === "reference_mode" && value === "previous") draft.evaluation_interval = 0;
@@ -144,6 +138,7 @@ export function renderAnalysisFields({ rule, t, renderTextField, renderNumberFie
     label(`help_${config.metric}`), period && label("period_help"),
     slotted ? label("slot_help") : !period && label("anomaly_help"),
     !period && label("threshold_help"), !period && daily && label("slot_daily"),
+    label("simulate_help"),
   ].filter(Boolean).join(" ");
   const confirmation = numeric("confirmations", 1, 12, label(config.confirmations === 1 ? "check_unit" : "checks_unit"), "confirmation", "confirmations");
   const referencePeriods = config.sensitivity
@@ -183,17 +178,6 @@ export function renderAnalysisFields({ rule, t, renderTextField, renderNumberFie
       ${period ? comparison : select("reference_mode") + select("direction") + select("sensitivity") + referencePeriods + confirmation}
     </div>`;
   return { fields, advanced, help };
-}
-
-export function renderAnalysisSimulation({ t, testLoading, result }) {
-  return `<section class="rule-editor-section analysis-simulation">
-    <div class="analysis-simulation-row">
-      <div><h4>${esc(t("rules.analysis.simulation"))}</h4><small>${esc(t("rules.analysis.no_notifications"))}</small></div>
-      ${analysisSelect("days", t)}
-      <ha-button type="button" appearance="accent" variant="brand" data-action="test-rule" ${testLoading ? "disabled loading" : ""}><ha-icon slot="start" icon="mdi:play"></ha-icon>${esc(t("rules.analysis.simulate"))}</ha-button>
-    </div>
-    ${result}
-  </section>`;
 }
 
 export function analysisSummary(rule, t) {

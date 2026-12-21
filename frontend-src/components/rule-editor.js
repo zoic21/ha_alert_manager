@@ -1,5 +1,5 @@
 import { renderRulePreview } from "./rule-preview.js";
-import { analysisMargins, analysisSummary, analysisUnit, historySettings, hydrateAnalysis, renderAnalysisFields, renderAnalysisResult, renderAnalysisSimulation } from "./history-rule.js";
+import { analysisMargins, analysisSummary, analysisUnit, historySettings, hydrateAnalysis, renderAnalysisFields, renderAnalysisResult } from "./history-rule.js";
 import { durationFieldValue, hydrateDurationFields } from "./duration-field.js";
 import { TRANSITION_RULE_SOURCES, ATTRIBUTE_RULE_SOURCES, CUSTOM_RULE_EXCLUDED_ENTITY_IDS, MAX_DURATION_SECONDS, MDI_CLOSE, MDI_DOTS_VERTICAL, MDI_PLUS, RANGE_RULE_OPERATORS, TEXT_RULE_OPERATORS, VARIATION_RULE_OPERATORS, VARIATION_RULE_SOURCES } from "../utils/constants.js";
 import { integrationEntityId } from "../utils/integration-entities.js";
@@ -93,10 +93,7 @@ export function captureRuleDraftFromForm(form, currentRule = {}, selectorValues 
       : selectorEntityIds ?? currentRule.entity_ids ?? [];
     return {
       ...currentRule,
-      ...(isAnalysisSource(source) ? {
-        analysis: historySettings({ ...currentRule, source }, value),
-        _historyDays: Number(value("rule-analysis-days") ?? currentRule._historyDays ?? 7),
-      } : {}),
+      ...(isAnalysisSource(source) ? { analysis: historySettings({ ...currentRule, source }, value) } : {}),
       name: String(value("name") ?? currentRule.name ?? ""),
       entity_ids: Array.isArray(entityIds) ? [...entityIds] : [String(entityIds)],
       enabled: Boolean(currentRule.enabled ?? true),
@@ -406,12 +403,6 @@ export function updateRuleTestDisplay({ scroll = false } = {}) {
     }
     if (!scroll) return;
     const form = this.shadowRoot?.querySelector?.("#rule-form");
-    const simulation = result?.closest?.(".analysis-simulation");
-    if (simulation && form?.scrollTo) {
-      const top = form.scrollTop + simulation.getBoundingClientRect().top - form.getBoundingClientRect().top;
-      form.scrollTo({ top, behavior: "smooth" });
-      return;
-    }
     if (typeof form?.scrollTo === "function") {
       form.scrollTo({ top: 0, behavior: "smooth" });
     } else if (form) form.scrollTop = 0;
@@ -466,11 +457,18 @@ export function renderRuleEditor(context) {
       flappingAvailable = false,
     } = context;
     const yamlMode = mode === "yaml";
+    const historical = isAnalysisSource(rule.source);
+    const simulationHelp = historical ? esc(t("rules.analysis.simulate_help")) : "";
+    const editorAlert = mode === "visual" && editorError ? `<ha-alert class="rule-editor-error" alert-type="error" role="alert">${esc(editorError)}</ha-alert>` : "";
+    const testButton = mode === "visual" ? `<ha-button type="button" appearance="plain" data-action="test-rule" ${testLoading ? "disabled loading" : ""}
+      ${historical ? `title="${simulationHelp}" aria-description="${simulationHelp}"` : ""}>
+      <ha-icon slot="start" icon="mdi:${historical ? "play" : "flask-outline"}"></ha-icon>${esc(t(historical ? "rules.analysis.simulate" : "buttons.test"))}
+    </ha-button>` : "";
     const editorContent = yamlMode
       ? renderRuleYamlEditor({ yamlError, t })
       : renderRuleVisualEditor({
         rule, t, renderTextField, renderNumberField, flappingAvailable,
-        testResult, testLoading,
+        testResult,
         renderTestResult: context.renderTestResult,
         sequenceUnit: context.sequenceUnit, language: context.language,
         mobile: context.mobile, informationOpen: context.informationOpen,
@@ -487,7 +485,10 @@ export function renderRuleEditor(context) {
       <form id="rule-form" class="side-drawer-form rule-editor-form">
         ${editorContent}
       </form>
-        <div class="actions side-drawer-actions rule-editor-actions">${mode === "visual" && editorError ? `<ha-alert class="rule-editor-error" alert-type="error" role="alert">${esc(editorError)}</ha-alert>` : ""}${mode === "visual" && !isAnalysisSource(rule.source) ? `<ha-button type="button" appearance="plain" data-action="test-rule" ${testLoading ? "disabled loading" : ""}><ha-icon slot="start" icon="mdi:flask-outline"></ha-icon>${esc(t("buttons.test"))}</ha-button>` : ""}<span class="action-spacer"></span><ha-button appearance="accent" variant="brand" data-action="save-rule" ${busy ? "disabled" : ""}><ha-icon slot="start" icon="mdi:content-save"></ha-icon>${esc(t("buttons.save"))}</ha-button></div>
+        <div class="actions side-drawer-actions rule-editor-actions">${editorAlert}
+          ${testButton}<span class="action-spacer"></span>
+          <ha-button appearance="accent" variant="brand" data-action="save-rule" ${busy ? "disabled" : ""}><ha-icon slot="start" icon="mdi:content-save"></ha-icon>${esc(t("buttons.save"))}</ha-button>
+        </div>
     </ha-card>`;
     return renderSideDrawer({
       drawer,
@@ -536,12 +537,10 @@ function ruleIdentity(rule, t) {
 
 export function renderRuleVisualEditor(context) {
     const { rule, t, renderTextField, testResult, renderTestResult = () => "" } = context;
-    const historical = isAnalysisSource(rule.source);
-    const result = `<div class="rule-test-result" data-rule-test-result>${renderTestResult(testResult)}</div>`;
     const identity = ruleIdentity(rule, t);
     const expanded = !rule.name || !rule.entity_ids?.length || (context.informationOpen ?? !rule.id);
     return `
-        ${historical ? "" : result}
+        <div class="rule-test-result" data-rule-test-result>${renderTestResult(testResult)}</div>
         <ha-expansion-panel class="rule-information" data-rule-id="${esc(rule.id ?? "")}" ${expanded ? "expanded" : ""}>
           <div slot="header" class="rule-identity">
             <ha-icon icon="mdi:bell-outline" aria-hidden="true"></ha-icon>
@@ -553,8 +552,7 @@ export function renderRuleVisualEditor(context) {
             <div class="field full"><ha-selector id="rule-label-ids" label="${esc(t("rules.labels"))}" helper="${esc(t("rules.labels_help"))}"></ha-selector></div>
           </div>
         </ha-expansion-panel>
-        ${renderRuleConditionSection(context)}
-        ${historical ? renderAnalysisSimulation({ t, result, testLoading: context.testLoading }) : ""}`;
+        ${renderRuleConditionSection(context)}`;
 }
 
 // Two stored forms track different clocks. Group them only in the visual editor.
@@ -1014,9 +1012,7 @@ export async function testRule(form) {
     this._ruleTestLoading = true;
     this._updateRuleTestDisplay();
     try {
-      const result = isAnalysisSource(rule.source)
-        ? await this._api.testRule(rule, id, draft._historyDays ?? 7)
-        : await this._api.testRule(rule, id);
+      const result = await this._api.testRule(rule, id);
       if (sequence !== this._ruleTestSequence) return;
       this._ruleTestResult = result;
     } catch (error) {

@@ -16,8 +16,6 @@ export const responsiveStyles = `
     .analysis-advanced-title small { grid-column: 2; margin: 0; text-align: start; }
   }
   @container (max-width: 495px) {
-    .analysis-simulation-row { grid-template-columns: minmax(0, 1fr) auto; }
-    .analysis-simulation-row > :first-child { grid-column: 1 / -1; }
     .analysis-grid { gap: 10px; }
     .analysis-measure > .analysis-metric, .analysis-settings > .analysis-step:has(+ .analysis-parts),
     .analysis-settings > .analysis-parts {
@@ -34,7 +32,6 @@ export const responsiveStyles = `
     .fields.rule-condition-fields, .analysis-grid, .analysis-advanced .analysis-three {
       grid-template-columns: minmax(0, 1fr);
     }
-    .analysis-simulation-row { gap: 8px; }
   }
 
   @container (max-width: 440px) {
