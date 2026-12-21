@@ -45,6 +45,7 @@ _RULE_YAML_KEYS = {
     "attribute",
     "operator",
     "value",
+    "evaluation_interval",
     "duration",
     "message",
     "update_message_when_active",
@@ -221,6 +222,8 @@ def rule_to_yaml_data(
             "flapping_recovery": data.get("flapping_recovery"),
         }
     )
+    if source not in TRANSITION_SOURCES:
+        result["evaluation_interval"] = data.get("evaluation_interval", 0)
     if include_id:
         return {"id": data.get("id"), **result}
     return result

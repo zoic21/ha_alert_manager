@@ -35,6 +35,8 @@ const VALIDATION_ERROR_KEYS = new Map([
   ["Rule condition_template is required for Jinja-only rules", "jinja_required"],
   ["Rule condition_template is required for Variation rules", "variation_condition_required"],
   ["Duration must be an integer", "duration_integer"],
+  ["Invalid rule evaluation interval", "evaluation_interval_invalid"],
+  ["Transitions and sequences require event-driven evaluation", "evaluation_interval_event"],
   ["Duration must be between 0 and 31536000 seconds", "duration_range"],
   ["Numeric operators require one finite numeric value", "numeric_value_required"],
   ["Range operators require exactly two numeric bounds", "range_bounds_required"],

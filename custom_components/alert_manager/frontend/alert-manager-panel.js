@@ -614,6 +614,7 @@ const newRuleDefaults = () => ({
   operator: "equals",
   value: [""],
   duration: 900,
+  evaluation_interval: 0,
   auto_resolve: 1,
   message: "",
   update_message_when_active: false,
@@ -645,6 +646,10 @@ function normalizeRuleTarget(rule) {
   const attribute = Object.hasOwn(legacy, source) && !source.startsWith("attribute")
     ? null : rule.attribute;
   return { ...rule, source: legacy[source] ?? source, attribute };
+}
+
+function supportsEvaluationInterval(source) {
+  return !TRANSITION_RULE_SOURCES.has(source) && source !== "value_sequence";
 }
 
 const ruleToYaml = (rule) => {
@@ -692,6 +697,7 @@ const ruleToYaml = (rule) => {
   }
   lines.push(
     `duration: ${yamlValue(source === "value_sequence" ? 0 : rule.duration)}`,
+    ...(supportsEvaluationInterval(source) ? [`evaluation_interval: ${yamlValue(rule.evaluation_interval ?? 0)}`] : []),
     `message: ${yamlValue(rule.message)}`,
     `update_message_when_active: ${yamlValue(rule.update_message_when_active ?? false)}`,
     `condition_template: ${yamlValue(source === "value_sequence" ? null : rule.condition_template)}`,
@@ -877,6 +883,8 @@ const VALIDATION_ERROR_KEYS = new Map([
   ["Rule condition_template is required for Jinja-only rules", "jinja_required"],
   ["Rule condition_template is required for Variation rules", "variation_condition_required"],
   ["Duration must be an integer", "duration_integer"],
+  ["Invalid rule evaluation interval", "evaluation_interval_invalid"],
+  ["Transitions and sequences require event-driven evaluation", "evaluation_interval_event"],
   ["Duration must be between 0 and 31536000 seconds", "duration_range"],
   ["Numeric operators require one finite numeric value", "numeric_value_required"],
   ["Range operators require exactly two numeric bounds", "range_bounds_required"],
@@ -4873,6 +4881,7 @@ function captureRuleDraftFromForm(form, currentRule = {}, selectorValues = {}) {
       resolve_mode: value("resolve_mode") ?? currentRule.resolve_mode ?? "duration",
       resolve_condition: captureResolutionCondition(form, currentRule.resolve_condition),
       duration: Number(value("duration") ?? currentRule.duration ?? 900),
+      evaluation_interval: Number(value("evaluation_interval") ?? currentRule.evaluation_interval ?? 0),
       message: String(selectorValues.message || currentRule.message || ""),
       update_message_when_active: Boolean(
         form.querySelector?.("#rule-update-message-when-active")?.checked
@@ -4962,6 +4971,7 @@ function serializeRuleDraft(draft) {
       ...((TRANSITION_RULE_SOURCES.has(source) || source === "value_sequence") && draft.resolve_mode === "condition"
         ? { resolve_condition: { ...draft.resolve_condition } } : {}),
       duration: source === "value_sequence" ? 0 : Number(draft.duration),
+      evaluation_interval: supportsEvaluationInterval(source) ? Number(draft.evaluation_interval ?? 0) : 0,
       message: String(draft.message ?? "").trim() || null,
       update_message_when_active: Boolean(draft.update_message_when_active),
       condition_template: source === "value_sequence" ? null : String(draft.condition_template ?? "").trim() || null,
@@ -5278,6 +5288,7 @@ function renderRuleVisualEditor(context) {
           <div class="rule-section-heading"><div><h3>${esc(t("rules.editor_trigger"))}</h3><small>${esc(t("rules.editor_trigger_help"))}</small></div></div>
           <div class="fields">
             ${rule.source === "value_sequence" ? "" : renderNumberField("duration", t("rules.duration"), rule.duration, t("units.seconds"), 0, MAX_DURATION_SECONDS, { nameMode: "name" })}
+            ${supportsEvaluationInterval(rule.source) ? renderNumberField("evaluation_interval", t("rules.evaluation_interval"), rule.evaluation_interval ?? 0, t("units.seconds"), 0, MAX_DURATION_SECONDS, { nameMode: "name", help: t("rules.evaluation_interval_help") }) : ""}
             <div class="field full rule-message-field"><ha-selector id="rule-message-template" label="${esc(t("rules.message_optional"))}" helper="${esc(t("rules.message_help"))}"></ha-selector></div>
             <div class="field full"><div class="switch-field-row"><span class="field-label">${esc(t("rules.update_message_when_active"))}</span><ha-switch id="rule-update-message-when-active" name="update_message_when_active" aria-label="${esc(t("rules.update_message_when_active"))}" ${rule.update_message_when_active ? "checked" : ""}></ha-switch></div><small>${esc(t("rules.update_message_when_active_help"))}</small></div>
           </div>

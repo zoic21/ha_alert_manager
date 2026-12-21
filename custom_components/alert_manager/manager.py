@@ -129,6 +129,9 @@ class AlertManager(
         self._health = HealthSources(hass, self._health_changed)
         self._pack_entry_unsubscribers: dict[str, Callable[[], None]] = {}
         self._timers: dict[str, Callable[[], None]] = {}
+        self._rule_next_evaluation: dict[str, datetime] = {}
+        self._rule_recheck_timers: dict[str, Callable[[], None]] = {}
+        self._queued_rule_rechecks: dict[str, set[str]] = {}
         self._pack_recheck_timers: dict[tuple[str, str], Callable[[], None]] = {}
         if self.hass.state is CoreState.running:
             self._runtime_phase = RuntimePhase.RUNNING

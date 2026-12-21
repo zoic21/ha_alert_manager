@@ -814,6 +814,7 @@ class Rule:
     value: str | int | float | bool | list[str | int | float | bool]
     duration: int
     enabled: bool = True
+    evaluation_interval: int = field(default=0, kw_only=True)
     source: str = "state"
     attribute: str | None = None
     message: str | None = None
@@ -979,6 +980,16 @@ class Rule:
             or self.version < 2
         ):
             raise ValueError("Rule version must be an integer of at least 2")
+        if (
+            isinstance(self.evaluation_interval, bool)
+            or not isinstance(self.evaluation_interval, int)
+            or not 0 <= self.evaluation_interval <= MAX_DELAY
+        ):
+            raise ValueError("Invalid rule evaluation interval")
+        if self.evaluation_interval and self.source in TRANSITION_SOURCES:
+            raise ValueError(
+                "Transitions and sequences require event-driven evaluation"
+            )
         if not isinstance(self.duration, int) or isinstance(self.duration, bool):
             raise ValueError("Duration must be an integer")
         if self.duration < 0 or self.duration > 31_536_000:

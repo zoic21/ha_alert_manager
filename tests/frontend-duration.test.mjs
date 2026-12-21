@@ -86,6 +86,36 @@ test("rule form converts native duration objects and retains inherited flapping 
   assert.equal(captureRuleDraftFromForm(form, result).flapping_window, null);
 });
 
+test("rule evaluation interval uses the duration selector independently of the trigger delay", async () => {
+  const { normalizeRuleDraft, renderRuleVisualEditor, serializeRuleDraft } = await import("../frontend-src/components/rule-editor.js");
+  const { ruleToYaml } = await import("../frontend-src/utils/formatting.js");
+  const draft = normalizeRuleDraft({ source: "jinja", duration: 2700 });
+  const render = (rule) => renderRuleVisualEditor({
+    rule, t: (key) => key, renderTextField: () => "",
+    renderNumberField: (id, label, value, unit, min, max, options) => renderDurationField(id, label, value, min, max, options),
+  });
+  assert.match(render(draft), /data-field="evaluation_interval" data-duration-value="0"/);
+  assert.match(render(draft), /rules.evaluation_interval_help/);
+  const field = durationField(0);
+  setup([field]);
+  change(field, { minutes: 10 });
+  const form = { querySelector: (selector) => selector === '[data-field="evaluation_interval"]' ? field : null };
+  const edited = captureRuleDraftFromForm(form, draft);
+  const payload = serializeRuleDraft(edited);
+  assert.equal(payload.evaluation_interval, 600);
+  assert.equal(payload.duration, 2700);
+  assert.match(ruleToYaml(payload), /evaluation_interval: 600/);
+  assert.match(render(normalizeRuleDraft(payload)), /data-field="evaluation_interval" data-duration-value="600"/);
+  change(field, { seconds: 0 });
+  assert.equal(serializeRuleDraft(captureRuleDraftFromForm(form, edited)).evaluation_interval, 0);
+  for (const source of ["value_transition", "value_sequence"]) {
+    const switched = { ...edited, source };
+    assert.doesNotMatch(render(switched), /evaluation_interval/);
+    assert.equal(serializeRuleDraft(switched).evaluation_interval, 0);
+    assert.doesNotMatch(ruleToYaml(switched), /evaluation_interval/);
+  }
+});
+
 test("pack duration and sparse overrides retain seconds while clearing restores inheritance", () => {
   const delay = durationField(900, false);
   const window = durationField(7200);
