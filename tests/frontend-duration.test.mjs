@@ -218,11 +218,14 @@ test("transition duration is hydrated after each partial resolution-mode refresh
     for (const mode of ["state", "duration", "state", "duration"]) {
       panel._editingRule.resolve_mode = mode;
       refreshRuleConditionSection.call(panel);
+      const delay = fields.at(-1);
+      assert.equal(durationFieldValue(delay), 900);
+      assert.equal(delay.hass, panel._hass);
       if (mode === "state") {
-        assert.equal(fields.length, 0);
+        assert.equal(fields.length, 1);
         continue;
       }
-      assert.equal(fields.length, 1);
+      assert.equal(fields.length, 2);
       const field = fields[0];
       assert.deepEqual(field.selector, { duration: { enable_day: false, enable_millisecond: false, enable_second: true } });
       assert.equal(field.hass, panel._hass);

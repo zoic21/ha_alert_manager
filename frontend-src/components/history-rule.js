@@ -124,41 +124,43 @@ export function renderAnalysisFields({ rule, t, renderTextField, renderNumberFie
     slotted ? label("slot_help") : !period && label("anomaly_help"),
     slotted && period && label("slot_threshold"), daily && label("slot_daily"),
   ].filter(Boolean).join(" ");
-  const advanced = config.sensitivity === "custom" ? `
+  const confirmation = numeric("confirmations", 1, 12, label(config.confirmations === 1 ? "check_unit" : "checks_unit"), "confirmation", "confirmations");
+  const referencePeriods = config.sensitivity
+    ? numeric("reference_periods", 7, 90, label(reference), "reference", slotted || daily ? "reference_days" : "reference_periods")
+    : "";
+  const custom = config.sensitivity === "custom";
+  const advanced = period || custom || !daily ? `
     <ha-expansion-panel class="analysis-advanced" ${expanded ? "expanded" : ""}>
       <div slot="header" class="analysis-advanced-title">
         <ha-icon icon="mdi:tune-variant" aria-hidden="true"></ha-icon>
         <span>${esc(label("advanced"))}</span>
-        <small data-analysis-margins>${esc(analysisMargins(config, unit, t))}</small>
+        ${custom ? `<small data-analysis-margins>${esc(analysisMargins(config, unit, t))}</small>` : ""}
       </div>
-      <div class="analysis-grid analysis-three">
+      ${period || !daily ? `<div class="analysis-grid analysis-settings">
+        ${period ? select("step") + confirmation : ""}
+        ${config.parts !== undefined ? select("parts") : ""}
+        ${daily ? "" : select("reference_mode")}
+        ${period && slotted ? referencePeriods + select("sensitivity") : ""}
+      </div>` : ""}
+      ${custom ? `<div class="analysis-grid analysis-three">
         ${numeric("min_percent", 0, 10000, "%")}
         ${numeric("min_absolute", 0, 1e12, analysisUnit(config, unit))}
         ${numeric("deviations", 0, 20, "")}
       </div>
-      <small>${esc(label("advanced_help"))}</small>
+      <small>${esc(label("advanced_help"))}</small>` : ""}
     </ha-expansion-panel>` : "";
-  return `<div class="analysis-heading">
-      <h4>${esc(label(config.sensitivity ? "measure_heading" : "metric"))}</h4>
-      <ha-icon-button data-analysis-help aria-label="${esc(label("help"))}" title="${esc(label("help"))}" aria-expanded="false" aria-controls="analysis-help">
-        <ha-icon icon="mdi:help-circle-outline"></ha-icon>
-      </ha-icon-button>
-    </div>
-    <small id="analysis-help" hidden>${esc(info)}</small>
-    <div class="analysis-grid analysis-measure${!period && daily && config.target_state === undefined ? " analysis-three" : ""}">
+  const help = `<ha-icon-button data-analysis-help aria-label="${esc(label("help"))}" title="${esc(label("help"))}" aria-expanded="false" aria-controls="analysis-help">
+    <ha-icon icon="mdi:help-circle-outline"></ha-icon>
+  </ha-icon-button>`;
+  const fields = `<small id="analysis-help" hidden>${esc(info)}</small>
+    <div class="analysis-grid analysis-measure">
       ${select("metric")}${select("window")}
-      ${config.sensitivity ? numeric("reference_periods", 7, 90, label(reference), "reference", slotted || daily ? "reference_days" : "reference_periods") : select("step")}
-      ${!daily ? select("reference_mode") : ""}
       ${config.target_state !== undefined ? renderTextField("rule-analysis-target_state", label("target_state"), config.target_state, true, "name", "analysis-target", true) : ""}
-      ${period && slotted ? select("step") : ""}
-      ${config.parts !== undefined ? select("parts") : ""}
     </div>
-    <div class="analysis-heading"><h4>${esc(t("rules.editor_trigger"))}</h4></div>
-    <div class="analysis-grid analysis-detection${period ? "" : " analysis-three"}">
-      ${period ? comparison : select("direction")}
-      ${numeric("confirmations", 1, 12, label(config.confirmations === 1 ? "check_unit" : "checks_unit"), "confirmation", "confirmations")}
-      ${config.sensitivity ? select("sensitivity") : ""}
-    </div>${advanced}`;
+    <div class="analysis-grid analysis-detection">
+      ${period ? comparison : select("direction") + select("sensitivity") + referencePeriods + confirmation}
+    </div>`;
+  return { fields, advanced, help };
 }
 
 export function renderAnalysisSimulation({ t, testLoading, result }) {

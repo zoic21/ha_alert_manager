@@ -8,9 +8,13 @@ Custom rules monitor situations specific to your installation: a fridge drawing 
 
 Choose a name, select the entities, choose an operation and configure its comparison or condition. Set a trigger delay when brief anomalies should be ignored. An optional Jinja message explains the problem when the alert activates.
 
-Use the menu next to **Condition** to change the rule type. The sentence below it updates as you edit the draft. It describes the trigger without querying Home Assistant or evaluating templates.
+Select the rule type next to **Condition**. The eight choices are grouped by purpose in a desktop menu or a bottom sheet on mobile. The check mark shows the current choice. The sentence below the fields updates as you edit the draft, without querying Home Assistant or evaluating templates.
 
-For period analysis and unusual behavior, choose the measurement and reference first, then configure the trigger. Select **Custom** sensitivity to edit the minimum gaps and spread multiplier under **Advanced settings**. The collapsed row keeps all three values visible. Choose a history range and select **Simulate** to see results directly below the controls. The range is only used for the simulation.
+For example, **Current value** can alert when a fridge stays above 9.5 °C for 40 uninterrupted minutes. **Period analysis** can alert when its average exceeds 9.5 °C over an hour, even if it cooled down briefly. **Unusual behavior** compares a measurement with its history.
+
+Expand the rule name to edit its name, entities or labels. **Advanced settings** holds optional fields such as the attribute, additional Jinja condition and minimum evaluation interval. Historical rules keep their message under **Message and options**. Changes to the switch in the editor take effect when you save.
+
+For period analysis and unusual behavior, choose the measurement and window first. Expand **Advanced settings** to adjust the check interval and confirmations for period analysis or to select a matching time slot when available. Select **Custom** sensitivity to edit the minimum gaps and spread multiplier under **Advanced settings**. The collapsed row keeps all three values visible. Choose a history range and select **Simulate** to see results directly below the controls. The range is only used for the simulation.
 
 Each selected entity is evaluated independently and has its own alert. A configuration supports up to **500 rules**, with **50 entities per rule**. Rules can be enabled, disabled, duplicated and edited without writing an automation.
 
@@ -24,7 +28,7 @@ each finding to remove or replace the label in the rule editor.
 
 ## Limit repeated evaluations
 
-Use **Minimum evaluation interval** beside the trigger delay for expensive conditions
+Use **Minimum evaluation interval** under **Advanced settings** for expensive conditions
 or frequently updated sensors. Zero (the default) keeps the usual event-driven
 behavior. In YAML, both settings are in whole seconds.
 
@@ -70,7 +74,7 @@ attribute comparisons omit the unit.
 
 | Operation | YAML source | Use it to |
 | --- | --- | --- |
-| Value | `value` | Compare the state or an attribute with an expected value, threshold or range, or check that this specific value has stopped changing. |
+| Current value | `value` | Compare the state or an attribute with an expected value, threshold or range, or check that this specific value has stopped changing. |
 | Period analysis | `period` | Compare an aggregate over a completed window with a threshold or range. |
 | Unusual behavior | `anomaly` | Detect sustained deviations from earlier measurements. |
 | Variation | `value_variation` | Measure a numeric change from a baseline recorded when a Jinja condition becomes true. |
@@ -81,7 +85,7 @@ attribute comparisons omit the unit.
 
 Value comparisons include equality, inequality, contains/not contains, above/below and between/outside a range. Text comparisons can use several values. Inactivity can concern the whole entity or only the selected state/attribute: choose the operation that matches the behavior you need to observe.
 
-For Value, Variation, Transition and Sequence, an omitted or empty `attribute` targets the state; a populated `attribute` targets that attribute. Missing attributes never fall back to the state. Nested paths are supported; wildcard paths such as `data.*.key` are limited to regular comparisons.
+For Current value, Variation, Transition and Sequence, an omitted or empty `attribute` targets the state; a populated `attribute` targets that attribute. Missing attributes never fall back to the state. Nested paths are supported; wildcard paths such as `data.*.key` are limited to regular comparisons.
 
 ### Delays, conditions and messages
 

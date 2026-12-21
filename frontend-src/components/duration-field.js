@@ -80,7 +80,7 @@ export function reportFormValidity(form, { includeDrawer = true } = {}) {
     if (typeof field.reportValidity === "function") {
       const fieldValid = field.reportValidity();
       if (!fieldValid) {
-        const panel = field.closest?.(".analysis-advanced");
+        const panel = field.closest?.(".analysis-advanced") ?? field.closest?.(".rule-information, .rule-options");
         if (panel && !panel.expanded) {
           panel.expanded = true;
           panel.updateComplete?.then(() => field.focus?.());

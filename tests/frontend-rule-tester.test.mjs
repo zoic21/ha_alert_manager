@@ -647,3 +647,20 @@ test("history help toggles without touching the draft or stacking listeners", ()
   assert.equal(button["aria-expanded"], "false");
   assert.deepEqual(panel._editingRule, before);
 });
+
+test("the compact editor keeps history controls and all picker descriptions translated", () => {
+  for (const language of ["fr", "en"]) {
+    const panel = historyPanel(language, "period", {
+      metric: "change", window: 7200, parts: 4, confirmations: 10,
+    });
+    panel._editingRule.evaluation_interval = 600;
+    const before = serializeRuleDraft(panel._editingRule);
+    const html = panel._renderRuleEditor();
+    assert.doesNotMatch(html, /rules\.(picker|enabled|message_settings|source_)|undefined|NaN/);
+    const [main, advanced] = html.split('<ha-expansion-panel class="analysis-advanced"');
+    assert.match(main, /rule-analysis-metric[\s\S]*rule-analysis-window[\s\S]*rule-operator[\s\S]*data-rule-preview/);
+    assert.doesNotMatch(main, /rule-analysis-(step|parts|confirmations)/);
+    assert.match(advanced, /rule-analysis-step[\s\S]*rule-analysis-confirmations[\s\S]*rule-analysis-parts/);
+    assert.deepEqual(serializeRuleDraft(panel._editingRule), before);
+  }
+});
