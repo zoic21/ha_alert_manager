@@ -1,7 +1,7 @@
 import { RANGE_RULE_OPERATORS, TEXT_RULE_OPERATORS, TRANSITION_RULE_SOURCES, VARIATION_RULE_SOURCES } from "../utils/constants.js";
 import { comparisonFreeRule, durationText, isAnalysisSource } from "../utils/formatting.js";
 import { esc } from "../utils/escaping.js";
-import { historySettings, analysisUnit, referenceLimits } from "./history-rule.js";
+import { historySettings, analysisUnit, isDailyAnalysis, referenceLimits } from "./history-rule.js";
 
 // Describe the draft only. The rule tester remains the sole source of evaluation results.
 function previewComparison(rule, subject, unit, tr, format) {
@@ -27,7 +27,8 @@ function previewComparison(rule, subject, unit, tr, format) {
 
 function historyPreview(rule, unit, tr, duration, format) {
   const config = historySettings(rule);
-  const daily = config.window === 86400 && (!rule.evaluation_interval || rule.evaluation_interval === 86400);
+  const step = rule.evaluation_interval || config.window;
+  const daily = isDailyAnalysis(config, step);
   const mode = config.reference_mode;
   const limits = referenceLimits(mode);
   const state = String(config.target_state ?? "").trim();
@@ -47,19 +48,21 @@ function historyPreview(rule, unit, tr, duration, format) {
   if (config.parts > 1) {
     details.push(tr("parts", { count: config.parts, duration: duration(config.window / config.parts) }));
   }
+  // The first detection already counts. Calendar days can span 23 or 25 hours.
+  const confirmation = daily ? tr(count === 1 ? "first_day" : "consecutive_days", { count })
+    : count === 1 ? tr("once") : tr("checks", { count, delay: duration((count - 1) * step) });
   const schedule = [];
   if (lookback) {
     const key = mode ? (daily ? `${mode}_daily` : mode) : daily ? "days" : "periods";
     schedule.push(tr(key, { count: lookback }));
   }
-  const step = rule.evaluation_interval;
-  schedule.push(daily ? tr("midnight") : step && step < config.window
+  schedule.push(daily ? tr("midnight") : step < config.window
     ? tr("rolling", { duration: duration(step) }) : tr("settle"));
   return [
     config.direction && hasThreshold
       ? tr(`also_${config.direction}`, { condition }) : condition,
-    tr(count === 1 ? "once" : daily ? "consecutive_days" : "checks", { count }),
-    [...details, schedule.join(" ")],
+    "",
+    [...details, { emphasis: confirmation }, schedule.join(" ")],
   ];
 }
 
@@ -107,6 +110,9 @@ export function renderRulePreview(rule, t, unit = "", language) {
   const [condition, timing, details] = isAnalysisSource(rule.source)
     ? historyPreview(rule, unit, tr, duration, format) : standardPreview(rule, unit, tr, duration, format);
   if (!condition) return esc(tr("incomplete"));
-  const lines = details.map((detail) => `<small>${esc(detail)}</small>`).join("");
+  const lines = details.map((detail) => {
+    const content = typeof detail === "string" ? esc(detail) : `<strong>${esc(detail.emphasis)}</strong>`;
+    return `<small>${content}</small>`;
+  }).join("");
   return `<div>${esc(condition)}${timing ? ` <strong>${esc(timing)}</strong>` : ""}.</div>${lines}`;
 }

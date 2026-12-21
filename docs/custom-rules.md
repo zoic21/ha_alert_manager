@@ -99,11 +99,11 @@ A Jinja rendering error is indeterminate, **not a recovery**: it preserves exist
 
 ### Period analysis and unusual behavior
 
-Select an entity, choose **Period analysis** or **Unusual behavior**, then choose the measurement and window. The editor suggests the mean when all selected sensors have `state_class: measurement`. Otherwise it starts with meter consumption. Switching between the two historical modes keeps the measurement and window. Each entity has its own history. No extra helper or automation is required. The optional message can use `{{ value }}` for the computed measurement. These operations use recorded states or statistics, so they omit attribute selection and Jinja conditions. Use **Consecutive checks** (1–12) for confirmation.
+Select an entity, choose **Period analysis** or **Unusual behavior**, then choose the measurement and window. The editor suggests the mean when all selected sensors have `state_class: measurement`. Otherwise it starts with **Meter total**. Switching between the two historical modes keeps the measurement and window. Each entity has its own history. No extra helper or automation is required. The optional message can use `{{ value }}` for the computed measurement. These operations use recorded states or statistics, so they omit attribute selection and Jinja conditions. Use **Consecutive checks** (1–12) for confirmation.
 
 | Measurement | Data required from Home Assistant Recorder |
 | --- | --- |
-| Consumption (`change`) | Change in a cumulative statistic with a sum, in the meter's unit. Uses Recorder's handling of meter resets. A previous bucket is required to avoid attributing a gap to a single reading. |
+| Meter total (`change`) | Change in a cumulative statistic with a sum, in the meter's unit. Uses Recorder's handling of meter resets. A previous bucket is required to avoid attributing a gap to a single reading. |
 | Average, minimum, maximum (`mean`, `min`, `max`) | Measurement statistics covering the whole window. The average uses equal-length statistic buckets. |
 | Change from start to finish (`delta`) | Last numeric state minus the state at the start, including any reset. |
 | Sum of values (`sum`) | Sum of new numeric states. Repeated identical reports cannot be counted separately. |
@@ -111,7 +111,12 @@ Select an entity, choose **Period analysis** or **Unusual behavior**, then choos
 
 Choose a window from 5 minutes to 24 hours. Checks run five minutes after a window closes to allow for Recorder processing. Daily checks use local midnight including daylight saving changes. Other checks align to UTC clock boundaries. Whole-hour windows use hourly statistics when the interval and subdivisions allow it. Finer checks require five-minute statistics, which may have shorter retention. Raw metrics need the `recorder.get_history` action. Statistic metrics need `recorder.get_statistics`.
 
-**Period analysis** compares the measurement against a number or range. Choose a shorter calculation interval to use overlapping windows. A zero interval or an interval equal to the window uses consecutive whole windows. The editor shows these as **End of period**. For a five-minute window the interval and subdivision controls are hidden as there is only one possible setting. For a meter, **Consumption distribution** shows the duration of each interval and requires positive consumption in every interval. For example, four intervals over two hours each last 30 minutes. The following example detects more than 6 litres in two hours on a meter in m³, with consumption in all four half-hours. A single large draw would fail that distribution check.
+For both rule types, open **Advanced settings → When to alert?** and choose from 1 to 12 consecutive detections. In YAML this is `analysis.confirmations`. A check that does not match breaks the sequence. For unusual behavior, all detections must also be on the same side of the usual range.
+
+- The first detection counts. With ten detections and checks every ten minutes, the alert can open 90 minutes after the first detection. The five-minute Recorder delay applies to every check and does not add another five minutes between detections.
+- For a full calendar day, select the first day or a number of consecutive days. A rolling 24-hour window checked more often uses detections at the chosen frequency.
+
+**Period analysis** compares the measurement against a number or range. Choose a shorter calculation interval to use overlapping windows. A zero interval or an interval equal to the window uses consecutive whole windows. The editor shows these as **End of period**. For a five-minute window the interval and subdivision controls are hidden as there is only one possible setting. For a meter, **Total distribution** shows the duration of each interval and requires positive consumption in every interval. For example, four intervals over two hours each last 30 minutes. The following example detects more than 6 litres in two hours on a meter in m³, with consumption in all four half-hours. A single large draw would fail that distribution check.
 
 ```yaml
 name: Sustained water use
@@ -143,7 +148,7 @@ analysis:
   confirmations: 2
 ```
 
-The blue summary shows consumption thresholds below 1 m³ in litres. For example, a threshold of `0.0059` m³ appears as **5.9 L**. Both bounds of a range use the same unit. The input, YAML, simulation and evaluation keep the meter’s original unit.
+The blue summary shows meter total thresholds below 1 m³ in litres. For example, a threshold of `0.0059` m³ appears as **5.9 L**. Both bounds of a range use the same unit. The input, YAML, simulation and evaluation keep the meter’s original unit.
 
 **Simulate** replays the last seven days using the unsaved settings. This covers a full week independently of the measurement window and reference period. A rule comparing the same hours over 14 days still uses 14 earlier days for each check. It starts with no open alert, uses earlier measurements for reference and confirmation, and only looks backwards at each step. An incident already under way can appear at the first qualifying check. Expand each entity to see coverage, the latest reading and the 100 most recent episodes, including trigger values, expected ranges and recovery times. The total includes all episodes. The preview leaves live alerts, timers, storage and notifications untouched. Its range is never saved with the rule.
 

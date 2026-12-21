@@ -4,6 +4,7 @@ import { comparisonFreeRule, durationText, supportsEvaluationInterval } from "..
 const historyWindows = [300,600,900,1800,3600,7200,10800,14400,21600,28800,43200,86400];
 const historyMetrics = ["change","delta","sum","mean","min","max","duration","count"];
 
+const historyConfirmations = Array.from({ length: 12 }, (_, i) => i + 1);
 const referenceModes = ["previous", "time_slot", "day_type", "same_weekday"];
 
 function referenceLabel(mode, daily) {
@@ -46,8 +47,17 @@ export function historySettings(rule, read = () => undefined) {
   return config;
 }
 
+export function isDailyAnalysis(settings, interval) {
+  return settings.window === 86400 && (!interval || interval === settings.window);
+}
+
+function confirmationLabel(count, daily) {
+  if (daily) return count === 1 ? "first_day" : "after_days";
+  return count === 1 ? "first_detection" : "after_detections";
+}
+
 function analysisControls(rule, settings) {
-  const controls = { metric: historyMetrics, window: historyWindows };
+  const controls = { metric: historyMetrics, window: historyWindows, confirmations: historyConfirmations };
   if (supportsEvaluationInterval(rule.source, settings)) {
     // A stored interval equal to the window also means "end of period".
     const aligned = rule.evaluation_interval === settings.window ? settings.window : 0;
@@ -73,6 +83,7 @@ export function hydrateAnalysis(panel, onPreviewChange) {
   };
   const rule = panel._editingRule;
   const settings = historySettings(rule);
+  const daily = isDailyAnalysis(settings, rule.evaluation_interval);
   const t = (id, args) => panel._t(`rules.analysis.${id}`, args);
   const threshold = panel.shadowRoot?.querySelector?.("#rule-analysis-threshold");
   if (threshold) {
@@ -99,6 +110,7 @@ export function hydrateAnalysis(panel, onPreviewChange) {
         : name === "step" && (!value || value === settings.window) ? t("aligned")
         : name === "window" || name === "step" ? panel._durationText(value)
         : name === "reference_mode" ? t(referenceLabel(value, settings.window === 86400))
+        : name === "confirmations" ? t(confirmationLabel(value, daily), { count: value })
         : name === "parts" ? value === 1 ? t("none") : t("part_count", { count: value, duration: panel._durationText(settings.window / value) })
         : t(value),
     }));
@@ -122,9 +134,10 @@ export function hydrateAnalysis(panel, onPreviewChange) {
         delete draft.analysis.parts;
       }
       panel._ruleDirty = true;
-      if (["window", "metric", "reference_mode", "sensitivity"].includes(name)) {
+      const dailyChanged = name === "step" && daily !== isDailyAnalysis(settings, draft.evaluation_interval);
+      if (dailyChanged || ["window", "metric", "reference_mode", "sensitivity"].includes(name)) {
         draft.analysis = historySettings(draft);
-        panel._refreshRuleConditionSection({ openAdvanced: name === "sensitivity" && value === "custom" });
+        panel._refreshRuleConditionSection({ openAdvanced: dailyChanged || (name === "sensitivity" && value === "custom") });
       } else onPreviewChange?.();
     });
   }
@@ -164,14 +177,12 @@ export function renderAnalysisFields({ rule, t, renderTextField, renderNumberFie
     !period && label(config.reference_mode ? `${config.reference_mode}_help` : "anomaly_help"),
     config.reference_mode && !daily && label("slot_help"),
     !period && label("threshold_help"),
-    label("simulate_help"),
+    label("confirmations_help"), label("simulate_help"),
   ].filter(Boolean).join(" ");
-  const confirmation = numeric("confirmations", 1, 12, "");
   const referencePeriods = config.sensitivity
     ? numeric("reference_periods", limits.min, limits.max, label(`${unitName}_unit`), "reference", `reference_${unitName}s`)
     : "";
   const custom = config.sensitivity === "custom";
-  const settings = select("step") + (period ? confirmation : "") + select("parts");
   const advanced = `
     <ha-expansion-panel class="analysis-advanced" ${expanded ? "expanded" : ""}>
       <div slot="header" class="analysis-advanced-title">
@@ -179,7 +190,9 @@ export function renderAnalysisFields({ rule, t, renderTextField, renderNumberFie
         <span>${esc(label("advanced"))}</span>
         ${custom ? `<small data-analysis-margins>${esc(analysisMargins(config, unit, t))}</small>` : ""}
       </div>
-      ${settings ? `<div class="analysis-grid analysis-settings">${settings}</div>` : ""}
+      <div class="analysis-grid analysis-settings">
+        ${select("step")}${select("confirmations")}${select("parts")}
+      </div>
       ${period ? "" : `<div class="switch-field-row">
         <span class="field-label">${esc(label("require_threshold"))}</span>
         <ha-switch id="rule-analysis-threshold" aria-label="${esc(label("require_threshold"))}" ${comparison ? "checked" : ""}></ha-switch>
@@ -201,7 +214,7 @@ export function renderAnalysisFields({ rule, t, renderTextField, renderNumberFie
       ${config.target_state !== undefined ? renderTextField("rule-analysis-target_state", label("target_state"), config.target_state, true, "name", "analysis-target", true) : ""}
     </div>
     <div class="analysis-grid analysis-detection">
-      ${period ? comparison : select("reference_mode") + select("direction") + select("sensitivity") + referencePeriods + confirmation}
+      ${period ? comparison : select("reference_mode") + select("direction") + select("sensitivity") + referencePeriods}
     </div>`;
   return { fields, advanced, help };
 }

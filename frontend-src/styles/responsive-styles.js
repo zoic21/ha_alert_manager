@@ -8,6 +8,7 @@ export const responsiveStyles = `
     }
   }
   @container (max-width: 530px) {
+    .analysis-settings > .field { grid-column: 1 / -1; }
     .analysis-advanced-title {
       display: grid;
       grid-template-columns: auto minmax(0, 1fr);
@@ -20,10 +21,7 @@ export const responsiveStyles = `
   }
   @container (max-width: 495px) {
     .analysis-grid { gap: 10px; }
-    .analysis-measure > .analysis-metric, .analysis-settings > .analysis-step:has(+ .analysis-parts),
-    .analysis-settings > .analysis-parts {
-      grid-column: 1 / -1;
-    }
+    .analysis-measure > .analysis-metric { grid-column: 1 / -1; }
     .analysis-measure > .analysis-window:last-child { grid-column: 1 / -1; }
     .analysis-measure > .analysis-target:last-child { grid-column: auto; }
     .rule-editor-form .rule-editor-section, .rule-information { padding-inline: 16px; }
