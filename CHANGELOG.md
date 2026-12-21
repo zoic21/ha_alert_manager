@@ -5,6 +5,41 @@ Development, beta and release-candidate entries summarize user-facing changes. I
 implementation details, cosmetic adjustments, temporary experiments and changes reverted
 before a stable release are intentionally omitted.
 
+## 2.14.0 — December 21, 2026
+
+### English
+
+- **Catch low batteries on more devices.** Alert Manager now understands a
+  simple low battery warning. If the same device also reports a usable
+  percentage, that reading takes priority to avoid duplicate alerts.
+- **Choose which batteries to monitor.** You can now exclude rechargeable
+  devices and home batteries separately. Both options are off by default.
+- **Spot integration failures.** The new **Integration errors** pack sends
+  one alert per affected entry. You can set how long to wait before an alert.
+  Repeated setup attempts keep the original timer running.
+
+**To update**, install 2.14.0 in HACS, restart Home Assistant and refresh
+your browser or reopen the Companion App. The new pack is off by default.
+Enable it under **Configuration → Automatic monitoring → Integration errors**.
+
+### Français
+
+- **Repérez davantage de batteries faibles.** Alert Manager prend désormais
+  en charge les appareils qui signalent simplement une batterie faible.
+  Si le même appareil fournit aussi un pourcentage exploitable, cette mesure
+  est prioritaire pour éviter les doublons.
+- **Choisissez les batteries à surveiller.** Vous pouvez exclure séparément
+  les appareils rechargeables et les batteries domestiques. Ces deux options
+  sont désactivées par défaut.
+- **Détectez les intégrations en erreur.** Le nouveau pack signale une seule
+  alerte par entrée concernée. Vous pouvez régler le délai avant l’alerte.
+  Les tentatives de chargement répétées ne remettent pas le compteur à zéro.
+
+**Pour mettre à jour**, installez la version 2.14.0 dans HACS, redémarrez
+Home Assistant et actualisez le navigateur ou rouvrez l’application Companion.
+Le nouveau pack est désactivé par défaut. Pour l’activer, ouvrez
+**Configuration → Surveillance automatique → Intégrations en erreur**.
+
 ## 2.14.0-beta.1 — December 20, 2026
 
 ### English · First beta of Alert Manager 2.14
