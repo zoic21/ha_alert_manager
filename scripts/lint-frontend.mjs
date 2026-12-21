@@ -22,6 +22,7 @@ const filenames = [
   "components/configuration-yaml.js",
   "components/notification-profiles.js",
   "components/history-rule.js",
+  "components/rule-preview.js",
   "components/rule-editor.js",
   "styles/base-styles.js",
   "styles/table-styles.js",

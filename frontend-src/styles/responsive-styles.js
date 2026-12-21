@@ -1,4 +1,43 @@
 export const responsiveStyles = `
+  @container (max-width: 548px) {
+    .analysis-measure.analysis-three, .analysis-advanced .analysis-three {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .analysis-measure.analysis-three > .analysis-metric, .analysis-advanced .analysis-three > .field:last-child:nth-child(odd) {
+      grid-column: 1 / -1;
+    }
+  }
+  @container (max-width: 530px) {
+    .analysis-detection.analysis-three { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .analysis-detection.analysis-three > .field:last-child:nth-child(odd) { grid-column: 1 / -1; }
+    .analysis-advanced-title {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr);
+      gap: 2px 8px;
+    }
+    .analysis-advanced-title small { grid-column: 2; margin: 0; text-align: start; }
+  }
+  @container (max-width: 495px) {
+    .analysis-simulation-row { grid-template-columns: minmax(0, 1fr) auto; }
+    .analysis-simulation-row > :first-child { grid-column: 1 / -1; }
+    .analysis-grid { gap: 10px; }
+    .analysis-measure:not(.analysis-three) > :is(.analysis-metric,.analysis-reference_mode,.analysis-parts,.analysis-target),
+    .analysis-measure:has(#rule-analysis-reference_periods) .analysis-step,
+    .analysis-detection .analysis-sensitivity, .analysis-detection:has(#rule-operator) > .field:has(#rule-analysis-confirmations) {
+      grid-column: 1 / -1;
+    }
+    .analysis-measure:not(.analysis-three) > .field:nth-child(3) { grid-column: auto; }
+    .analysis-detection:has(.full) > .analysis-sensitivity:last-child { grid-column: 1 / -1; }
+    .rule-preview { padding: 11px 12px; gap: 10px; }
+    .rule-condition-heading ha-button { max-width: 100%; }
+  }
+  @container (max-width: 350px) {
+    .analysis-grid, .analysis-measure.analysis-three, .analysis-detection.analysis-three, .analysis-advanced .analysis-three {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .analysis-simulation-row { gap: 8px; }
+  }
+
   @container (max-width: 440px) {
     .sequence-comparison, .sequence-timing, .sequence-duration-bounds {
       grid-template-columns: minmax(0, 1fr);

@@ -226,6 +226,99 @@ export const ruleEditorStyles = `
     width: 100%;
     margin: 0 0 4px;
   }
+  .rule-section-heading.rule-condition-heading {
+    align-items: center;
+    flex-flow: row wrap;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+  .rule-condition-heading h3 { font-size: var(--ha-font-size-xl, 20px); }
+  .rule-condition-heading ha-dropdown { max-width: 100%; }
+  .rule-condition-heading ha-button::part(label) { white-space: normal; }
+  .rule-preview {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 12px 14px;
+    border-radius: var(--ha-border-radius-lg, 12px);
+    background-color: var(--ha-color-fill-primary-quiet-resting, color-mix(in srgb, var(--primary-color) 10%, transparent));
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+  }
+  .rule-preview ha-icon, .analysis-advanced-title ha-icon {
+    flex: none;
+    color: var(--primary-color);
+    --mdc-icon-size: 20px;
+  }
+  .rule-preview small, .analysis-simulation small { margin-top: 3px; }
+  .rule-preview strong { font-weight: var(--ha-font-weight-bold, 700); }
+  .rule-preview > div { min-width: 0; }
+  .fields.rule-condition-fields { gap: 12px; }
+  .rule-condition-fields > .rule-attribute-field, .rule-condition-fields > .field:has(+ .rule-values-field) {
+    grid-column: 1 / -1;
+  }
+  .rule-editor-form ha-input[inset-label]::part(wa-hint) { min-height: 0; }
+  .rule-editor-form ha-input[inset-label] > [slot="end"] {
+    padding-top: 14px;
+    font-size: var(--ha-font-size-s, 12px);
+  }
+  .analysis-heading {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 28px;
+    margin: 12px 0 8px;
+  }
+  .analysis-heading h4, .analysis-simulation h4 {
+    margin: 0;
+    font-size: var(--ha-font-size-m, 14px);
+    font-weight: var(--ha-font-weight-medium, 500);
+  }
+  .analysis-heading ha-icon-button {
+    color: var(--secondary-text-color);
+    --ha-icon-button-size: 32px;
+    --mdc-icon-button-size: 32px;
+    --mdc-icon-size: 18px;
+  }
+  #analysis-help { margin: 0 0 12px; }
+  #analysis-help[hidden] { display: none; }
+  .analysis-grid, .analysis-simulation-row {
+    display: grid;
+    gap: 12px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+  }
+  .analysis-grid:not(.analysis-three) > .field:last-child:nth-child(odd), .analysis-grid > .full { grid-column: 1 / -1; }
+  .analysis-detection:has(.full) > .field:has(+ .analysis-sensitivity),
+  .analysis-detection:has(.full) > .analysis-sensitivity:last-child { grid-column: auto; }
+  .analysis-detection:has(.full) > .field:has(#rule-analysis-confirmations):last-child { grid-column: 1 / -1; }
+  .analysis-three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .analysis-measure.analysis-three { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr); }
+  .analysis-advanced .analysis-three { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.17fr); margin-top: 6px; }
+  .analysis-advanced {
+    display: block;
+    margin-top: 8px;
+    --expansion-panel-content-padding: 0;
+  }
+  .analysis-advanced-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding-block: 8px;
+    min-width: 0;
+  }
+  .analysis-advanced-title small { margin: 0; margin-inline-start: auto; text-align: end; overflow-wrap: anywhere; }
+  .analysis-advanced[expanded] .analysis-advanced-title small { display: none; }
+  .analysis-simulation { container-type: inline-size; }
+  .analysis-simulation-row {
+    grid-template-columns: minmax(0, 1fr) 156px auto;
+    align-items: center;
+  }
+  .analysis-simulation .rule-test-result:not(:empty) {
+    padding: 16px 0 0;
+    border-bottom: 0;
+  }
+
   .analysis-results {
     display: grid;
     gap: 8px;

@@ -8,6 +8,10 @@ Custom rules monitor situations specific to your installation: a fridge drawing 
 
 Choose a name, select the entities, choose an operation and configure its comparison or condition. Set a trigger delay when brief anomalies should be ignored. An optional Jinja message explains the problem when the alert activates.
 
+Use the menu next to **Condition** to change the rule type. The sentence below it updates as you edit the draft. It describes the trigger without querying Home Assistant or evaluating templates.
+
+For period analysis and unusual behavior, choose the measurement and reference first, then configure the trigger. Select **Custom** sensitivity to edit the minimum gaps and spread multiplier under **Advanced settings**. The collapsed row keeps all three values visible. Choose a history range and select **Simulate** to see results directly below the controls. The range is only used for the simulation.
+
 Each selected entity is evaluated independently and has its own alert. A configuration supports up to **500 rules**, with **50 entities per rule**. Rules can be enabled, disabled, duplicated and edited without writing an automation.
 
 The **Test** button evaluates the unsaved draft against current values. For each entity it shows the value read, comparison and Jinja results, rendered message, errors and the profiles that would notify a new alert. This preview does not save the rule, change alerts or timers, or send notifications. A compatible baseline is needed to test a variation; a current value cannot prove that a transition happened.
