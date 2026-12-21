@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from bisect import bisect_right
-from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from collections.abc import Callable
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime, timedelta, tzinfo
+from functools import lru_cache
 from itertools import pairwise
 from math import isfinite
 from statistics import median
@@ -55,6 +57,11 @@ def validate_analysis(rule: Rule) -> None:
         config.setdefault("confirmations", 2 if rule.source == "anomaly" else 1), 1, 12
     ):
         raise ValueError("Invalid history confirmations")
+    slot = config.get("reference_mode") == "time_slot"
+    if "reference_mode" in config:
+        if not slot or window == DAY:
+            raise ValueError("Invalid history reference mode")
+        allowed.add("reference_mode")
     if rule.source == "period":
         if rule.operator not in ("above", "below", "between", "outside"):
             raise ValueError("Invalid history comparison")
@@ -70,13 +77,15 @@ def validate_analysis(rule: Rule) -> None:
     else:
         if rule.evaluation_interval:
             raise ValueError("Invalid history interval")
-        allowed.update({"reference_periods", "sensitivity", "direction"})
+        allowed.add("direction")
+        if config.setdefault("direction", "both") not in ("both", "up", "down"):
+            raise ValueError("Invalid anomaly settings")
+    if slot or rule.source == "anomaly":
+        allowed.update({"reference_periods", "sensitivity"})
         sensitivity = config.setdefault("sensitivity", "normal")
-        if (
-            not _integer(config.setdefault("reference_periods", 30), 7, 90)
-            or config.setdefault("direction", "both") not in ("both", "up", "down")
-            or sensitivity not in (*SENSITIVITIES, "custom")
-        ):
+        if not _integer(
+            config.setdefault("reference_periods", 14 if slot else 30), 7, 90
+        ) or sensitivity not in (*SENSITIVITIES, "custom"):
             raise ValueError("Invalid anomaly settings")
         if sensitivity == "custom":
             allowed.update({"min_percent", "min_absolute", "deviations"})
@@ -101,6 +110,7 @@ class Plan:
     first: int
     next_run: datetime
     resolution: int
+    slot_zone: tzinfo | None = None
 
     @property
     def period(self) -> str:
@@ -112,7 +122,8 @@ def make_plan(rule: Rule, now: datetime, days: int = 0) -> Plan:
     config = rule.analysis
     width = config["window"]
     step = rule.evaluation_interval or width
-    reference = config.get("reference_periods", 0)
+    slot_zone = now.tzinfo if config.get("reference_mode") == "time_slot" else None
+    reference = 0 if slot_zone else config.get("reference_periods", 0)
     warmup = reference + config["confirmations"] - 1
     end = int((now.astimezone(UTC) - SETTLE).timestamp())
     if step == DAY:
@@ -140,7 +151,28 @@ def make_plan(rule: Rule, now: datetime, days: int = 0) -> Plan:
     )
     if ranges[0][0] % size:
         size = 300
-    return Plan(ranges, warmup, datetime.fromtimestamp(following, UTC) + SETTLE, size)
+    return Plan(
+        ranges, warmup, datetime.fromtimestamp(following, UTC) + SETTLE, size, slot_zone
+    )
+
+
+def read_ranges(
+    rule: Rule, plan: Plan, cutoff: int | None = None
+) -> tuple[tuple[int, int], ...]:
+    """Bound Recorder reads even for a long-running incident."""
+    start, end = plan.ranges[0][0], plan.ranges[-1][1]
+    if plan.slot_zone is None:
+        return ((start, end),)
+    # Include the last complete pre-confirmation window and DST offset changes.
+    anchor = min(cutoff, start) if cutoff is not None else start
+    lower = (
+        anchor
+        - (rule.analysis["reference_periods"] + 1) * DAY
+        - rule.analysis["window"]
+    )
+    if anchor < start - DAY:
+        return ((lower, anchor), (start, end))
+    return ((lower, end),)
 
 
 def number(value: Any) -> float | None:
@@ -286,68 +318,155 @@ def _side(value: float, band: Band, direction: str) -> int:
     return 0
 
 
+def _measurements(
+    config: Row, plan: Plan, rows: list[Row], uneven: set[int]
+) -> list[float | None]:
+    if config["metric"] in RAW_METRICS:
+        return _raw_values(config, plan, rows)
+    return _statistics_values(config, plan, rows, uneven)
+
+
+def _clock(ts: int, zone: tzinfo) -> tuple[int, int]:
+    local = datetime.fromtimestamp(ts, zone)
+    return local.toordinal(), local.hour * 60 + local.minute
+
+
+def _clock_change(start: int, end: int, zone: tzinfo) -> bool:
+    return (
+        datetime.fromtimestamp(start, zone).utcoffset()
+        != datetime.fromtimestamp(end, zone).utcoffset()
+    )
+
+
+def _slot_references(
+    rule: Rule, plan: Plan, rows: list[Row], cutoff: int | None
+) -> Callable[[int, int], tuple[Band | None, int]]:
+    """Index comparable local windows once per entity, entirely in the executor."""
+    config = rule.analysis
+    zone = plan.slot_zone
+    assert zone is not None
+    width = config["window"]
+    days = config["reference_periods"]
+    slots = {_clock(start, zone)[1] for start, _ in plan.ranges}
+    windows = {}
+    # Generate only the requested times of day. A UTC-aligned two-hour rule
+    # may need a reference one hour off its normal grid after a DST change.
+    for lower, upper in read_ranges(rule, plan, cutoff):
+        for start in range(lower, upper - width + 1, plan.resolution):
+            key = _clock(start, zone)
+            if key[1] not in slots:
+                continue
+            end = start + width
+            if _clock_change(start, end, zone):
+                continue
+            # At most one observation per local date during a repeated hour.
+            windows.setdefault(key, (start, end))
+    history = _measurements(
+        config, replace(plan, ranges=tuple(windows.values())), rows, set()
+    )
+    samples = dict(zip(windows, history, strict=True))
+
+    @lru_cache(maxsize=512)
+    def lookup(minute: int, last: int) -> tuple[Band | None, int]:
+        previous = [
+            val
+            for d in range(last - days + 1, last + 1)
+            if (val := samples.get((d, minute))) is not None
+        ]
+        return (_band(config, previous) if len(previous) >= 7 else None, len(previous))
+
+    def reference(start: int, limit: int) -> tuple[Band | None, int]:
+        day, minute = _clock(start, zone)
+        # Exclude every window touching the confirmation block or the incident.
+        last, latest = _clock(limit - width, zone)
+        last = min(day - 1, last - int(minute > latest))
+        return lookup(minute, last)
+
+    return reference
+
+
 def analyze(
     rule: Rule,
     plan: Plan,
     rows: list[Row],
     frozen: Band | None = None,
     active: bool = False,
+    cutoff: int | None = None,
 ) -> Row:
     """Replay chronologically, never learning from the interval under test."""
     config = rule.analysis
     uneven: set[int] = set()
-    values = (
-        _raw_values(config, plan, rows)
-        if config["metric"] in RAW_METRICS
-        else _statistics_values(config, plan, rows, uneven)
-    )
+    values = _measurements(config, plan, rows, uneven)
+    slot = None
+    if zone := plan.slot_zone:
+        if active and cutoff is None:
+            cutoff = plan.ranges[0][0]
+        slot = _slot_references(rule, plan, rows, cutoff)
+        for i, (start, end) in enumerate(plan.ranges):
+            if _clock_change(start, end, zone):
+                values[i] = None
     confirm = config["confirmations"]
     reference = config.get("reference_periods", 0)
+    direction = config.get(
+        "direction", {"above": "up", "below": "down"}.get(rule.operator, "both")
+    )
     episodes = []
     valid = learning = missing = 0
     for i in range(plan.first, len(values)):
         start, end = plan.ranges[i]
         value = values[i]
-        recent = values[i - confirm + 1 : i + 1]
-        previous = [
-            n
-            for n in values[i - confirm + 1 - reference : i - confirm + 1]
-            if n is not None
-        ]
+        first = i - confirm + 1
+        checks = range(i if active else first, i + 1)
+        incomplete = any(values[j] is None for j in checks)
         band = frozen
+        count = 0
         match = None
-        if value is None or (not active and None in recent):
+        limit = cutoff if cutoff is not None else plan.ranges[first][0]
+        if slot:
+            references = [slot(plan.ranges[j][0], limit) for j in checks]
+            band, count = references[-1]
+            bands = [b for b, _ in references]
+        elif reference:
+            previous = [n for n in values[first - reference : first] if n is not None]
+            count = len(previous)
+            if band is None and count >= 7 and not incomplete:
+                band = _band(config, previous)
+            bands = [band] * len(checks)
+        if incomplete:
             missing += 1
-        elif reference and band is None and len(previous) < 7:
+        elif reference and None in bands:
             learning += 1
         else:
             valid += 1
-            if reference:
-                band = band or _band(config, previous)
+            match = rule.source == "anomaly" or all(
+                j not in uneven and rule.matches(values[j]) for j in checks
+            )
+            if match and reference:
                 sides = [
-                    _side(n, band, config["direction"])
-                    for n in ([value] if active else recent)
+                    _side(values[j], b, direction)
+                    for j, b in zip(checks, bands, strict=True)
                 ]
                 match = bool(sides[0]) and len(set(sides)) == 1
-            else:
-                match = all(
-                    j not in uneven and rule.matches(values[j])
-                    for j in range(i if active else i - confirm + 1, i + 1)
-                )
             if match and not active:
-                episodes.append(
-                    {
-                        "start": end + int(SETTLE.total_seconds()),
-                        "end": None,
-                        "value": value,
-                        "band": band,
-                    }
-                )
-                frozen = band
+                event = {
+                    "start": end + int(SETTLE.total_seconds()),
+                    "end": None,
+                    "value": value,
+                    "band": band,
+                }
+                if slot:
+                    event.update(
+                        window_start=start, window_end=end, reference_count=count
+                    )
+                    cutoff = limit
+                else:
+                    frozen = band
+                episodes.append(event)
             elif active and not match:
                 if episodes:
                     episodes[-1]["end"] = end + int(SETTLE.total_seconds())
                 frozen = None
+                cutoff = None
             active = match
     return {
         "start": start,
@@ -355,7 +474,8 @@ def analyze(
         "value": value,
         "match": match,
         "band": band,
-        "reference_count": len(previous),
+        "reference_count": count,
+        **({"slot_cutoff": cutoff, "reference_mode": "time_slot"} if slot else {}),
         "valid": valid,
         "missing": missing,
         "learning": learning,

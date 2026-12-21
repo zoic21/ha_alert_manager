@@ -1,0 +1,358 @@
+"""Local time-of-day references shared by replay and monitoring."""
+
+import asyncio
+from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import pytest
+from test_history_analysis import HOUR, ID, NOW, payload, row
+
+from custom_components.alert_manager.analysis_recorder import async_analyze
+from custom_components.alert_manager.history_analysis import (
+    DAY,
+    analyze,
+    make_plan,
+    read_ranges,
+)
+from custom_components.alert_manager.models import Rule
+from custom_components.alert_manager.yaml_io import dump_rule_yaml, parse_rule_yaml
+
+PARIS = ZoneInfo("Europe/Paris")
+
+
+def slot_rule(metric="mean", *, anomaly=True, **settings):
+    return Rule.create(
+        payload(metric, anomaly=anomaly, reference_mode="time_slot", **settings)
+    )
+
+
+def series(plan, metric, fn, days=18):
+    first = plan.ranges[0][0] - days * DAY
+    last = plan.ranges[-1][1]
+    return [
+        row(
+            t,
+            t + plan.resolution,
+            **{metric: fn(datetime.fromtimestamp(t, plan.slot_zone))},
+        )
+        for t in range(first, last, plan.resolution)
+    ]
+
+
+@pytest.mark.parametrize("anomaly", [True, False])
+def test_mode_is_opt_in_and_round_trips(anomaly):
+    regular = Rule.create(payload(anomaly=anomaly))
+    assert "reference_mode" not in regular.as_dict()["analysis"]
+    plan = make_plan(regular, NOW)
+    assert plan.slot_zone is None
+    assert len(plan.ranges) == (32 if anomaly else 1)
+    rule = slot_rule(anomaly=anomaly)
+    assert rule.analysis["reference_periods"] == 14
+    assert rule.analysis["sensitivity"] == "normal"
+    assert parse_rule_yaml(dump_rule_yaml(rule)).analysis == rule.analysis
+    assert Rule.from_dict(rule.as_dict()) == rule
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        {"reference_mode": None},
+        {"reference_mode": True},
+        {"reference_mode": []},
+        {"reference_mode": "weekday"},
+        {"reference_mode": "time_slot", "window": DAY},
+        {"reference_mode": "time_slot", "reference_periods": 6},
+        {"reference_mode": "time_slot", "reference_periods": 91},
+        {"reference_mode": "time_slot", "sensitivity": "custom", "deviations": -1},
+        {"reference_mode": "time_slot", "direction": "up"},
+        {"reference_periods": 14},
+    ],
+)
+def test_invalid_period_learning_settings(settings):
+    with pytest.raises(ValueError):
+        Rule.create(payload(**settings))
+
+
+def water_rule(**settings):
+    return Rule.create(
+        {
+            **payload(
+                "change", window=7200, parts=4, reference_mode="time_slot", **settings
+            ),
+            "value": 0.0059,
+            "evaluation_interval": 600,
+        }
+    )
+
+
+@pytest.mark.parametrize(("hour", "expected"), [(21, False), (4, True)])
+def test_same_24_litres_normal_in_evening_unusual_at_night(hour, expected):
+    rule = water_rule()
+    now = datetime(2026, 12, 21, hour, 5, tzinfo=PARIS)
+    plan = make_plan(rule, now)
+    start, end = plan.ranges[-1]
+    assert plan.period == "5minute"
+    assert plan.next_run == now + timedelta(minutes=10)
+    rows = series(
+        plan,
+        "change",
+        lambda dt: 0.001 if dt.hour in (19, 20) or dt.timestamp() >= start else 0,
+    )
+    result = analyze(rule, plan, rows)
+    assert result["value"] == pytest.approx(0.024)
+    assert result["match"] is expected
+    assert result["band"][0] == pytest.approx(0 if expected else 0.024)
+    assert result["reference_count"] == 14
+    if expected:
+        event = result["episodes"][0]
+        assert event["window_start"] == start and event["window_end"] == end
+        assert event["reference_count"] == 14 and event["start"] == now.timestamp()
+
+
+@pytest.mark.parametrize(
+    ("total", "distributed", "expected"),
+    [(0.004, True, False), (0.024, False, False), (0.024, True, True)],
+)
+def test_rolling_period_preserves_threshold_parts_and_confirmation(
+    total, distributed, expected
+):
+    rule = water_rule(confirmations=11)
+    plan = make_plan(rule, NOW)
+    assert len(plan.ranges) == 11
+    first = plan.ranges[0][0]
+
+    def use(dt):
+        if dt.timestamp() < first or (
+            not distributed and first <= dt.timestamp() < first + 1800
+        ):
+            return 0
+        return total / 24
+
+    sample = analyze(rule, plan, series(plan, "change", use))
+    assert sample["match"] is expected
+
+
+def test_confirmations_each_use_their_own_slot_and_direction():
+    rule = slot_rule(confirmations=2)
+    plan = make_plan(rule, NOW)
+
+    def baseline(dt):
+        return 100 if dt.hour == 10 else 10
+
+    rows = series(plan, "mean", baseline)
+    rows[-1]["mean"] = 16
+    assert not analyze(rule, plan, rows)["match"]  # first hour normal
+    rows[-2]["mean"] = 50
+    assert not analyze(rule, plan, rows)["match"]  # down then up
+    rows[-2]["mean"] = 130
+    assert analyze(rule, plan, rows)["match"]
+
+
+def test_earlier_days_only_and_no_fallback_to_unrelated_hours():
+    rule = slot_rule(reference_periods=7, confirmations=1)
+    plan = make_plan(rule, NOW, 1)
+    rows = series(plan, "mean", lambda dt: 100 if dt.hour == 12 else 10)
+    rows[-24]["mean"] = 150
+    result = analyze(rule, plan, rows)
+    assert result["episodes"][0]["band"] == (100, 80, 120)
+    assert result["episodes"][0]["end"] == plan.ranges[1][1] + 300
+    for sample in rows[-23:]:
+        sample["mean"] = 2000
+    assert analyze(rule, plan, rows)["episodes"][0]["band"] == (100, 80, 120)
+    rows[-24 - 7 * 24]["mean"] = None
+    result = analyze(rule, plan, rows)
+    assert result["learning"] == 1 and result["missing"] == 0
+    assert result["episodes"][0]["start"] == plan.ranges[1][1] + 300
+
+
+def test_missing_references_are_not_zero_or_a_recovery():
+    rule = slot_rule(reference_periods=7, confirmations=1)
+    plan = make_plan(rule, NOW)
+    rows = series(plan, "mean", lambda dt: 12, days=6)
+    result = analyze(rule, plan, rows, active=True, cutoff=plan.ranges[0][0])
+    assert result["reference_count"] == 6 and result["learning"] == 1
+    assert result["band"] is None and result["match"] is None
+
+
+@pytest.mark.parametrize(("month", "day"), [(3, 30), (10, 26)])
+def test_two_hour_window_follows_paris_clock_after_dst_change(month, day):
+    # 20:00 UTC aligns to different local times across the change.
+    now = datetime(2026, month, day, 20, 5, tzinfo=UTC).astimezone(PARIS)
+    rule = slot_rule(window=2 * HOUR, confirmations=1)
+    plan = make_plan(rule, now)
+    today = now.hour
+    rows = series(plan, "mean", lambda dt: 20 if today - 2 <= dt.hour < today else 100)
+    result = analyze(rule, plan, rows)
+    assert result["reference_count"] == 14
+    assert result["band"] == (20, 16, 24)
+    assert result["match"] is False
+
+
+@pytest.mark.parametrize(("month", "day", "count"), [(3, 30, 13), (10, 26, 14)])
+def test_absent_hour_skipped_repeated_hour_counted_once(month, day, count):
+    now = datetime(2026, month, day, 3, 5, tzinfo=PARIS)
+    rule = slot_rule(confirmations=1)
+    plan = make_plan(rule, now)
+    result = analyze(rule, plan, series(plan, "mean", lambda dt: 20))
+    assert result["reference_count"] == count
+    assert result["match"] is False
+
+
+@pytest.mark.parametrize(("month", "day"), [(3, 29), (10, 25)])
+def test_crossing_clock_change_is_indeterminate(month, day):
+    now = datetime(2026, month, day, 1, 5, tzinfo=UTC).astimezone(PARIS)
+    rule = slot_rule(confirmations=1)
+    plan = make_plan(rule, now)
+    result = analyze(rule, plan, series(plan, "mean", lambda dt: 20))
+    assert result["match"] is None and result["missing"] == 1
+
+
+def test_midnight_raw_state_spans_and_custom_floor():
+    rule = slot_rule(
+        "duration",
+        target_state="on",
+        confirmations=1,
+        sensitivity="custom",
+        min_absolute=300,
+    )
+    plan = make_plan(rule, datetime(2026, 12, 22, 0, 5, tzinfo=PARIS))
+    start, end = plan.ranges[0]
+    rows = [
+        row(start - 18 * DAY, start, state="off"),
+        row(start, start + 240, state="on"),
+        row(start + 240, end, state="off"),
+    ]
+    assert not analyze(rule, plan, rows)["match"]
+    rows = [row(start - 18 * DAY, start, state="off"), row(start, end, state="on")]
+    result = analyze(rule, plan, rows)
+    assert result["match"] and result["value"] == HOUR
+
+
+def test_replay_matches_live_across_changing_slots_and_long_incident(hass, monkeypatch):
+    rule = slot_rule(reference_periods=7, confirmations=1, direction="up")
+    key = f"rule:{rule.id}:{ID}"
+    first = int(NOW.replace(minute=0).timestamp()) - 8 * DAY
+    last = first + 6 * DAY
+    calls = []
+
+    async def statistics(domain, service, data, **kwargs):
+        a, b = (int(data[k].timestamp()) for k in ("start_time", "end_time"))
+        calls.append((a, b))
+        return {
+            "statistics": {
+                ID: [
+                    row(
+                        t,
+                        t + HOUR,
+                        mean=80 if first <= t < last else 10 + t // HOUR % 24,
+                    )
+                    for t in range(a, b, HOUR)
+                ]
+            }
+        }
+
+    monkeypatch.setattr(hass.services, "async_call", statistics)
+
+    async def scenario():
+        preview = (await async_analyze(hass, [rule], NOW, days=30))[key]
+        assert len(calls) == 1
+        assert preview["count"] == 1
+        assert preview["episodes"][0]["start"] == first + HOUR + 300
+        assert preview["episodes"][0]["end"] == last + HOUR + 300
+        active = {}
+        for t in (first, first + HOUR, first + 2 * DAY, last - HOUR, last):
+            now = datetime.fromtimestamp(t + HOUR + 300, UTC)
+            calls.clear()
+            sample = (await async_analyze(hass, [rule], now, active=active))[key]
+            assert sample["match"] is (t < last)
+            assert sample["band"][0] == 10 + t // HOUR % 24
+            if t < last:
+                assert sample["slot_cutoff"] == first
+                active[key] = {"slot_cutoff": sample["slot_cutoff"], "reference": 999}
+            if t >= first + 2 * DAY:
+                assert len(calls) == 2
+                assert calls[0][1] == first and calls[1][0] == t
+
+    asyncio.run(scenario())
+
+
+def test_long_incident_uses_bounded_pre_incident_and_current_ranges():
+    rule = water_rule()
+    plan = make_plan(rule, NOW)
+    start, end = plan.ranges[0]
+    cutoff = start - 365 * DAY
+    older, recent = read_ranges(rule, plan, cutoff)
+    assert older[1] == cutoff and older[1] - older[0] < 16 * DAY
+    assert recent == (start, end)
+
+
+def test_long_confirmation_excludes_every_hour_in_the_confirmation_block():
+    rule = slot_rule(window=12 * HOUR, confirmations=8, reference_periods=7)
+    plan = make_plan(rule, NOW)
+    first = plan.ranges[0][0]
+    rows = series(plan, "mean", lambda dt: 30 if dt.timestamp() >= first else 10)
+    result = analyze(rule, plan, rows)
+    assert result["match"] and result["reference_count"] == 7
+    assert result["band"] == (10, 8, 12)
+    assert result["slot_cutoff"] == first
+
+
+@pytest.mark.parametrize(
+    ("op", "threshold", "current", "expected"),
+    [
+        ("below", 30, 20, False),
+        ("below", 30, 4, True),
+        ("below", 3, 4, False),
+        ("between", [0, 9], 4, True),
+        ("outside", [5, 12], 4, True),
+        ("outside", [0, 5], 11, False),
+    ],
+)
+def test_period_operator_and_expected_side_both_matter(
+    op, threshold, current, expected
+):
+    rule = Rule.create(
+        {**payload(reference_mode="time_slot"), "operator": op, "value": threshold}
+    )
+    plan = make_plan(rule, NOW)
+    rows = series(plan, "mean", lambda dt: 10)
+    rows[-1]["mean"] = current
+    assert analyze(rule, plan, rows)["match"] is expected
+
+
+def test_replay_checks_each_rolling_slot_against_matching_days_only():
+    rule = water_rule(confirmations=11)
+    plan = make_plan(rule, datetime(2026, 12, 21, 16, 5, tzinfo=PARIS), 7)
+
+    def usage(dt):
+        return 0.001 if 17 <= dt.hour < 21 or (dt.day == 19 and dt.hour < 4) else 0
+
+    rows = series(plan, "change", usage)
+    replay = analyze(rule, plan, rows)
+    assert replay["valid"] == 1008
+    assert replay["count"] == 1
+    incident = replay["episodes"][0]
+    assert incident["value"] == pytest.approx(0.024)
+    assert incident["band"] == (0, 0, 0)
+    assert datetime.fromtimestamp(incident["start"], PARIS) == datetime(
+        2026, 12, 19, 3, 25, tzinfo=PARIS
+    )
+    assert datetime.fromtimestamp(incident["end"], PARIS) == datetime(
+        2026, 12, 19, 4, 35, tzinfo=PARIS
+    )
+    regular = rule.as_dict()
+    regular["analysis"] = {
+        "metric": "change",
+        "window": 7200,
+        "parts": 4,
+        "confirmations": 11,
+    }
+    baseline = Rule.from_dict(regular)
+    assert (
+        analyze(
+            baseline,
+            make_plan(baseline, datetime(2026, 12, 21, 16, 5, tzinfo=PARIS), 7),
+            rows,
+        )["count"]
+        == 8
+    )

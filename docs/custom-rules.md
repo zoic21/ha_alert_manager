@@ -116,9 +116,9 @@ analysis:
   parts: 4
 ```
 
-**Unusual behavior** compares non-overlapping windows with the previous 7–90 periods (default 30). At least seven complete reference values are needed. The reference excludes the current window and the entire confirmation sequence. A daily rule with two confirmations can therefore first trigger after nine complete days. Short windows compare adjacent periods, without day-of-week or time-of-day matching.
+**Unusual behavior** compares non-overlapping windows with the previous 7–90 periods (default 30). At least seven complete reference values are needed. The reference excludes the current window and the entire confirmation sequence. A daily rule with two confirmations can therefore first trigger after nine complete days. By default, short windows compare adjacent periods.
 
-The normal range is centred on the median. Its half-width is the largest of the absolute floor, the percentage of the absolute median, and a multiplier times 1.4826 times the median absolute deviation. High, normal and low sensitivity use 10% and 2, 20% and 3, or 35% and 4 respectively. Choose custom sensitivity for an absolute floor, especially near zero. All confirmations must fall outside the range on the same permitted side. An open alert keeps its original reference until a valid reading no longer matches.
+The normal range is centred on the median. Its half-width is the largest of the absolute floor, the percentage of the absolute median, and a multiplier times 1.4826 times the median absolute deviation. High, normal and low sensitivity use 10% and 2, 20% and 3, or 35% and 4 respectively. Choose custom sensitivity for an absolute floor, especially near zero. All confirmations must fall outside the range on the same permitted side. In this mode an open alert keeps its original reference until a valid reading no longer matches.
 
 ```yaml
 name: Unusual fridge consumption
@@ -136,6 +136,36 @@ analysis:
 **Simulate** replays the last 1, 7 or 30 days using the unsaved settings. It starts with no open alert, uses earlier measurements for reference and confirmation, and only looks backwards at each step. An incident already under way can appear at the first qualifying check. Expand each entity to see coverage, the latest reading and the 100 most recent episodes, including trigger values, expected ranges and recovery times. The total includes all episodes. The preview leaves live alerts, timers, storage and notifications untouched. Its range is never saved with the rule.
 
 Missing or incomplete windows cannot open or clear an alert. Check the entity's Recorder inclusion, statistics support and retention if the preview shows gaps. Very busy raw histories are split into bounded reads. If Recorder still truncates a response, reduce the preview range or use a statistical measurement. Monitoring checks the most recent closed window on startup or resume. It does not send missed historical notifications.
+
+#### Compare the same time of day
+
+In either historical operation, choose a window shorter than 24 hours and select **Comparison → Same time of day**. A check covering 19:10–21:10 uses that exact interval on previous days in Home Assistant's local time zone. The analysis window sets the slot length. With a rolling interval of ten minutes, the next check learns from 19:20–21:20. The five-minute Recorder delay does not shift these times.
+
+- **Period analysis** still requires the threshold, any meter subdivisions and all confirmations. An above rule also needs an unusually high value for that slot. A below rule needs an unusually low value. Range comparisons accept either direction outside the learned band.
+- **Unusual behavior** retains its direction and sensitivity and learns each slot independently. Choose **Previous periods** to restore the usual adjacent-window comparison.
+- Set **Reference days** to 7–90. At least seven complete observations of each slot are needed. All days of the week contribute. A repeated hour counts at most once per date, and a missing hour or a window crossing a clock change is skipped.
+- Each consecutive check uses its own slot. No part of the confirmation sequence contributes to its baseline. During an open alert, each new slot uses observations from before that sequence, including after a restart.
+
+This example requires a consumption above 5.9 litres over two hours on a meter in m³, a positive change in each half-hour, and an unusually high reading for each of 11 consecutive checks.
+
+```yaml
+name: Unusual sustained water use
+entity_ids: [sensor.water_meter]
+source: period
+operator: above
+value: 0.0059
+evaluation_interval: 600
+analysis:
+  metric: change
+  window: 7200
+  parts: 4
+  confirmations: 11
+  reference_mode: time_slot
+  reference_periods: 14
+  sensitivity: normal
+```
+
+In YAML, omit `reference_mode` to keep the default behavior. For a threshold-only rule, also omit the reference and sensitivity settings. **Simulate** shows the slot, the number of comparable days and the learned range for the latest window and each activation. A seven-day replay needs at least seven usable days *before* the first check to cover the full replay, plus any confirmation and measurement lookback. With shorter retention, early checks may still be learning. This is especially relevant to rolling meters that need five-minute statistics.
 
 ### Variations
 

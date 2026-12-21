@@ -405,3 +405,105 @@ test("historical results localize dates, warn about gaps and escape dynamic data
   assert.match(missing, /Trop de changements/);
   assert.doesNotMatch(missing, /0 alerte|NaN|Invalid Date/);
 });
+
+test("period learning is optional and round trips alongside rolling water settings", () => {
+  for (const language of ["en", "fr"]) {
+    const panel = historyPanel(language, "period", { window: 7200, parts: 4, confirmations: 11 });
+    const rule = panel._editingRule;
+    rule.evaluation_interval = 600;
+    rule.operator = "above";
+    rule.value = "0.0059";
+    const original = serializeRuleDraft(rule);
+    const controls = {};
+    panel._captureRuleDraft = () => rule;
+    panel._configureSelect = (key, options, value, change) => { controls[key] = { options, value, change }; };
+    panel._refreshRuleConditionSection = () => hydrateAnalysis(panel);
+    hydrateAnalysis(panel);
+    const mode = "rule-analysis-reference_mode";
+    assert.equal(controls[mode].value, "threshold_only");
+    assert.deepEqual(controls[mode].options.map((item) => item.value), ["threshold_only", "time_slot"]);
+    assert.equal(controls[mode].options[1].label, language === "fr" ? "Même créneau horaire" : "Same time of day");
+    assert.doesNotMatch(panel._renderRuleEditor(), /rule-analysis-reference_periods/);
+    controls[mode].change("time_slot");
+    const markup = panel._renderRuleEditor();
+    assert.match(markup, /ha-select id="rule-analysis-reference_mode"/);
+    assert.match(markup, language === "fr" ? /Jours de référence/ : /Reference days/);
+    assert.match(markup, /rule-analysis-sensitivity/);
+    assert.doesNotMatch(markup, /rule-analysis-direction|rules\.analysis\./);
+    assert.deepEqual(serializeRuleDraft(rule).analysis, {
+      ...original.analysis, reference_mode: "time_slot", reference_periods: 14, sensitivity: "normal",
+    });
+    controls["rule-analysis-sensitivity"].change("custom");
+    rule.analysis.min_absolute = 0.003;
+    const dto = serializeRuleDraft(normalizeRuleDraft(rule));
+    assert.equal(dto.evaluation_interval, 600);
+    assert.equal(dto.analysis.min_absolute, 0.003);
+    assert.match(ruleToYaml(dto), /"reference_mode": "time_slot"/);
+    controls[mode].change("threshold_only");
+    assert.deepEqual(serializeRuleDraft(rule), original);
+    assert.doesNotMatch(ruleToYaml(serializeRuleDraft(rule)), /reference_mode|threshold_only|reference_periods|sensitivity/);
+  }
+});
+
+test("anomaly comparison preserves sensitivity and goes back to regular references for daily windows", () => {
+  const panel = historyPanel("en", "anomaly", {
+    metric: "mean", window: 3600, reference_periods: 21, direction: "down", sensitivity: "low",
+  });
+  const controls = {};
+  panel._configureSelect = (key, options, value, change) => { controls[key] = { value, change }; };
+  panel._captureRuleDraft = () => panel._editingRule;
+  panel._refreshRuleConditionSection = () => hydrateAnalysis(panel);
+  hydrateAnalysis(panel);
+  const control = controls["rule-analysis-reference_mode"];
+  assert.equal(control.value, "previous");
+  control.change("time_slot");
+  const dto = serializeRuleDraft(panel._editingRule);
+  assert.equal(dto.analysis.reference_mode, "time_slot");
+  assert.equal(dto.analysis.reference_periods, 21);
+  assert.equal(dto.analysis.sensitivity, "low");
+  assert.equal(dto.analysis.direction, "down");
+  controls["rule-analysis-window"].change("86400");
+  assert.doesNotMatch(panel._renderRuleEditor(), /rule-analysis-reference_mode/);
+  assert.equal(serializeRuleDraft(panel._editingRule).analysis.reference_mode, undefined);
+  assert.equal(serializeRuleDraft(panel._editingRule).analysis.reference_periods, 21);
+});
+
+test("time slot simulations send the unsaved mode and show the actual local window and coverage", async () => {
+  const panel = historyPanel("fr", "period", { metric: "change", parts: 4, window: 7200 });
+  panel._hass = { config: { time_zone: "Europe/Paris" } };
+  const form = formFor(panel._editingRule);
+  const lookup = form.querySelector;
+  const fields = {
+    "rule-analysis-reference_mode": "time_slot", "rule-analysis-reference_periods": "12",
+    "rule-analysis-sensitivity": "normal", "rule-analysis-step": "600", "rule-analysis-days": "30",
+  };
+  form.querySelector = (selector) => {
+    const key = selector.match(/^\[data-field="([^"]+)"\]$/)?.[1];
+    return key in fields ? { value: fields[key] } : lookup(selector);
+  };
+  const start = Date.UTC(2026, 11, 19, 0, 20) / 1000;
+  let request;
+  panel._api.testRule = async (rule, id, days) => {
+    request = { rule, days };
+    return { history_days: days, results: [{
+      entity_id: "sensor.meter", unit: "m³", reference_mode: "time_slot",
+      start: start + 3600, end: start + 10800, value: 0.001,
+      valid: 20, missing: 0, learning: 3, reference_count: 9, band: [0, 0, 0],
+      count: 1, episodes: [{
+        start: start + 7500, end: null, value: 0.024, band: [0, 0, 0],
+        window_start: start, window_end: start + 7200, reference_count: 8,
+      }],
+    }] };
+  };
+  await panel._testRule(form);
+  assert.equal(request.days, 30);
+  assert.equal(request.rule.analysis.reference_mode, "time_slot");
+  assert.equal(request.rule.analysis.reference_periods, 12);
+  assert.equal(request.rule.analysis.parts, 4);
+  assert.equal(request.rule.evaluation_interval, 600);
+  const markup = panel._renderRuleTestResult();
+  assert.match(markup, /Créneau 01:20 – 03:20 · 8 jours de référence/);
+  assert.match(markup, /Créneau 02:20 – 04:20 · 9 jours de référence/);
+  assert.match(markup, /moins de sept jours de référence/);
+  assert.doesNotMatch(markup, /undefined|NaN|rules\.analysis\./);
+});

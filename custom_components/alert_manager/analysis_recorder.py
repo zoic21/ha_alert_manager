@@ -10,10 +10,18 @@ from itertools import batched
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
-from .history_analysis import RAW_METRICS, Plan, Row, analyze, make_plan
+from .history_analysis import RAW_METRICS, Plan, Row, analyze, make_plan, read_ranges
 from .models import Rule
 
 type Request = tuple[Rule, Plan, str]
+
+
+def _slot_cutoff(plan: Plan, params: Row) -> int | None:
+    """Only reuse a persisted learning boundary for a matching local-time plan."""
+    cutoff = params.get("slot_cutoff")
+    if plan.slot_zone and type(cutoff) is int and 0 < cutoff <= plan.ranges[0][0]:
+        return cutoff
+    return None
 
 
 def _aggregate(
@@ -29,9 +37,11 @@ def _aggregate(
             continue
         params = active.get(key, {})
         frozen = None
-        if rule.source == "anomaly" and "reference" in params:
+        if not plan.slot_zone and rule.source == "anomaly" and "reference" in params:
             frozen = (params["reference"], params["lower"], params["upper"])
-        results[key] = analyze(rule, plan, rows, frozen, key in active)
+        results[key] = analyze(
+            rule, plan, rows, frozen, key in active, _slot_cutoff(plan, params)
+        )
     return results
 
 
@@ -84,14 +94,17 @@ async def _history(
 
 
 async def _read(
-    hass: HomeAssistant, requests: list[Request], ids: tuple[str, ...]
+    hass: HomeAssistant,
+    requests: list[Request],
+    ids: tuple[str, ...],
+    bounds: tuple[int, int],
 ) -> dict[str, list[Row] | None]:
     """One read per compatible group, including overlapping rule targets."""
     rule, plan, _ = requests[0]
     raw = rule.analysis["metric"] in RAW_METRICS
     # Look behind the first raw window to distinguish a carried state from an entry.
-    start = plan.ranges[0][0] - int(raw)
-    end = datetime.fromtimestamp(plan.ranges[-1][1], UTC)
+    start = bounds[0] - int(raw)
+    end = datetime.fromtimestamp(bounds[1], UTC)
     async with asyncio.timeout(30):
         if raw:
             return {
@@ -131,20 +144,20 @@ async def async_analyze(
     active: dict[str, Row] | None = None,
 ) -> dict[str, Row]:
     """Batch shared reads and bound the response in memory for many sensors."""
+    active = active or {}
     groups = defaultdict(list)
     for rule in rules:
         plan = make_plan(rule, now, days)
-        group = (
-            rule.analysis["metric"] in RAW_METRICS,
-            plan.period,
-            plan.ranges[0][0],
-            plan.ranges[-1][1],
-        )
+        raw = rule.analysis["metric"] in RAW_METRICS
         for entity in rule.entity_ids:
-            groups[group].append((rule, plan, entity))
+            params = active.get(f"rule:{rule.id}:{entity}", {})
+            spans = read_ranges(rule, plan, _slot_cutoff(plan, params))
+            groups[raw, plan.period, spans].append((rule, plan, entity))
     result = {}
-    for (raw, _, start, end), group in groups.items():
-        rows = max(1, (end - start) // group[0][1].resolution)
+    for (raw, _, spans), group in groups.items():
+        rows = max(
+            1, sum(end - start for start, end in spans) // group[0][1].resolution
+        )
         for ids in batched(
             sorted({s for _, _, s in group}),
             1 if raw else min(50, max(1, 12000 // rows)),
@@ -152,11 +165,18 @@ async def async_analyze(
         ):
             batch = [job for job in group if job[2] in ids]
             try:
-                data = await _read(hass, batch, ids)
+                data = await _read(hass, batch, ids, spans[0])
+                # Long incidents need two bounded reads, never the gap in between.
+                for span in spans[1:]:
+                    extra = await _read(hass, batch, ids, span)
+                    for entity in ids:
+                        before = data.get(entity, [])
+                        after = extra.get(entity, [])
+                        data[entity] = (
+                            None if before is None or after is None else before + after
+                        )
                 result.update(
-                    await hass.async_add_executor_job(
-                        _aggregate, batch, data, active or {}
-                    )
+                    await hass.async_add_executor_job(_aggregate, batch, data, active)
                 )
             except (
                 HomeAssistantError,
