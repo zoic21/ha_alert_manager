@@ -308,7 +308,7 @@ test("both historical modes use native fields, with appropriate comparison and c
     assert.doesNotMatch(markup, /rule-analysis-days|analysis-simulation/);
     assert.match(markup, /ha-switch id="rule-analysis-regular"/);
     assert.doesNotMatch(markup, /rule-analysis-parts|data-interval-hint/);
-    assert.match(markup, /rule-analysis-step/);
+    assert.doesNotMatch(markup, /rule-analysis-step/);
     assert.match(markup, /rule-operator/);
     assert.doesNotMatch(markup, /rule-condition-template|data-field="duration"|rules\.analysis\./);
     const anomaly = historyPanel(language, "anomaly", { metric: "duration", sensitivity: "custom" });
@@ -327,7 +327,7 @@ test("period settings survive form capture and YAML without the preview range", 
   const rule = panel._editingRule;
   const form = formFor(rule);
   const fields = {
-    "rule-analysis-step": "600", "rule-analysis-window": "7200",
+    "rule-analysis-window": "7200",
     "rule-analysis-parts": "4",
     "rule-analysis-confirmations": "3",
   };
@@ -339,7 +339,7 @@ test("period settings survive form capture and YAML without the preview range", 
   const draft = captureRuleDraftFromForm(form, rule);
   assert.equal("_historyDays" in draft, false);
   const dto = serializeRuleDraft(draft);
-  assert.equal(dto.evaluation_interval, 600);
+  assert.equal(dto.evaluation_interval, undefined);
   assert.deepEqual(dto.analysis, { metric: "change", window: 7200, parts: 4, confirmations: 3 });
   assert.equal(dto.duration, 0);
   assert.equal(dto.condition_template, null);
@@ -357,33 +357,70 @@ test("changing windows removes incompatible steps and subdivisions and restricts
   panel._configureSelect = (key, options, value, change) => { controls[key] = { options, value, change }; };
   panel._refreshRuleConditionSection = () => hydrateAnalysis(panel);
   hydrateAnalysis(panel);
-  assert.equal(controls["rule-analysis-step"].value, "600");
+  assert.equal(controls["rule-analysis-step"], undefined);
   delete controls["rule-analysis-parts"];
   controls["rule-analysis-window"].change("300");
-  assert.deepEqual(controls["rule-analysis-step"].options.map((x) => x.value), ["0"]);
+  assert.equal(controls["rule-analysis-step"], undefined);
   assert.equal(controls["rule-analysis-parts"], undefined);
   assert.equal(panel._editingRule.analysis.parts, 1);
   const html = panel._renderRuleEditor();
   assert.doesNotMatch(html, /rule-analysis-step|rule-analysis-regular|rule-analysis-parts/);
   assert.match(html, /rule-analysis-confirmations/);
-  assert.equal(panel._editingRule.evaluation_interval, 0);
+  assert.equal(serializeRuleDraft(panel._editingRule).evaluation_interval, undefined);
   assert.equal(controls["rule-analysis-days"], undefined);
 });
 
-test("an interval equal to the window has one end-of-period option and preserves YAML", () => {
+test("all historical modes use the same automatic interval in the form, preview and YAML", () => {
+  const cases = [[300,300],[600,300],[900,300],[1800,300],[3600,600],[7200,1200],
+    [10800,1800],[14400,2400],[21600,3600],[28800,4800],[43200,7200],[86400,14400]];
+  for (const [window, interval] of cases) {
+    for (const mode of ["period", "previous", "time_slot", "day_type", "same_weekday"]) {
+      const source = mode === "period" ? "period" : "anomaly";
+      const analysis = { window, confirmations: 2, metric: "mean" };
+      if (!["period", "previous"].includes(mode)) analysis.reference_mode = mode;
+      const panel = historyPanel("fr", source, analysis);
+      const controls = {};
+      panel._configureSelect = (key, options, value) => { controls[key] = { options, value }; };
+      hydrateAnalysis(panel);
+      const dto = serializeRuleDraft(panel._editingRule);
+      assert.equal(dto.evaluation_interval, undefined);
+      assert.equal(controls["rule-analysis-step"], undefined);
+      assert.equal(controls["rule-analysis-confirmations"].options[1].label, panel._durationText(interval));
+      assert.doesNotMatch(ruleToYaml(dto), /evaluation_interval/);
+      const markup = panel._renderRuleEditor();
+      assert.match(markup, /Vérification automatique/);
+      assert.doesNotMatch(markup, /rule-analysis-step|rules\.(analysis|preview)\.|NaN|undefined/);
+    }
+  }
+});
+
+test("the window alone controls the check interval across imports and edits", () => {
   const panel = historyPanel("fr", "period", { window: 3600 });
-  panel._editingRule.evaluation_interval = 3600;
-  let step;
-  panel._configureSelect = (key, options, value) => {
-    if (key === "rule-analysis-step") step = { options, value };
-  };
+  for (const interval of [0, 3600, 600]) {
+    const rule = normalizeRuleDraft({ ...panel._editingRule, evaluation_interval: interval });
+    const dto = serializeRuleDraft(captureRuleDraftFromForm(formFor(rule), rule));
+    assert.equal(dto.evaluation_interval, undefined);
+    assert.doesNotMatch(ruleToYaml(dto), /evaluation_interval/);
+  }
+});
+
+test("resizing preserves a compatible delay and meter interval and flags incompatible ones", () => {
+  const panel = historyPanel("fr", "period", { window: 7200, parts: 4, confirmations: 1 });
+  const controls = {}, rule = panel._editingRule;
+  panel._captureRuleDraft = () => rule;
+  panel._configureSelect = (key, options, value, change) => { controls[key] = { options, value, change }; };
+  panel._refreshRuleConditionSection = () => hydrateAnalysis(panel);
   hydrateAnalysis(panel);
-  assert.equal(step.value, "3600");
-  assert.deepEqual(step.options.filter(({ label }) => label === "Fin de période"),
-    [{ value: "3600", label: "Fin de période" }]);
-  assert.ok(step.options.some(({ value }) => value === "300"));
-  assert.ok(!step.options.some(({ value }) => value === "0"));
-  assert.equal(serializeRuleDraft(panel._editingRule).evaluation_interval, 3600);
+  controls["rule-analysis-confirmations"].change("3");
+  controls["rule-analysis-window"].change("3600");
+  assert.equal(rule.analysis.confirmations, 5);
+  assert.equal(rule.analysis.parts, 2);
+  assert.match(panel._renderRuleEditor(), /pendant 40 min/);
+  controls["rule-analysis-window"].change("28800");
+  assert.equal(rule.analysis.confirmations, 1);
+  assert.equal(rule.analysis.parts, 1);
+  assert.match(panel._renderRuleEditor(), /data-timing-reset/);
+  assert.ok(!("_timingReset" in serializeRuleDraft(rule)));
 });
 
 test("simulate passes unsaved custom sensitivity and leaves the replay range to the backend", async () => {
@@ -402,7 +439,7 @@ test("simulate passes unsaved custom sensitivity and leaves the replay range to 
   assert.equal("history_days" in request, false);
   assert.equal(request.rule.analysis.confirmations, 2);
   assert.equal(request.rule.analysis.min_absolute, 0.02);
-  assert.equal(request.rule.evaluation_interval, 0);
+  assert.equal(request.rule.evaluation_interval, undefined);
   assert.doesNotMatch(ruleToYaml(request.rule), /operator:|evaluation_interval:|_historyDays/);
   await panel._api.testRule(draft());
   assert.equal("history_days" in request, false);
@@ -441,7 +478,6 @@ test("periods are threshold-only and anomaly drafts toggle thresholds independen
       window: 7200, parts: 4, confirmations: 11, reference_mode: "time_slot", direction: "up",
     });
     const rule = panel._editingRule;
-    rule.evaluation_interval = 600;
     const original = serializeRuleDraft(rule);
     const controls = {}, toggle = {};
     panel.shadowRoot.querySelector = (selector) => selector === "#rule-analysis-threshold" ? toggle : null;
@@ -466,7 +502,7 @@ test("periods are threshold-only and anomaly drafts toggle thresholds independen
     assert.equal(rule.operator, "above");
     rule.value = "0.0059";
     assert.match(panel._renderRuleEditor(), /rule-analysis-threshold[^>]*checked[\s\S]*rule-operator/);
-    assert.match(ruleToYaml(serializeRuleDraft(rule)), /operator: "above"[\s\S]*value: "0.0059"[\s\S]*"reference_mode": "time_slot"[\s\S]*evaluation_interval: 600/);
+    assert.match(ruleToYaml(serializeRuleDraft(rule)), /operator: "above"[\s\S]*value: "0.0059"[\s\S]*"reference_mode": "time_slot"/);
     toggle.checked = false;
     toggle.onchange();
     assert.deepEqual(serializeRuleDraft(rule), original);
@@ -474,10 +510,11 @@ test("periods are threshold-only and anomaly drafts toggle thresholds independen
     controls["rule-analysis-sensitivity"].change("custom");
     rule.analysis.min_absolute = 0.003;
     const dto = serializeRuleDraft(normalizeRuleDraft(rule));
-    assert.equal(dto.evaluation_interval, 600);
+    assert.equal(dto.evaluation_interval, undefined);
     assert.equal(dto.analysis.min_absolute, 0.003);
     controls[mode].change("previous");
-    assert.equal(rule.evaluation_interval, 0);
+    assert.equal(serializeRuleDraft(rule).evaluation_interval, undefined);
+    assert.equal(rule.analysis.confirmations, 11);
     assert.doesNotMatch(panel._renderRuleEditor(), /rule-analysis-step/);
     assert.doesNotMatch(ruleToYaml(serializeRuleDraft(rule)), /reference_mode|evaluation_interval/);
   }
@@ -505,9 +542,9 @@ test("regular increases and anomaly thresholds are independent in the editor and
     regular.checked = true;
     await regular.onchange();
     assert.equal(rule.analysis.parts, 4);
-    assert.match(panel._renderRuleEditor(), /rule-analysis-regular"[^>]*checked.*rule-analysis-parts.*4 tranches de 30 min/s);
+    assert.match(panel._renderRuleEditor(), /rule-analysis-regular"[^>]*checked.*rule-analysis-parts.*Au moins une hausse par intervalle/s);
     controls["rule-analysis-parts"].change("6");
-    assert.match(hint.textContent, /6 tranches de 20 min/);
+    assert.match(panel._renderRuleEditor(), /chaque tranche de 20 min/);
     assert.deepEqual(serializeRuleDraft(rule), { ...initial, analysis: { ...initial.analysis, parts: 6 } });
     if (source === "anomaly") {
       assert.doesNotMatch(ruleToYaml(serializeRuleDraft(rule)), /operator:|value:/);
@@ -551,14 +588,14 @@ test("only divisible meter periods offer regular increases, with a hint for a si
     assert.ok(counts.every((n) => n >= 2 && n <= 12 && window % (n * 300) === 0));
     const html = panel._renderRuleEditor();
     assert.equal(html.includes("rule-analysis-parts"), counts.length > 1);
-    assert.match(html, /data-interval-hint.*tranches de /);
+    assert.match(html, counts.length === 1 ? /data-interval-hint.*toutes les 5 min/ : /data-interval-hint.*par intervalle/);
     rule.analysis.metric = "mean";
     assert.doesNotMatch(panel._renderRuleEditor(), /rule-analysis-regular|rule-analysis-parts|data-interval-hint/);
     assert.equal("parts" in serializeRuleDraft(rule).analysis, false);
   }
 });
 
-test("anomaly comparison preserves sensitivity and goes back to regular references for daily windows", () => {
+test("anomaly comparison preserves sensitivity and keeps time slots for rolling 24-hour windows", () => {
   const panel = historyPanel("en", "anomaly", {
     metric: "mean", window: 3600, reference_periods: 21, direction: "down", sensitivity: "low",
   });
@@ -577,9 +614,9 @@ test("anomaly comparison preserves sensitivity and goes back to regular referenc
   assert.equal(dto.analysis.direction, "down");
   controls["rule-analysis-window"].change("86400");
   assert.deepEqual(controls["rule-analysis-reference_mode"].options.map((item) => item.value),
-    ["previous", "day_type", "same_weekday"]);
-  assert.equal(controls["rule-analysis-reference_mode"].value, "previous");
-  assert.equal(serializeRuleDraft(panel._editingRule).analysis.reference_mode, undefined);
+    ["time_slot", "day_type", "same_weekday"]);
+  assert.equal(controls["rule-analysis-reference_mode"].value, "time_slot");
+  assert.equal(serializeRuleDraft(panel._editingRule).analysis.reference_mode, "time_slot");
   assert.equal(serializeRuleDraft(panel._editingRule).analysis.reference_periods, 21);
 });
 
@@ -587,7 +624,6 @@ test("weekday comparisons adapt the reference, summary and YAML to the selected 
   for (const language of ["en", "fr"]) {
     const panel = historyPanel(language, "anomaly", { window: 7200, reference_mode: "time_slot", metric: "change" });
     const rule = panel._editingRule;
-    rule.evaluation_interval = 600;
     const controls = {};
     panel._configureSelect = (key, options, value, change) => { controls[key] = { options, value, change }; };
     panel._captureRuleDraft = () => rule;
@@ -597,26 +633,26 @@ test("weekday comparisons adapt the reference, summary and YAML to the selected 
     const change = (value) => controls[mode].change(value);
     change("day_type");
     assert.equal(rule.analysis.reference_periods, 28);
-    assert.equal(rule.evaluation_interval, 600);
+    assert.equal(serializeRuleDraft(rule).evaluation_interval, undefined);
     assert.match(renderRulePreview(rule, panel._t), /28 .*week-?end/i);
     assert.match(analysisSummary(rule, panel._t), /week-?end/i);
-    assert.match(ruleToYaml(serializeRuleDraft(rule)), /"reference_mode": "day_type"[\s\S]*evaluation_interval: 600/);
+    assert.match(ruleToYaml(serializeRuleDraft(rule)), /"reference_mode": "day_type"/);
     change("same_weekday");
     assert.equal(rule.analysis.reference_periods, 8);
-    assert.equal(rule.evaluation_interval, 600);
+    assert.equal(serializeRuleDraft(rule).evaluation_interval, undefined);
     assert.match(panel._renderRuleEditor(), /Semaines de référence|Reference weeks/);
     assert.match(renderRulePreview(rule, panel._t), /8 (semaines|weeks)/);
     assert.match(analysisSummary(rule, panel._t), /Même jour et même créneau|Same weekday and time/);
     rule.analysis.reference_periods = 12;
     controls["rule-analysis-window"].change("86400");
-    assert.equal(rule.evaluation_interval, 0);
+    assert.equal(serializeRuleDraft(rule).evaluation_interval, undefined);
     assert.equal(rule.analysis.reference_periods, 12);
     assert.equal(controls[mode].value, "same_weekday");
     assert.deepEqual(controls[mode].options.map((o) => o.label), language === "fr"
-      ? ["Jours précédents", "Semaine ou week-end", "Même jour de la semaine"]
-      : ["Previous days", "Weekday or weekend", "Same day of the week"]);
+      ? ["Même heure les jours précédents", "Même heure · semaine/week-end", "Même jour et même heure"]
+      : ["Same time on previous days", "Same time · weekday or weekend", "Same weekday and time"]);
     assert.doesNotMatch(panel._renderRuleEditor(), /rule-analysis-step|rules\.(analysis|preview)\./);
-    assert.match(analysisSummary(rule, panel._t), /Même jour de la semaine|Same day of the week/);
+    assert.match(analysisSummary(rule, panel._t), /Même jour et même heure|Same weekday and time/);
     assert.match(renderRulePreview(rule, panel._t), /12 (semaines|weeks)/);
     const yaml = ruleToYaml(serializeRuleDraft(rule));
     assert.match(yaml, /"reference_mode": "same_weekday"/);
@@ -624,13 +660,13 @@ test("weekday comparisons adapt the reference, summary and YAML to the selected 
     change("day_type");
     assert.equal(rule.analysis.reference_periods, 28);
     assert.match(renderRulePreview(rule, panel._t), /28 .*week-?end/i);
-    change("previous");
+    change("time_slot");
     assert.equal(rule.analysis.reference_periods, 30);
-    assert.doesNotMatch(ruleToYaml(serializeRuleDraft(rule)), /reference_mode/);
+    assert.match(ruleToYaml(serializeRuleDraft(rule)), /"reference_mode": "time_slot"/);
   }
 });
 
-test("calendar replay labels the day when the window starts, including for daily results", () => {
+test("24 h replay shows both local dates and shorter slots show the starting weekday", () => {
   const panel = historyPanel("fr", "anomaly");
   const start = Date.parse("2026-12-20T23:00:00Z") / 1000;
   const item = { entity_id: "sensor.meter", unit: "m³", reference_mode: "same_weekday",
@@ -638,7 +674,7 @@ test("calendar replay labels the day when the window starts, including for daily
     count: 1, episodes: [{ start: start + 86700, window_start: start, window_end: start + 86400, reference_count: 7 }] };
   const display = () => renderAnalysisResult({ history_days: 7, results: [item] },
     { t: panel._t, language: "fr", timeZone: "Europe/Paris" });
-  assert.match(display(), /lundi · 8 jours de référence[\s\S]*lundi · 7 jours de référence/);
+  assert.match(display(), /Du 21\/12\/2026 00:00 au 22\/12\/2026 00:00 · 8 jours de référence[\s\S]*00:00 · 7 jours de référence/);
   assert.doesNotMatch(display(), /00:00 – 00:00|undefined|NaN|rules\.analysis\./);
   Object.assign(item, { reference_mode: "day_type", window: 7200, end: start + 7200, count: 0, episodes: [] });
   assert.match(display(), /lundi de 00:00 à 02:00 · 8 jours de référence/);
@@ -652,7 +688,7 @@ test("time slot simulations send the unsaved mode and show the actual local wind
   const lookup = form.querySelector;
   const fields = {
     "rule-analysis-reference_mode": "time_slot", "rule-analysis-reference_periods": "12",
-    "rule-analysis-sensitivity": "normal", "rule-analysis-step": "600",
+    "rule-analysis-sensitivity": "normal",
   };
   form.querySelector = (selector) => {
     const key = selector.match(/^\[data-field="([^"]+)"\]$/)?.[1];
@@ -679,7 +715,7 @@ test("time slot simulations send the unsaved mode and show the actual local wind
   assert.equal(request.rule.analysis.parts, 4);
   assert.equal(request.rule.operator, "above");
   assert.equal(request.rule.value, "0.0059");
-  assert.equal(request.rule.evaluation_interval, 600);
+  assert.equal(request.rule.evaluation_interval, undefined);
   const markup = panel._renderRuleTestResult();
   assert.match(markup, /Créneau 01:20 – 03:20 · 8 jours de référence/);
   assert.match(markup, /Créneau 02:20 – 04:20 · 9 jours de référence/);
@@ -709,7 +745,7 @@ test("the historical editor puts Simulate beside Save with no range picker and s
     assert.match(html, /aria-controls="analysis-help"/);
     assert.match(html, /id="analysis-help" hidden/);
     assert.match(html, /rule-analysis-reference_periods"[^>]+inset-label/);
-    assert.match(html, language === "fr" ? /2 jours de suite[\s\S]*14 jours précédents\. Vérification à 00 h 05/ : /2 consecutive days[\s\S]*14 days\. Checked at 00:05/);
+    assert.match(html, language === "fr" ? /pendant 4 h[\s\S]*14 derniers jours\. Vérification automatique toutes les 4 h/ : /for 4 h[\s\S]*14 days\. Checked every 4 h/);
     assert.doesNotMatch(html, /rules\.(preview|analysis)\.|\{(count|duration|subject)\}/);
     assert.equal(panel._editingRule.analysis.min_percent, 35);
   }
@@ -722,8 +758,8 @@ test("anomaly preview combines a rolling threshold with the direction and refere
   });
   const dto = { ...panel._editingRule, operator: "above", value: "0.0059", evaluation_interval: 600 };
   const markup = renderRulePreview(dto, panel._t, "m³", "fr");
-  assert.match(markup, /le cumul sur 2 h dépasse 5,9 L.*au-dessus de la normale.*à chaque vérification pendant 1 h 40 min/);
-  assert.match(markup, /2 h.*Le compteur doit augmenter dans chaque tranche de 30 min.*14 derniers jours.*Vérification toutes les 10 min/);
+  assert.match(markup, /le cumul sur 2 h est au-dessus de la normale et dépasse 5,9 L.*à chaque vérification pendant 3 h 20 min/);
+  assert.match(markup, /2 h.*Le compteur doit augmenter dans chaque tranche de 30 min.*14 derniers jours.*Vérification automatique toutes les 20 min/);
   assert.doesNotMatch(markup, /00 h 05|détections de suite|5 min de décalage/);
   assert.doesNotMatch(renderRulePreview({ ...dto, analysis: { ...dto.analysis, window: 86400, reference_mode: undefined } }, panel._t), /00 h 05|jours de suite/);
   assert.match(renderRulePreview({ ...dto, value: "" }, panel._t), /Complétez/);
@@ -749,8 +785,8 @@ test("history labels describe the comparison and show the length of each meter i
     assert.ok(!parts.some((item) => item.value === "1"));
     const markup = panel._renderRuleEditor();
     assert.match(markup, language === "fr"
-      ? /Période analysée.*Comparer avec.*Alerter si.*Historique utilisé.*Fréquence de vérification.*Délai de confirmation.*Exiger une augmentation régulière.*Intervalle.*4 tranches de 30 min.*Ajouter un seuil fixe/s
-      : /Analysis period.*Compare with.*Alert when.*History used.*Check frequency.*Confirmation delay.*Require regular increases.*Interval.*4 intervals of 30 min.*Add a fixed threshold/s);
+      ? /Période analysée.*Comparer avec.*Alerter si.*Historique utilisé.*Délai de confirmation.*Exiger une augmentation régulière.*Intervalle.*Au moins une hausse par intervalle.*Ajouter un seuil fixe/s
+      : /Analysis period.*Compare with.*Alert when.*History used.*Confirmation delay.*Require regular increases.*Interval.*At least one increase per interval.*Add a fixed threshold/s);
     assert.match(markup, /id="rule-operator"[^>]+label="Condition"/);
     assert.match(markup, /value="0.0059"[^>]*>.*m³/s);
     assert.match(markup, language === "fr" ? /5,9 L/ : /5\.9 L/);
@@ -782,7 +818,6 @@ test("the advanced alert timing selector preserves all 12 numeric confirmation c
         window: 7200, confirmations: 10, ...(source === "anomaly" ? { reference_mode: "time_slot" } : {}),
       });
       const rule = panel._editingRule;
-      rule.evaluation_interval = 600;
       const controls = {};
       panel._captureRuleDraft = () => rule;
       panel._configureSelect = (key, options, value, change) => { controls[key] = { options, value, change }; };
@@ -790,7 +825,8 @@ test("the advanced alert timing selector preserves all 12 numeric confirmation c
       const html = panel._renderRuleEditor();
       const [main, advanced] = html.split('<ha-expansion-panel class="analysis-advanced"');
       assert.doesNotMatch(main, /rule-analysis-confirmations/);
-      assert.match(advanced, /rule-analysis-step.*ha-select id="rule-analysis-confirmations".*rule-analysis-regular/s);
+      assert.doesNotMatch(advanced, /rule-analysis-step/);
+      assert.match(advanced, /ha-select id="rule-analysis-confirmations".*rule-analysis-regular/s);
       assert.doesNotMatch(advanced, /rule-analysis-parts/);
       panel.shadowRoot.querySelector = (key) => key === "#rule-analysis-confirmations" ? controls[key.slice(1)] : null;
       panel._refreshRuleConditionSection = () => assert.fail("changing frequency must keep the selector mounted");
@@ -799,25 +835,20 @@ test("the advanced alert timing selector preserves all 12 numeric confirmation c
       assert.equal(timing.value, "10");
       assert.deepEqual(timing.options.map((o) => o.value), Array.from({ length: 12 }, (_, i) => String(i + 1)));
       assert.equal(timing.options[0].label, fr ? "Aucun" : "None");
-      assert.equal(timing.options[9].label, "1 h 30 min");
-      assert.match(preview(), /1 h 30 min/);
-      controls["rule-analysis-step"].change("0");
-      assert.match(preview(), /18 h/);
-      const aligned = controls["rule-analysis-confirmations"];
-      assert.equal(aligned.options[9].label, "18 h");
-      assert.equal(aligned.value, "10");
-      aligned.change("1");
+      assert.equal(timing.options[9].label, "3 h");
+      assert.match(preview(), /3 h/);
+      timing.change("1");
       assert.equal(serializeRuleDraft(rule).analysis.confirmations, 1);
-      assert.doesNotMatch(preview(), /0 s|18 h|<strong>|détection|detection/);
-      aligned.change("12");
-      assert.match(preview(), /22 h/);
+      assert.doesNotMatch(preview(), /0 s|3 h|<strong>|détection|detection/);
+      timing.change("12");
+      assert.match(preview(), /3 h 40 min/);
       assert.equal(serializeRuleDraft(rule).analysis.confirmations, 12);
       assert.match(ruleToYaml(serializeRuleDraft(rule)), /"confirmations": 12/);
     }
   }
 });
 
-test("a daily period shows calendar days and updates delays for hourly checks", () => {
+test("24 hour periods always use a rolling four-hour schedule", () => {
   const panel = historyPanel("fr", "period", { window: 86400, confirmations: 3 });
   const controls = {};
   const rule = panel._editingRule;
@@ -829,13 +860,10 @@ test("a daily period shows calendar days and updates delays for hourly checks", 
   hydrateAnalysis(panel);
   const label = (n) => controls["rule-analysis-confirmations"].options[n - 1].label;
   assert.equal(label(1), "Aucun");
-  assert.equal(label(3), "2 j");
-  assert.match(renderRulePreview(rule, panel._t), /3 jours de suite.*00 h 05/);
-  controls["rule-analysis-step"].change("3600");
-  assert.equal(label(3), "2 h");
-  assert.match(renderRulePreview(rule, panel._t), /à chaque vérification pendant 2 h/);
-  controls["rule-analysis-step"].change("0");
-  assert.equal(label(3), "2 j");
+  assert.equal(label(3), "8 h");
+  assert.match(renderRulePreview(rule, panel._t), /pendant 8 h.*toutes les 4 h/);
+  assert.equal(controls["rule-analysis-step"], undefined);
+  assert.doesNotMatch(ruleToYaml(serializeRuleDraft(rule)), /evaluation_interval/);
   assert.equal(serializeRuleDraft(rule).analysis.confirmations, 3);
   assert.doesNotMatch(renderRulePreview(rule, panel._t), /48 h|détections de suite/);
 });
@@ -866,7 +894,7 @@ test("draft edits update the summary in place and preserve the original numeric 
   panel._captureRuleDraft = () => { panel._editingRule.analysis.confirmations = 3; };
   panel._refreshRuleEditor = panel._refreshRuleConditionSection = () => assert.fail("input focus must survive edits");
   panel._handleRuleInput({ target: { closest: () => true } });
-  assert.match(preview.innerHTML, /3 jours de suite/);
+  assert.match(preview.innerHTML, /pendant 8 h/);
   assert.match(margins.textContent, /20 %/);
   const markup = panel._renderRuleEditor();
   assert.match(markup, /ha-select id="rule-analysis-confirmations"[^>]+label="Délai de confirmation"/);
@@ -962,7 +990,8 @@ test("the compact editor keeps history controls and all picker descriptions tran
     const [main, advanced] = html.split('<ha-expansion-panel class="analysis-advanced"');
     assert.match(main, /rule-analysis-metric[\s\S]*rule-analysis-window[\s\S]*rule-operator/);
     assert.doesNotMatch(main, /rule-analysis-(step|parts|confirmations)|data-rule-preview/);
-    assert.match(advanced, /rule-analysis-step[\s\S]*rule-analysis-confirmations[\s\S]*rule-analysis-parts/);
+    assert.doesNotMatch(advanced, /rule-analysis-step/);
+    assert.match(advanced, /rule-analysis-confirmations[\s\S]*rule-analysis-parts/);
     assert.deepEqual(serializeRuleDraft(panel._editingRule), before);
   }
 });

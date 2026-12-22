@@ -2,6 +2,7 @@
 
 import asyncio
 from datetime import UTC, datetime, timedelta
+from itertools import pairwise
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -64,7 +65,7 @@ def test_mode_is_opt_in_and_round_trips(anomaly):
         {"reference_mode": True},
         {"reference_mode": []},
         {"reference_mode": "weekday"},
-        {"reference_mode": "time_slot", "window": DAY},
+        {"reference_mode": "time_slot", "window": DAY, "reference_periods": 0},
         {"reference_mode": "time_slot", "reference_periods": 6},
         {"reference_mode": "time_slot", "reference_periods": 91},
         {"reference_mode": "time_slot", "sensitivity": "custom", "deviations": -1},
@@ -110,7 +111,7 @@ def test_same_24_litres_normal_in_evening_unusual_at_night(hour, expected):
     plan = make_plan(rule, now)
     start, end = plan.ranges[-1]
     assert plan.period == "5minute"
-    assert plan.next_run == now + timedelta(minutes=10)
+    assert plan.next_run == now + timedelta(minutes=20)
     rows = series(
         plan,
         "change",
@@ -151,15 +152,11 @@ def test_rolling_anomaly_preserves_threshold_parts_and_confirmation(
 
 
 def test_confirmations_each_use_their_own_slot_and_direction():
-    rule = slot_rule(confirmations=2)
+    rule = slot_rule(confirmations=2, window=300)
     plan = make_plan(rule, NOW)
-
-    def baseline(dt):
-        return 100 if dt.hour == 10 else 10
-
-    rows = series(plan, "mean", baseline)
+    rows = series(plan, "mean", lambda dt: 100 if dt.minute == 55 else 10)
     rows[-1]["mean"] = 16
-    assert not analyze(rule, plan, rows)["match"]  # first hour normal
+    assert not analyze(rule, plan, rows)["match"]  # first slot normal
     rows[-2]["mean"] = 50
     assert not analyze(rule, plan, rows)["match"]  # down then up
     rows[-2]["mean"] = 130
@@ -167,17 +164,18 @@ def test_confirmations_each_use_their_own_slot_and_direction():
 
 
 def test_earlier_days_only_and_no_fallback_to_unrelated_hours():
-    rule = slot_rule(reference_periods=7, confirmations=1)
+    rule = slot_rule(reference_periods=7, confirmations=1, window=300)
     plan = make_plan(rule, NOW, 1)
     rows = series(plan, "mean", lambda dt: 100 if dt.hour == 12 else 10)
-    rows[-24]["mean"] = 150
+    n = DAY // plan.resolution
+    rows[-n]["mean"] = 150
     result = analyze(rule, plan, rows)
     assert result["episodes"][0]["band"] == (100, 80, 120)
     assert result["episodes"][0]["end"] == plan.ranges[1][1] + 300
-    for sample in rows[-23:]:
+    for sample in rows[1 - n :]:
         sample["mean"] = 2000
     assert analyze(rule, plan, rows)["episodes"][0]["band"] == (100, 80, 120)
-    rows[-24 - 7 * 24]["mean"] = None
+    rows[-8 * n]["mean"] = None
     result = analyze(rule, plan, rows)
     assert result["learning"] == 1 and result["missing"] == 0
     assert result["episodes"][0]["start"] == plan.ranges[1][1] + 300
@@ -255,6 +253,7 @@ def test_replay_matches_live_across_changing_slots_and_long_incident(
     rule = Rule.create(
         payload(
             anomaly=True,
+            window=300,
             reference_mode=mode,
             reference_periods=periods,
             confirmations=1,
@@ -274,10 +273,10 @@ def test_replay_matches_live_across_changing_slots_and_long_incident(
                 ID: [
                     row(
                         t,
-                        t + HOUR,
+                        t + 300,
                         mean=80 if first <= t < last else 10 + t // HOUR % 24,
                     )
-                    for t in range(a, b, HOUR)
+                    for t in range(a, b, 300)
                 ]
             }
         }
@@ -288,11 +287,11 @@ def test_replay_matches_live_across_changing_slots_and_long_incident(
         preview = (await async_analyze(hass, [rule], NOW, days=30))[key]
         assert len(calls) == 1
         assert preview["count"] == 1
-        assert preview["episodes"][0]["start"] == first + HOUR + 300
-        assert preview["episodes"][0]["end"] == last + HOUR + 300
+        assert preview["episodes"][0]["start"] == first + 300 + 300
+        assert preview["episodes"][0]["end"] == last + 300 + 300
         active = {}
-        for t in (first, first + HOUR, first + 2 * DAY, last - HOUR, last):
-            now = datetime.fromtimestamp(t + HOUR + 300, UTC)
+        for t in (first, first + 300, first + 2 * DAY, last - HOUR, last):
+            now = datetime.fromtimestamp(t + 300 + 300, UTC)
             calls.clear()
             sample = (await async_analyze(hass, [rule], now, active=active))[key]
             assert sample["match"] is (t < last)
@@ -351,12 +350,13 @@ def test_anomaly_operator_and_expected_side_both_matter(
     )
     plan = make_plan(rule, NOW)
     rows = series(plan, "mean", lambda dt: 10)
-    rows[-1]["mean"] = current
+    for bucket in rows[-12:]:
+        bucket["mean"] = current
     assert analyze(rule, plan, rows)["match"] is expected
 
 
 def test_replay_checks_each_rolling_slot_against_matching_days_only():
-    rule = water_rule(confirmations=11)
+    rule = water_rule(confirmations=6)
     plan = make_plan(rule, datetime(2026, 12, 21, 16, 5, tzinfo=PARIS), 7)
 
     def usage(dt):
@@ -364,7 +364,7 @@ def test_replay_checks_each_rolling_slot_against_matching_days_only():
 
     rows = series(plan, "change", usage)
     replay = analyze(rule, plan, rows)
-    assert replay["valid"] == 1008
+    assert replay["valid"] == 504
     assert replay["count"] == 1
     incident = replay["episodes"][0]
     assert incident["value"] == pytest.approx(0.024)
@@ -373,7 +373,7 @@ def test_replay_checks_each_rolling_slot_against_matching_days_only():
         2026, 12, 19, 3, 25, tzinfo=PARIS
     )
     assert datetime.fromtimestamp(incident["end"], PARIS) == datetime(
-        2026, 12, 19, 4, 35, tzinfo=PARIS
+        2026, 12, 19, 4, 45, tzinfo=PARIS
     )
     regular = rule.as_dict()
     regular["source"] = "period"
@@ -381,7 +381,7 @@ def test_replay_checks_each_rolling_slot_against_matching_days_only():
         "metric": "change",
         "window": 7200,
         "parts": 4,
-        "confirmations": 11,
+        "confirmations": 6,
     }
     baseline = Rule.from_dict(regular)
     assert (
@@ -425,12 +425,9 @@ def test_calendar_reference_settings_round_trip(mode, count, width):
     assert Rule.from_dict(rule.as_dict()) == rule
     with pytest.raises(ValueError, match="Invalid history reference mode"):
         Rule.create(payload(reference_mode=mode, window=width))
-    if width == DAY:
-        with pytest.raises(ValueError, match="Invalid history interval"):
-            Rule.create({**data, "evaluation_interval": HOUR})
-    else:
-        rolling = Rule.create({**data, "evaluation_interval": 600})
-        assert make_plan(rolling, NOW).next_run == NOW + timedelta(minutes=5)
+    rolling = Rule.create({**data, "evaluation_interval": 600})
+    assert rolling.evaluation_interval == max(300, width // 6)
+    assert "evaluation_interval" not in dump_rule_yaml(rolling)
 
 
 @pytest.mark.parametrize(
@@ -460,8 +457,9 @@ def test_calendar_reference_only_uses_matching_local_days(
     rule = Rule.create(
         payload(anomaly=True, reference_mode=mode, window=width, confirmations=1)
     )
-    # Start at local midnight, when UTC still falls on the previous date.
-    now = datetime(2026, 12, day, 0, 5, tzinfo=PARIS) + timedelta(seconds=width)
+    # A 24 h check starts at 01:00 local in winter, shorter slots at midnight.
+    offset = int(width == DAY)
+    now = datetime(2026, 12, day, offset, 5, tzinfo=PARIS) + timedelta(seconds=width)
     plan = make_plan(rule, now)
     start = plan.ranges[0][0]
 
@@ -470,6 +468,7 @@ def test_calendar_reference_only_uses_matching_local_days(
             return 60
         if width < DAY and dt.hour:
             return 999
+        dt -= timedelta(hours=offset)
         # Both weekend days have the same baseline unless testing a specific weekday.
         if dt.weekday() == 6 and mode == "same_weekday":
             return 80
@@ -495,20 +494,30 @@ def test_short_history_never_falls_back_to_other_weekdays(mode, days):
         assert result["match"] is None and result["band"] is None
 
 
-@pytest.mark.parametrize(("month", "day", "hours"), [(3, 30, 23), (10, 26, 25)])
-def test_same_weekday_uses_whole_local_day_across_dst(month, day, hours):
+@pytest.mark.parametrize(("month", "day"), [(3, 29), (10, 25)])
+def test_same_weekday_uses_local_start_of_rolling_day_across_dst(month, day):
     rule = Rule.create(
         payload(
             anomaly=True, reference_mode="same_weekday", window=DAY, confirmations=1
         )
     )
-    plan = make_plan(rule, datetime(2026, month, day, 0, 5, tzinfo=PARIS))
+    plan = make_plan(
+        rule, datetime(2026, month, day, 12, 5, tzinfo=UTC).astimezone(PARIS)
+    )
     start, end = plan.ranges[0]
-    assert end - start == hours * HOUR
-    rows = series(plan, "mean", lambda dt: 10 if dt.weekday() == 6 else 100, days=61)
+    assert end - start == DAY
+    start_hour = datetime.fromtimestamp(start, PARIS).hour
+
+    def level(dt):
+        return 10 if (dt - timedelta(hours=start_hour)).weekday() == 5 else 100
+
+    rows = series(plan, "mean", level, days=61)
     sample = analyze(rule, plan, rows)
-    assert sample["value"] == 10 and sample["band"][0] == 10
-    assert sample["reference_count"] == 8 and sample["match"] is False
+    assert sample["band"][0] == 10 and sample["reference_count"] == 8
+    assert sample["value"] == pytest.approx(
+        sum(level(datetime.fromtimestamp(t, PARIS)) for t in range(start, end, HOUR))
+        / 24
+    )
 
 
 @pytest.mark.parametrize("mode", ["day_type", "same_weekday"])
@@ -516,13 +525,13 @@ def test_confirmation_across_weekend_uses_each_days_own_group(mode):
     rule = Rule.create(
         payload(anomaly=True, reference_mode=mode, window=DAY, confirmations=2)
     )
-    plan = make_plan(rule, datetime(2026, 12, 20, 0, 5, tzinfo=PARIS))
+    plan = make_plan(rule, datetime(2026, 12, 20, 1, 5, tzinfo=PARIS))
     first = plan.ranges[0][0]
 
     def baseline(dt):
         if dt.timestamp() >= first:
             return 60
-        return 60 if dt.weekday() >= 5 else 10
+        return 60 if (dt - timedelta(hours=1)).weekday() >= 5 else 10
 
     rows = series(plan, "mean", baseline, days=60)
     assert analyze(rule, plan, rows)["match"] is False
@@ -546,3 +555,22 @@ def test_rolling_window_across_midnight_uses_start_weekday():
     result = analyze(rule, plan, series(plan, "mean", baseline, days=35))
     assert result["value"] == 10 and result["band"][0] == 10
     assert result["reference_count"] == 20
+
+
+@pytest.mark.parametrize("mode", ["time_slot", "same_weekday", "day_type"])
+@pytest.mark.parametrize(("month", "day"), [(3, 29), (10, 25)])
+def test_rolling_day_keeps_24_hours_and_four_hour_cadence_across_dst(mode, month, day):
+    data = payload(anomaly=True, window=DAY, reference_mode=mode, confirmations=1)
+    rule = Rule.create(data)
+    now = datetime(2026, month, day, 16, 5, tzinfo=PARIS)
+    plan = make_plan(rule, now, days=7)
+    assert len(plan.ranges) == 42
+    assert all(end - start == DAY for start, end in plan.ranges)
+    assert all(b[1] - a[1] == 4 * HOUR for a, b in pairwise(plan.ranges))
+    assert plan.period == "hour"
+    rows = series(plan, "mean", lambda _: 10, days=63)
+    result = analyze(rule, plan, rows)
+    assert result["valid"] == 42
+    assert rule.evaluation_interval == 4 * HOUR
+    assert result["match"] is False
+    assert result["reference_count"] >= 7

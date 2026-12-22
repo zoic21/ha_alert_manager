@@ -509,7 +509,10 @@ def merge_rule_update(
     if (
         "source" in changes
         and "evaluation_interval" not in changes
-        and normalize_rule_source(merged)["source"] in TRANSITION_SOURCES
+        and (
+            existing.get("source") in HISTORY_SOURCES
+            or normalize_rule_source(merged)["source"] in TRANSITION_SOURCES
+        )
     ):
         merged.pop("evaluation_interval", None)
     if (

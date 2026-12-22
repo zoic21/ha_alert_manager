@@ -1,5 +1,5 @@
 import { esc } from "../utils/escaping.js";
-import { comparisonFreeRule, durationText, supportsEvaluationInterval } from "../utils/formatting.js";
+import { comparisonFreeRule, durationText } from "../utils/formatting.js";
 
 const historyWindows = [300,600,900,1800,3600,7200,10800,14400,21600,28800,43200,86400];
 const historyMetrics = ["change","delta","sum","mean","min","max","duration","count"];
@@ -7,14 +7,19 @@ const historyMetrics = ["change","delta","sum","mean","min","max","duration","co
 const historyConfirmations = Array.from({ length: 12 }, (_, i) => i + 1);
 const referenceModes = ["previous", "time_slot", "day_type", "same_weekday"];
 
-function referenceLabel(mode, daily) {
-  return daily ? `${mode}_daily` : mode;
+export function historyInterval(window) {
+  return Math.max(300, window / 6);
 }
 
-export function referenceLimits(mode) {
+function referenceLabel(mode, settings) {
+  return settings.window === 86400 ? mode + "_24h" : mode;
+}
+
+export function referenceLimits(mode, window) {
   if (mode === "same_weekday") return { initial: 8, min: 7, max: 12, unit: "week" };
   if (mode === "day_type") return { initial: 28, min: 28, max: 90, unit: "day" };
-  return { initial: mode === "time_slot" ? 14 : 30, min: 7, max: 90, unit: mode === "time_slot" ? "day" : "period" };
+  if (mode === "time_slot") return { initial: window === 86400 ? 30 : 14, min: 7, max: 90, unit: "day" };
+  return { initial: 30, min: 7, max: 90, unit: "period" };
 }
 
 export function historySettings(rule, read = () => undefined) {
@@ -28,13 +33,12 @@ export function historySettings(rule, read = () => undefined) {
   if (["count", "duration"].includes(metric)) config.target_state = get("target_state", "on");
   if (anomaly) {
     const mode = get("reference_mode");
-    if (mode !== "previous" && referenceModes.includes(mode) && (mode !== "time_slot" || config.window < 86400)) {
-      config.reference_mode = mode;
-    }
+    if (mode !== "previous" && referenceModes.includes(mode)) config.reference_mode = mode;
+    else if (config.window === 86400) config.reference_mode = "time_slot";
     const direction = rule.operator === "above" ? "up" : rule.operator === "below" ? "down" : "both";
     config.direction = get("direction", direction);
     config.sensitivity = get("sensitivity", "normal");
-    config.reference_periods = Number(get("reference_periods", referenceLimits(config.reference_mode).initial));
+    config.reference_periods = Number(get("reference_periods", referenceLimits(config.reference_mode, config.window).initial));
     if (config.sensitivity === "custom") {
       config.min_percent = Number(get("min_percent", 20));
       config.min_absolute = Number(get("min_absolute", 0));
@@ -47,30 +51,32 @@ export function historySettings(rule, read = () => undefined) {
   return config;
 }
 
-// The initial matching check counts. Calendar days stay in local days, including DST.
+// The first check starts the confirmation delay.
 export function confirmationDelay(count, step, duration) {
   return duration((count - 1) * step);
 }
 
-function intervalHint(settings, t) {
-  return t("rules.analysis.parts_help", {
-    count: settings.parts, duration: durationText.call({ _t: t }, settings.window / settings.parts),
-  });
+function resizeWindow(draft, before) {
+  const config = draft.analysis;
+  const step = historyInterval(config.window);
+  const delay = (config.confirmations - 1) * historyInterval(before.window);
+  const keepDelay = delay % step === 0 && delay / step < historyConfirmations.length;
+  config.confirmations = keepDelay ? 1 + delay / step : 1;
+  const parts = config.window * (config.parts ?? 1) / before.window;
+  const regular = config.parts > 1;
+  const keepParts = regular && Number.isInteger(parts) && parts >= 2 && parts <= 12;
+  if (config.metric === "change") config.parts = keepParts ? parts : 1;
+  draft._timingReset = !keepDelay || (regular && !keepParts);
 }
 
 function analysisControls(rule, settings) {
   const controls = { metric: historyMetrics, window: historyWindows, confirmations: historyConfirmations };
-  if (supportsEvaluationInterval(rule.source, settings)) {
-    // A stored interval equal to the window also means "end of period".
-    const aligned = rule.evaluation_interval === settings.window ? settings.window : 0;
-    controls.step = [aligned, ...historyWindows.filter((s) => s < settings.window && settings.window % s === 0)];
-  }
   if (settings.metric === "change") {
     // Shortest intervals first. One part means the switch is off.
     controls.parts = Array.from({ length: 11 }, (_, i) => 12 - i).filter((n) => settings.window % (300 * n) === 0);
   }
   if (rule.source === "anomaly") {
-    controls.reference_mode = referenceModes.filter((mode) => mode !== "time_slot" || settings.window < 86400);
+    controls.reference_mode = settings.window === 86400 ? referenceModes.slice(1) : referenceModes;
     controls.direction = ["both","up","down"];
     controls.sensitivity = ["high","normal","low","custom"];
   }
@@ -87,13 +93,9 @@ export function hydrateAnalysis(panel, onPreviewChange) {
   const rule = panel._editingRule;
   const settings = historySettings(rule);
   const choices = analysisControls(rule, settings);
-  const step = rule.evaluation_interval || settings.window;
+  const step = historyInterval(settings.window);
   const duration = (seconds) => panel._durationText(seconds);
   const t = (id, args) => panel._t(`rules.analysis.${id}`, args);
-  const delays = (interval) => historyConfirmations.map((count) => ({
-    value: String(count),
-    label: count === 1 ? t("none") : confirmationDelay(count, interval, duration),
-  }));
   const bindSwitch = (name, checked, apply) => {
     const selector = `#rule-analysis-${name}`;
     const toggle = panel.shadowRoot?.querySelector?.(selector);
@@ -120,46 +122,39 @@ export function hydrateAnalysis(panel, onPreviewChange) {
   });
   for (const [name, values] of Object.entries(choices)) {
     if (name === "parts" && settings.parts === 1) continue;
-    const current = name === "step" ? rule.evaluation_interval ?? 0 : settings[name] ?? values[0];
-    const options = name === "confirmations" ? delays(step) : values.map((value) => ({
+    const current = settings[name] ?? values[0];
+    const options = values.map((value) => ({
       value: String(value),
-      label: name === "window" && value === 86400 ? t("one_day")
-        : name === "step" && (!value || value === settings.window) ? t("aligned")
-        : name === "window" || name === "step" ? panel._durationText(value)
-        : name === "reference_mode" ? t(referenceLabel(value, settings.window === 86400))
+      label: name === "confirmations" ? (value === 1 ? t("none") : confirmationDelay(value, step, duration))
+        : name === "window" && value === 86400 ? t("hours_24")
+        : name === "window" ? duration(value)
+        : name === "reference_mode" ? t(referenceLabel(value, settings))
         : name === "parts" ? duration(settings.window / value)
         : t(value),
     }));
     panel._configureSelect(`rule-analysis-${name}`, options, String(current), (value) => {
       panel._captureRuleDraft();
       const draft = panel._editingRule;
-      if (name === "step") {
-        draft.evaluation_interval = Number(value);
-        const timing = panel.shadowRoot?.querySelector?.("#rule-analysis-confirmations");
-        if (timing) timing.options = delays(draft.evaluation_interval || settings.window);
-      } else draft.analysis[name] = typeof values[0] === "number" ? Number(value) : value;
+      draft.analysis[name] = typeof values[0] === "number" ? Number(value) : value;
       if (name === "reference_mode") {
-        if (value === "previous") draft.evaluation_interval = 0;
-        const before = referenceLimits(settings.reference_mode);
-        const next = referenceLimits(value);
+        const before = referenceLimits(settings.reference_mode, settings.window);
+        const next = referenceLimits(value, settings.window);
         // Keep custom lookbacks when compatible. Never reinterpret days as weeks.
         const count = draft.analysis.reference_periods;
         if (before.unit === "week" || next.unit === "week" || count === before.initial || count < next.min) {
           draft.analysis.reference_periods = next.initial;
         }
       }
-      if (name === "window") {
-        draft.evaluation_interval = 0;
-        delete draft.analysis.parts;
-      }
+      if (name === "window") resizeWindow(draft, settings);
       panel._ruleDirty = true;
-      if (name === "parts") {
-        const hint = panel.shadowRoot?.querySelector?.("[data-interval-hint]");
-        if (hint) hint.textContent = intervalHint(draft.analysis, (key, vars) => panel._t(key, vars));
+      if (name === "confirmations" || name === "parts") {
+        delete draft._timingReset;
+        const notice = panel.shadowRoot?.querySelector?.("[data-timing-reset]");
+        if (notice) notice.hidden = true;
       }
       if (["window", "metric", "reference_mode", "sensitivity"].includes(name)) {
         draft.analysis = historySettings(draft);
-        panel._refreshRuleConditionSection({ openAdvanced: name === "sensitivity" && value === "custom" });
+        panel._refreshRuleConditionSection({ openAdvanced: draft._timingReset || (name === "sensitivity" && value === "custom") });
       } else onPreviewChange?.();
     });
   }
@@ -187,22 +182,20 @@ export function renderAnalysisFields({ rule, t, renderTextField, renderNumberFie
   const choices = analysisControls(rule, config);
   const select = (name) => choices[name]?.length > 1 ? analysisSelect(name, t) : "";
   const period = rule.source === "period";
-  const limits = referenceLimits(config.reference_mode);
-  const daily = config.window === 86400;
+  const limits = referenceLimits(config.reference_mode, config.window);
   const numeric = (name, min, max, suffix, title = name, accessible = title) => renderNumberField(
     `rule-analysis-${name}`, label(title), config[name], suffix, min, max,
     { nameMode: "name", step: min === 0 ? "any" : "1", inset: true, accessible: label(accessible) },
   );
-  const unitName = daily && !config.reference_mode ? "day" : limits.unit;
   const info = [
     label(`help_${config.metric}`), period && label("period_help"),
     !period && label(config.reference_mode ? `${config.reference_mode}_help` : "anomaly_help"),
-    config.reference_mode && !daily && label("slot_help"),
+    config.reference_mode && label("slot_help"),
     !period && label("threshold_help"),
     label("confirmations_help"), label("recorder_help"), label("simulate_help"),
   ].filter(Boolean).join(" ");
   const referencePeriods = config.sensitivity
-    ? numeric("reference_periods", limits.min, limits.max, label(`${unitName}_unit`), "reference", `reference_${unitName}s`)
+    ? numeric("reference_periods", limits.min, limits.max, label(`${limits.unit}_unit`), "reference", `reference_${limits.unit}s`)
     : "";
   const custom = config.sensitivity === "custom";
   const toggle = (name, title, enabled) => `<div class="switch-field-row">
@@ -218,12 +211,13 @@ export function renderAnalysisFields({ rule, t, renderTextField, renderNumberFie
         ${custom ? `<small data-analysis-margins>${esc(analysisMargins(config, unit, t))}</small>` : ""}
       </div>
       <div class="analysis-grid analysis-settings">
-        ${select("step")}${select("confirmations")}
+        ${select("confirmations")}
       </div>
+      ${rule._timingReset ? `<small data-timing-reset role="status">${esc(label("timing_reset"))}</small>` : ""}
       ${choices.parts?.length ? toggle("regular", "require_regular", regular) : ""}
       ${regular ? `<div class="analysis-grid analysis-regular">
         ${select("parts")}
-        <small data-interval-hint>${esc(intervalHint(config, t))}</small>
+        <small data-interval-hint>${esc(label(choices.parts.length === 1 ? "parts_five" : "parts_help"))}</small>
       </div>` : ""}
       ${period ? "" : toggle("threshold", "require_threshold", Boolean(comparison))}
       ${!period && comparison ? `<div class="analysis-grid analysis-threshold">${comparison}</div>` : ""}
@@ -250,8 +244,10 @@ export function renderAnalysisFields({ rule, t, renderTextField, renderNumberFie
 
 export function analysisSummary(rule, t) {
   const settings = historySettings(rule);
-  const mode = settings.reference_mode ? ` · ${t(`rules.analysis.${referenceLabel(settings.reference_mode, settings.window === 86400)}`)}` : "";
-  const base = `${t(`rules.analysis.${settings.metric}`)} · ${durationText.call({ _t: t }, settings.window)}${mode}`;
+  const mode = settings.reference_mode ? ` · ${t(`rules.analysis.${referenceLabel(settings.reference_mode, settings)}`)}` : "";
+  const window = settings.window === 86400
+    ? t("rules.analysis.hours_24") : durationText.call({ _t: t }, settings.window);
+  const base = `${t(`rules.analysis.${settings.metric}`)} · ${window}${mode}`;
   const direction = rule.source === "anomaly" ? ` · ${t(`rules.analysis.${settings.direction}`)}` : "";
   const threshold = comparisonFreeRule(rule.source, rule.operator)
     ? "" : ` · ${t(`operators.${rule.operator}`)} ${[rule.value].flat().join(" / ")}`;
@@ -276,8 +272,12 @@ export function renderAnalysisResult(result, { t, language, timeZone }) {
     const slot = (entry) => {
       if (!item.reference_mode) return "";
       const start = (entry.window_start ?? entry.start) * 1000;
-      const daily = item.window === 86400;
-      const key = daily ? "daily_details" : item.reference_mode === "time_slot" ? "slot_details" : "weekday_details";
+      if (item.window === 86400) {
+        return `<div>${tr("rolling_details", {
+          start: showDate(start / 1000), end: showDate(entry.window_end ?? entry.end), count: entry.reference_count,
+        })}</div>`;
+      }
+      const key = item.reference_mode === "time_slot" ? "slot_details" : "weekday_details";
       return `<div>${tr(key, {
         day: weekday.format(start), start: clock.format(start),
         end: clock.format((entry.window_end ?? entry.end) * 1000), count: entry.reference_count,

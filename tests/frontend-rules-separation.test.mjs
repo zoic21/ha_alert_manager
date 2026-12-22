@@ -772,12 +772,12 @@ test("history defaults follow sensor classes only on entry and compatible settin
     assert.equal(draft.analysis.target_state, "off");
     assert.equal(draft.analysis.window, 3600);
     assert.equal(draft.analysis.confirmations, 3);
-    assert.equal(draft.evaluation_interval, 600);
-    assert.equal(draft.analysis.reference_mode, "time_slot");
+    assert.equal(serializeRuleDraft(draft).evaluation_interval, undefined);
+    assert.equal(draft.analysis.reference_mode, undefined);
     assert.equal("operator" in serializeRuleDraft(draft), false);
     assert.equal("parts" in draft.analysis, false);
     controls["rule-source"].change("period");
-    assert.equal(draft.evaluation_interval, 600);
+    assert.equal(serializeRuleDraft(draft).evaluation_interval, undefined);
     assert.equal("reference_mode" in draft.analysis, false);
     assert.equal("direction" in draft.analysis, false);
   }

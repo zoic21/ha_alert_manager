@@ -11,7 +11,6 @@ const VALIDATION_ERROR_KEYS = new Map([
   ["Invalid history target state", "invalid_history_target_state"],
   ["Invalid history confirmations", "invalid_history_confirmations"],
   ["Invalid history comparison", "invalid_history_comparison"],
-  ["Invalid history interval", "invalid_history_interval"],
   ["Invalid history parts", "invalid_history_parts"],
   ["Invalid anomaly settings", "invalid_anomaly_settings"],
   ["Invalid history range", "invalid_history_range"],

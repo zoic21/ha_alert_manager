@@ -225,7 +225,7 @@ def rule_to_yaml_data(
             "flapping_recovery": data.get("flapping_recovery"),
         }
     )
-    if source not in TRANSITION_SOURCES:
+    if source not in (*TRANSITION_SOURCES, *HISTORY_SOURCES):
         result["evaluation_interval"] = data.get("evaluation_interval", 0)
     if include_id:
         return {"id": data.get("id"), **result}

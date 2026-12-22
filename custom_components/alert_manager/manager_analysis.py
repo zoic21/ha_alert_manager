@@ -14,7 +14,7 @@ from homeassistant.helpers.event import async_track_point_in_utc_time
 from homeassistant.util import dt as dt_util
 
 from .analysis_recorder import async_analyze
-from .history_analysis import HISTORY_SOURCES, Row, make_plan
+from .history_analysis import HISTORY_SOURCES, Row, analysis_schedule
 from .models import AlertDetails, AlertRecord, Rule
 from .transactions import async_finish_non_interruptible
 
@@ -115,7 +115,7 @@ class _AnalysisMixin:
             timestamp = now.timestamp()
             retry = dt_util.utcnow() + timedelta(minutes=5)
             for rule in rules:
-                next_run = make_plan(rule, now).next_run
+                _, next_run = analysis_schedule(rule, now)
                 for entity_id in rule.entity_ids:
                     key = f"rule:{rule.id}:{entity_id}"
                     observation = results.get(key)

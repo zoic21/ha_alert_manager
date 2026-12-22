@@ -8,7 +8,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from functools import lru_cache
-from itertools import pairwise
+from itertools import chain
 from math import isfinite
 from statistics import median
 from typing import TYPE_CHECKING, Any
@@ -66,14 +66,14 @@ def validate_analysis(rule: Rule) -> None:
     ):
         raise ValueError("Invalid history confirmations")
     anomaly = rule.source == "anomaly"
+    # Historical timing is derived, never a second user setting.
+    rule.evaluation_interval = max(300, window // 6)
+    if anomaly and window == DAY:
+        # A rolling day compares the same local hours on preceding dates.
+        config.setdefault("reference_mode", "time_slot")
     mode = config.get("reference_mode")
     if "reference_mode" in config:
-        if (
-            not anomaly
-            or not isinstance(mode, str)
-            or mode not in REFERENCE_LIMITS
-            or (mode == "time_slot" and window == DAY)
-        ):
+        if not anomaly or not isinstance(mode, str) or mode not in REFERENCE_LIMITS:
             raise ValueError("Invalid history reference mode")
         allowed.add("reference_mode")
     if rule.has_comparison and rule.operator not in (
@@ -83,13 +83,6 @@ def validate_analysis(rule: Rule) -> None:
         "outside",
     ):
         raise ValueError("Invalid history comparison")
-    # Adjacent-period baselines must never overlap the window under test.
-    if rule.evaluation_interval and (
-        (anomaly and (not mode or window == DAY))
-        or rule.evaluation_interval not in WINDOWS
-        or window % rule.evaluation_interval
-    ):
-        raise ValueError("Invalid history interval")
     if metric == "change":
         allowed.add("parts")
         parts = config.get("parts", 1)
@@ -103,6 +96,8 @@ def validate_analysis(rule: Rule) -> None:
         allowed.update({"reference_periods", "sensitivity"})
         sensitivity = config.setdefault("sensitivity", "normal")
         default, minimum, maximum = REFERENCE_LIMITS[mode]
+        if mode == "time_slot" and window == DAY:
+            default = 30
         if not _integer(
             config.setdefault("reference_periods", default), minimum, maximum
         ) or sensitivity not in (*SENSITIVITIES, "custom"):
@@ -124,46 +119,46 @@ def validate_analysis(rule: Rule) -> None:
 
 @dataclass(frozen=True, slots=True)
 class Plan:
-    """Closed UTC ranges. Calendar days follow the configured local timezone."""
+    """Fixed-width UTC ranges with optional local-time comparisons."""
 
     ranges: tuple[tuple[int, int], ...]
     first: int
     next_run: datetime
     resolution: int
     slot_zone: tzinfo | None = None
+    reference_stride: int = 1
 
     @property
     def period(self) -> str:
         return "hour" if self.resolution == 3600 else "5minute"
 
 
+def analysis_schedule(rule: Rule, now: datetime) -> tuple[int, datetime]:
+    """Return the last settled boundary and next deadline without reading history."""
+    step = rule.evaluation_interval
+    end = int((now.astimezone(UTC) - SETTLE).timestamp())
+    end -= end % step
+    return end, datetime.fromtimestamp(end + step, UTC) + SETTLE
+
+
 def make_plan(rule: Rule, now: datetime, days: int = 0) -> Plan:
     """Align the same windows for preview, startup and subsequent evaluations."""
     config = rule.analysis
     width = config["window"]
-    step = rule.evaluation_interval or width
+    step = rule.evaluation_interval
     slot_zone = now.tzinfo if config.get("reference_mode") else None
     reference = 0 if slot_zone else config.get("reference_periods", 0)
-    warmup = reference + config["confirmations"] - 1
-    end = int((now.astimezone(UTC) - SETTLE).timestamp())
-    if step == DAY:
-        local = datetime.fromtimestamp(end, now.tzinfo)
-        midnight = local.replace(hour=0, minute=0, second=0, microsecond=0)
-        count = (days or 1) + warmup
-        edges = [
-            int((midnight - timedelta(days=i)).timestamp())
-            for i in range(count, -2, -1)
-        ]
-        ranges = tuple(pairwise(edges[:-1]))
-        following = edges[-1]
-    else:
-        end -= end % step
-        count = (days * DAY // step or 1) + warmup
-        ranges = tuple(
-            (point - width, point)
-            for point in range(end - (count - 1) * step, end + 1, step)
-        )
-        following = end + step
+    # Replay needs every shifted window. Live checks only need adjacent
+    # references ending before the first confirmation.
+    stride = width // step if days and reference else 1
+    confirmations = config["confirmations"] - 1
+    end, next_run = analysis_schedule(rule, now)
+    checks = (days * DAY // step or 1) + confirmations
+    first = end - (checks - 1) * step
+    history = range(first - reference * width, first, step if days else width)
+    ranges = tuple(
+        (point - width, point) for point in chain(history, range(first, end + 1, step))
+    )
     size = (
         3600
         if step % 3600 == 0 and width % (3600 * config.get("parts", 1)) == 0
@@ -172,7 +167,12 @@ def make_plan(rule: Rule, now: datetime, days: int = 0) -> Plan:
     if ranges[0][0] % size:
         size = 300
     return Plan(
-        ranges, warmup, datetime.fromtimestamp(following, UTC) + SETTLE, size, slot_zone
+        ranges,
+        len(history) + confirmations,
+        next_run,
+        size,
+        slot_zone,
+        stride,
     )
 
 
@@ -387,13 +387,6 @@ def _slot_windows(
             if not (minutes := slots.get(_day_group(day, mode))):
                 continue
             midnight = datetime.fromordinal(day).replace(tzinfo=zone)
-            if width == DAY:
-                # Two local midnights can be 23 or 25 hours apart.
-                start = int(midnight.timestamp())
-                end = int((midnight + timedelta(days=1)).timestamp())
-                if lower <= start and end <= upper:
-                    windows[day, 0] = (start, end)
-                continue
             for minute in minutes:
                 local = midnight + timedelta(minutes=minute)
                 start = int(local.timestamp())
@@ -401,7 +394,7 @@ def _slot_windows(
                 # second occurrence only if the first window changes UTC offset.
                 if _clock(start, zone) != (day, minute):
                     continue
-                if _clock_change(start, start + width, zone):
+                if width != DAY and _clock_change(start, start + width, zone):
                     start = int(local.replace(fold=1).timestamp())
                     if _clock_change(start, start + width, zone):
                         continue
@@ -447,11 +440,8 @@ def _slot_measurements(
     def reference(start: int, limit: int) -> tuple[Band | None, int]:
         day, minute = _clock(start, zone)
         # Exclude every window touching the confirmation block or the incident.
-        if width == DAY:
-            last = _clock(limit, zone)[0] - 1
-        else:
-            last, latest = _clock(limit - width, zone)
-            last -= int(minute > latest)
+        last, latest = _clock(limit - width, zone)
+        last -= int(minute > latest)
         return lookup(minute, min(day - 1, last), _day_group(day, mode))
 
     return values[: len(plan.ranges)], reference
@@ -500,7 +490,12 @@ def analyze(
             band, count = references[-1]
             bands = [b for b, _ in references]
         elif reference:
-            previous = [n for n in values[first - reference : first] if n is not None]
+            stride = plan.reference_stride
+            previous = [
+                n
+                for n in values[first - reference * stride : first : stride]
+                if n is not None
+            ]
             count = len(previous)
             if band is None and count >= 7 and not incomplete:
                 band = _band(config, previous)

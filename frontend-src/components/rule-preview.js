@@ -1,7 +1,7 @@
 import { RANGE_RULE_OPERATORS, TEXT_RULE_OPERATORS, TRANSITION_RULE_SOURCES, VARIATION_RULE_SOURCES } from "../utils/constants.js";
 import { comparisonFreeRule, durationText, isAnalysisSource } from "../utils/formatting.js";
 import { esc } from "../utils/escaping.js";
-import { historySettings, analysisUnit, confirmationDelay, referenceLimits } from "./history-rule.js";
+import { historySettings, historyInterval, analysisUnit, confirmationDelay, referenceLimits } from "./history-rule.js";
 
 // Describe the draft only. The rule tester remains the sole source of evaluation results.
 function previewComparison(rule, subject, unit, tr, format) {
@@ -27,19 +27,19 @@ function previewComparison(rule, subject, unit, tr, format) {
 
 function historyPreview(rule, unit, tr, duration, format) {
   const config = historySettings(rule);
-  const step = rule.evaluation_interval || config.window;
-  const daily = step === 86400;
+  const step = historyInterval(config.window);
   const mode = config.reference_mode;
-  const limits = referenceLimits(mode);
+  const limits = referenceLimits(mode, config.window);
   const state = String(config.target_state ?? "").trim();
   if (config.target_state !== undefined && !state) return [];
-  const subject = tr(daily ? "daily" : "window", {
+  const subject = tr(config.window === 86400 ? "hours_24" : "window", {
     subject: tr(config.metric, { state }), duration: duration(config.window),
   });
   const hasThreshold = !comparisonFreeRule(rule.source, rule.operator);
   const condition = !hasThreshold
     ? tr(config.direction, { subject })
-    : previewComparison(rule, subject, analysisUnit(config, unit), tr, format);
+    : previewComparison(rule, config.direction ? tr(`also_${config.direction}`, { subject }) : subject,
+      analysisUnit(config, unit), tr, format);
   const count = config.confirmations;
   const lookback = config.reference_periods;
   if (!condition || !Number.isInteger(count) || count < 1 || count > 12
@@ -49,23 +49,12 @@ function historyPreview(rule, unit, tr, duration, format) {
     details.push(tr("parts", { duration: duration(config.window / config.parts) }));
   }
   if (count > 1) {
-    const confirmation = daily ? tr("consecutive_days", { count })
-      : tr("confirmation_delay", { delay: confirmationDelay(count, step, duration) });
-    details.push({ emphasis: confirmation });
+    details.push({ emphasis: tr("confirmation_delay", { delay: confirmationDelay(count, step, duration) }) });
   }
   const schedule = [];
-  if (lookback) {
-    const key = mode ? (daily ? `${mode}_daily` : mode) : daily ? "days" : "periods";
-    schedule.push(tr(key, { count: lookback }));
-  }
-  schedule.push(daily ? tr("midnight") : step < config.window
-    ? tr("rolling", { duration: duration(step) }) : tr("settle"));
-  return [
-    config.direction && hasThreshold
-      ? tr(`also_${config.direction}`, { condition }) : condition,
-    "",
-    [...details, schedule.join(" ")],
-  ];
+  if (lookback) schedule.push(tr(mode || "periods", { count: lookback }));
+  schedule.push(tr(step === 3600 ? "hourly" : "rolling", { duration: duration(step) }));
+  return [condition, "", [...details, schedule.join(" ")]];
 }
 
 function standardPreview(rule, unit, tr, duration, format) {

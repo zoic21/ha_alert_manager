@@ -48,7 +48,7 @@ interval has not elapsed. **Test** and manual reevaluation also run immediately.
 
 A short anomaly or recovery between checks can be missed. Leave the interval at
 zero when every change matters. Transitions and sequences always observe events
-and do not offer this setting.
+and do not offer this setting. Historical rules calculate their own check frequency as described below.
 
 ## Find and organize rules
 
@@ -109,13 +109,21 @@ Select an entity, choose **Period analysis** or **Unusual behavior**, then choos
 | Sum of values (`sum`) | Sum of new numeric states. Repeated identical reports cannot be counted separately. |
 | Time spent in a state, number of entries into a state (`duration`, `count`) | Raw history and a `target_state`, such as `on`. Time is in seconds. An ongoing state contributes time, without an extra entry at the start. |
 
-Choose a window from 5 minutes to 24 hours. Checks run five minutes after a window closes to allow for Recorder processing. Daily checks use local midnight including daylight saving changes. Other checks align to UTC clock boundaries. Whole-hour windows use hourly statistics when the interval and subdivisions allow it. Finer checks require five-minute statistics, which may have shorter retention. Raw metrics need the `recorder.get_history` action. Statistic metrics need `recorder.get_statistics`.
+**Choose the analysis window.** Alert Manager checks the most recent window at intervals of one sixth of its length, with at least five minutes between checks. The summary shows the interval. This applies to both historical modes and every comparison.
 
-In **Advanced settings**, choose how often to check the condition and how long it must keep matching. New rules in the visual editor start with **Confirmation delay → None**. A matching check can then open an alert immediately.
+| Analysis window | Time between checks |
+| --- | --- |
+| 5, 10, 15 or 30 minutes | 5 minutes |
+| 1, 2, 3 or 4 hours | 10, 20, 30 or 40 minutes respectively |
+| 6, 8, 12 or 24 hours | 1 hour, 1 hour 20 minutes, 2 hours or 4 hours respectively |
 
-- **Check frequency** moves the analysis window forward. Checking a two-hour window every ten minutes reuses 110 minutes of data. **End of period** uses consecutive whole windows.
-- **Confirmation delay** starts at the first matching check. A non-matching check resets the delay. For unusual behavior, all checks must be on the same side of the usual range. With a ten-minute frequency and a 90-minute delay, the first match at 08:05 can trigger an alert at 09:35. The Recorder offset is already included.
-- In YAML, `analysis.confirmations` still counts matching checks from 1 to 12, including the first. The example above uses `confirmations: 10`. Changing frequency keeps that count and updates the displayed delay. For full calendar days, a one-day delay requires two consecutive matching days, including across daylight saving changes.
+A two-hour check at 10:05 covers 08:00–10:00. The next check at 10:25 covers 08:20–10:20. The five-minute offset allows Recorder to finish saving data. Windows align to UTC clock boundaries. Whole-hour windows use hourly statistics when the interval and subdivisions allow it. Finer checks require five-minute statistics, which may have shorter retention. Raw metrics need the `recorder.get_history` action. Statistic metrics need `recorder.get_statistics`.
+
+**Confirmation delay** in **Advanced settings** starts at the first matching check. New rules in the visual editor start with **None**. With checks every 20 minutes and a one-hour delay, a first match at 10:05 must still match at 10:25, 10:45 and 11:05. A non-matching check resets the delay. For unusual behavior, all checks must be on the same side of the usual range.
+
+The same timing applies to existing historical rules. Remove `evaluation_interval` from their YAML. The editor and engine derive it from `analysis.window`. When updating, check the confirmation delay and any message referring to complete calendar days. With a 24-hour window, two matching checks are now four hours apart. Seven matching checks span 24 hours.
+
+In the editor, changing the analysis window recalculates the frequency and keeps compatible delays and meter subdivisions. The editor warns when it resets an incompatible setting. `analysis.confirmations` counts matching checks from 1 to 12, including the first. The one-hour delay above uses `confirmations: 4`.
 
 For **Meter total**, optionally turn on **Require regular increases**. Choose an **Interval** within the analysis window. A two-hour window with a 30-minute interval requires a positive increase in each of four half-hours (`analysis.parts: 4`). A single large draw fails this check. Several separate draws can pass it even if water did not flow continuously. Turning this off uses `parts: 1`. This option works independently of **Add a fixed threshold** in unusual behavior rules. A five-minute window cannot be subdivided.
 
@@ -127,16 +135,15 @@ entity_ids: [sensor.water_meter]
 source: period
 operator: above
 value: 0.006
-evaluation_interval: 600
 analysis:
   metric: change
   window: 7200
   parts: 4
 ```
 
-By default, **Unusual behavior** compares non-overlapping windows with the previous 7–90 periods (default 30). At least seven complete reference values are needed. The reference excludes the current window and the entire confirmation sequence. A daily rule with two confirmations can therefore first trigger after nine complete days. By default, short windows compare adjacent periods.
+For windows shorter than 24 hours, **Unusual behavior** defaults to the previous 7–90 complete periods (default 30). For a two-hour window, the references are consecutive two-hour periods even though the rule checks every 20 minutes. At least seven complete values are needed. The reference excludes the current window and the entire confirmation sequence.
 
-The normal range is centred on the median. Its half-width is the largest of the absolute floor, the percentage of the absolute median, and a multiplier times 1.4826 times the median absolute deviation. High, normal and low sensitivity use 10% and 2, 20% and 3, or 35% and 4 respectively. Choose custom sensitivity for an absolute floor, especially near zero. All confirmations must fall outside the range on the same permitted side. In this mode an open alert keeps its original reference until a valid reading no longer matches.
+The normal range is centred on the median. Its half-width is the largest of the absolute floor, the percentage of the absolute median, and a multiplier times 1.4826 times the median absolute deviation. High, normal and low sensitivity use 10% and 2, 20% and 3, or 35% and 4 respectively. Choose custom sensitivity for an absolute floor, especially near zero. All confirmations must fall outside the range on the same permitted side. Previous-period comparisons keep the original range throughout an open alert. Time-based comparisons use each slot’s own range and exclude the open incident.
 
 ```yaml
 name: Unusual fridge consumption
@@ -155,7 +162,7 @@ The blue summary shows meter total thresholds below 1 m³ in litres. For example
 
 **Simulate** replays the last seven days using the unsaved settings. This covers a full week independently of the measurement window and reference period. A rule comparing the same hours over 14 days still uses 14 earlier days for each check. It starts with no open alert, uses earlier measurements for reference and confirmation, and only looks backwards at each step. An incident already under way can appear at the first qualifying check. Expand each entity to see coverage, the latest reading and the 100 most recent episodes, including trigger values, expected ranges and recovery times. The total includes all episodes. The preview leaves live alerts, timers, storage and notifications untouched. Its range is never saved with the rule.
 
-Missing or incomplete windows cannot open or clear an alert. Check the entity's Recorder inclusion, statistics support and retention if the preview shows gaps. Very busy raw histories are split into bounded reads. If Recorder still truncates a response, reduce the preview range or use a statistical measurement. Monitoring checks the most recent closed window on startup or resume. It does not send missed historical notifications.
+Missing or incomplete windows cannot open or clear an alert. Check the entity's Recorder inclusion, statistics support and retention if the preview shows gaps. Very busy raw histories are split into bounded reads. If Recorder still truncates a response, use a statistical measurement or a shorter reference history. Monitoring checks the most recent closed window on startup or resume. It does not send missed historical notifications.
 
 #### Require a threshold as well
 
@@ -175,11 +182,11 @@ Under **Unusual behavior → Compare with**, choose which past measurements are 
 | Same weekday and time | 08:00–10:00 on Mondays only | `same_weekday` | 7–12 weeks, default 8 |
 
 - **Weekday or weekend** groups Monday through Friday together and Saturday and Sunday together. Holidays follow their regular day of the week. A 28-day reference contains up to 20 weekdays or 8 weekend days.
-- For **1 day**, choose **Previous days**, **Weekday or weekend** or **Same day of the week**. Each measurement covers the full local day from midnight to midnight, including 23- or 25-hour days. For example, `same_weekday` with `reference_periods: 8` compares a Monday with up to eight earlier Mondays. Two confirmations still mean two consecutive days, each compared with its own references.
-- For shorter windows, all three time-based comparisons allow a shorter calculation interval. A rolling check covering 19:10–21:10 uses those local hours on earlier comparable dates. Ten minutes later, it uses 19:20–21:20. A slot spanning midnight belongs to the day it starts in Home Assistant's time zone. A repeated hour counts at most once per date. Missing hours and slots crossing a clock change are skipped.
+- For **24 hours**, each check covers the last 24 elapsed hours, including across daylight saving changes. Choose the same time on previous days (default 30 days), the same time on weekdays or weekends, or the same weekday and time. Two confirmations are four hours apart.
+- A slot spanning midnight belongs to the day it starts in Home Assistant's time zone. A repeated hour counts at most once per date. Missing hours and shorter slots crossing a clock change are skipped.
 - Each check needs **seven complete matching observations**. A short history keeps the rule in learning mode. Other days or hours never fill the gaps. The confirmation sequence and any open incident are excluded from learning, including after a restart.
 
-This example requires a consumption above 5.9 litres over two hours on a meter in m³, a positive change in each half-hour, and an unusually high reading. The confirmation delay is 1 hour 40 minutes with checks every 10 minutes (`confirmations: 11`).
+This example requires a consumption above 5.9 litres over two hours on a meter in m³, a positive change in each half-hour, and an unusually high reading. The confirmation delay is 1 hour 40 minutes with checks every 20 minutes (`confirmations: 6`).
 
 ```yaml
 name: Unusual sustained water use
@@ -187,12 +194,11 @@ entity_ids: [sensor.water_meter]
 source: anomaly
 operator: above
 value: 0.0059
-evaluation_interval: 600
 analysis:
   metric: change
   window: 7200
   parts: 4
-  confirmations: 11
+  confirmations: 6
   reference_mode: time_slot
   direction: up
   reference_periods: 14

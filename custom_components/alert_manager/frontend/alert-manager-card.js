@@ -282,9 +282,8 @@ function comparisonFreeRule(source, operator) {
     || (source === "anomaly" && !VARIATION_RULE_OPERATORS.has(operator));
 }
 
-function supportsEvaluationInterval(source, analysis) {
-  if (source === "anomaly") return Boolean(analysis?.reference_mode) && analysis.window < 86400;
-  return !TRANSITION_RULE_SOURCES.has(source) && source !== "value_sequence";
+function supportsEvaluationInterval(source) {
+  return !isAnalysisSource(source) && !TRANSITION_RULE_SOURCES.has(source) && source !== "value_sequence";
 }
 
 const ruleToYaml = (rule) => {
@@ -338,7 +337,7 @@ const ruleToYaml = (rule) => {
   }
   lines.push(
     `duration: ${yamlValue(source === "value_sequence" || isAnalysisSource(source) ? 0 : rule.duration)}`,
-    ...(supportsEvaluationInterval(source, rule.analysis) ? [`evaluation_interval: ${yamlValue(rule.evaluation_interval ?? 0)}`] : []),
+    ...(supportsEvaluationInterval(source) ? [`evaluation_interval: ${yamlValue(rule.evaluation_interval ?? 0)}`] : []),
     `message: ${yamlValue(rule.message)}`,
     `update_message_when_active: ${yamlValue(rule.update_message_when_active ?? false)}`,
     `condition_template: ${yamlValue(source === "value_sequence" || isAnalysisSource(source) ? null : rule.condition_template)}`,

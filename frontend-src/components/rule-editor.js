@@ -29,7 +29,8 @@ export function normalizeRuleDraft(rule = {}) {
       steps: (rule.steps ?? [newSequenceStep(), newSequenceStep()]).map((step) => ({ ...step, value: Array.isArray(step.value) ? [...step.value] : step.value })),
     };
     if (isAnalysisSource(normalized.source)) {
-      normalized.analysis = historySettings(normalized);
+      normalized.analysis = historySettings(rule);
+      normalized.evaluation_interval = 0;
       normalized.duration = 0;
     }
     if ((normalized.source === "period" || VARIATION_RULE_SOURCES.has(normalized.source))
@@ -109,7 +110,7 @@ export function captureRuleDraftFromForm(form, currentRule = {}, selectorValues 
       resolve_mode: value("resolve_mode") ?? currentRule.resolve_mode ?? "duration",
       resolve_condition: captureResolutionCondition(form, currentRule.resolve_condition),
       duration: Number(value("duration") ?? currentRule.duration ?? 900),
-      evaluation_interval: Number(value(isAnalysisSource(source) ? "rule-analysis-step" : "evaluation_interval") ?? currentRule.evaluation_interval ?? 0),
+      evaluation_interval: Number(value("evaluation_interval") ?? currentRule.evaluation_interval ?? 0),
       message: String(selectorValues.message || currentRule.message || ""),
       update_message_when_active: Boolean(
         form.querySelector?.("#rule-update-message-when-active")?.checked
@@ -199,7 +200,7 @@ export function serializeRuleDraft(draft) {
         ? { resolve_condition: { ...draft.resolve_condition } } : {}),
       ...(isAnalysisSource(source) ? { analysis: historySettings(draft) } : {}),
       duration: source === "value_sequence" || isAnalysisSource(source) ? 0 : Number(draft.duration),
-      evaluation_interval: supportsEvaluationInterval(source, draft.analysis) ? Number(draft.evaluation_interval ?? 0) : 0,
+      ...(!isAnalysisSource(source) ? { evaluation_interval: supportsEvaluationInterval(source) ? Number(draft.evaluation_interval ?? 0) : 0 } : {}),
       message: String(draft.message ?? "").trim() || null,
       update_message_when_active: Boolean(draft.update_message_when_active),
       condition_template: source === "value_sequence" || isAnalysisSource(source) ? null : String(draft.condition_template ?? "").trim() || null,
@@ -568,7 +569,7 @@ function renderRuleAttribute(rule, t) {
 
 function renderRuleOptions({ rule, t, renderNumberField, flappingAvailable, optionsOpen, editorError }, optionalTemplate) {
     const historical = isAnalysisSource(rule.source);
-    const interval = !historical && supportsEvaluationInterval(rule.source)
+    const interval = supportsEvaluationInterval(rule.source)
       ? renderNumberField("evaluation_interval", t("rules.evaluation_interval"), rule.evaluation_interval ?? 0, t("units.seconds"), 0, MAX_DURATION_SECONDS, { nameMode: "name", help: t("rules.evaluation_interval_help") })
       : "";
     return `<ha-expansion-panel class="rule-options" ${optionsOpen || editorError ? "expanded" : ""}>
@@ -1189,12 +1190,8 @@ export function hydrateRuleEditorControls() {
           const measurements = ids?.length && ids.every((id) =>
             this._hass?.states?.[id]?.attributes?.state_class === "measurement");
           rule.analysis = { metric: measurements ? "mean" : "change", confirmations: 1 };
-          rule.evaluation_interval = 0;
-        } else if (value === "anomaly" && rule.evaluation_interval > 0
-          && rule.evaluation_interval < rule.analysis.window && rule.analysis.window < 86400) {
-          // A rolling baseline must use the same local time on earlier days.
-          rule.analysis.reference_mode = "time_slot";
         }
+        rule.evaluation_interval = 0;
         const hasThreshold = wasHistorical && VARIATION_RULE_OPERATORS.has(rule.operator)
           && [rule.value].flat().some((item) => String(item ?? "").trim());
         if (!hasThreshold) {
@@ -1202,7 +1199,6 @@ export function hydrateRuleEditorControls() {
           rule.value = "";
         }
         rule.analysis = historySettings(rule);
-        if (!supportsEvaluationInterval(value, rule.analysis)) rule.evaluation_interval = 0;
         rule.duration = 0;
         rule.condition_template = "";
       }
