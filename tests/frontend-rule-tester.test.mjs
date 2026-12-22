@@ -299,6 +299,27 @@ function historyPanel(language, source, analysis = {}) {
   return panel;
 }
 
+test("the editor distinguishes a condition baseline from the change over a rolling window", () => {
+  for (const [language, source, hint, metric, summary] of [
+    ["fr", "Variation depuis une condition", "à partir du moment où une condition est remplie", "Écart entre début et fin", "l’écart entre début et fin"],
+    ["en", "Change since a condition was met", "from the moment a condition is met", "Change from start to end", "the change from start to end"],
+  ]) {
+    const variation = historyPanel(language, "value_variation");
+    const picker = variation._renderRuleEditor();
+    assert.ok(picker.includes(`${source}<small>`));
+    assert.ok(picker.includes(hint));
+    for (const mode of ["period", "anomaly"]) {
+      const panel = historyPanel(language, mode, { metric: "delta", window: 7200 });
+      const controls = {};
+      panel._configureSelect = (id, options) => { controls[id] = options; };
+      hydrateAnalysis(panel);
+      assert.equal(controls["rule-analysis-metric"].find(({ value }) => value === "delta").label, metric);
+      assert.ok(panel._renderRuleEditor().includes(summary));
+      assert.ok(analysisSummary(panel._editingRule, panel._t).startsWith(metric));
+    }
+  }
+});
+
 test("both historical modes use native fields, with appropriate comparison and confirmation controls", () => {
   for (const language of ["en", "fr"]) {
     const period = historyPanel(language, "period");

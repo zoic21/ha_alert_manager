@@ -4010,7 +4010,7 @@ test("custom rule choices use native Home Assistant selects", () => {
     { value: "value", label: "Valeur actuelle" },
     { value: "unchanged", label: "Sans changement" },
     { value: "jinja", label: "Jinja" },
-    { value: "value_variation", label: "Variation" },
+    { value: "value_variation", label: "Variation depuis une condition" },
     { value: "value_transition", label: "Transition" },
     { value: "value_sequence", label: "Séquence" },
     { value: "period", label: "Sur une période" },
@@ -4183,7 +4183,7 @@ test("variation with an optional attribute requires its starting Jinja condition
   const editor = panel._renderRuleEditor();
   assert.match(editor, /Condition Jinja de début/);
   assert.match(editor, /rule-condition-template"[^>]* required aria-required="true"/);
-  assert.match(editor, /Capture la référence au passage à true/);
+  assert.match(editor, /La valeur de départ est enregistrée quand la condition devient vraie et effacée quand elle redevient fausse/);
   assert.match(editor, /<ha-selector id="rule-attribute" data-field="attribute" label="[^"\n]+" helper="[^"\n]+"><\/ha-selector>/);
   assert.match(editor, /sans joker/);
 
@@ -4201,7 +4201,7 @@ test("variation with an optional attribute requires its starting Jinja condition
   assert.equal(panel._notice, null);
   assert.equal(
     panel._ruleEditorError,
-    "La condition Jinja de début est obligatoire avec une source de variation.",
+    "Indiquez la condition Jinja qui démarre le suivi de la variation.",
   );
 
   panel._editingRule.condition_template = "{{ true }}";

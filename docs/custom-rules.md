@@ -77,7 +77,7 @@ attribute comparisons omit the unit.
 | Current value | `value` | Compare the state or an attribute with an expected value, threshold or range. |
 | Period analysis | `period` | Compare an aggregate over a completed window with a threshold or range. |
 | Unusual behavior | `anomaly` | Compare with previous periods or the same hours on earlier days. Optionally require a threshold too. |
-| Variation | `value_variation` | Measure a numeric change from a baseline recorded when a Jinja condition becomes true. |
+| Change since a condition was met | `value_variation` | Measure a numeric change from a baseline recorded when a Jinja condition becomes true. |
 | Sequence | `value_sequence` | Recognize 2–20 ordered conditions on the same state or attribute before creating an alert. |
 | Transition | `value_transition` | Observe a specific `from_value` → `to_value` change and resolve the resulting alert after a duration, when the arrival value is left, or when a value condition matches. |
 | No change | `unchanged` or `value` with `operator: unchanged` | Detect inactivity for the configured duration on the whole entity, its state or one attribute. |
@@ -87,7 +87,7 @@ Value comparisons include equality, inequality, contains/not contains, above/bel
 
 Under **No change**, choose **Entire entity** to restart the timer whenever the state or any attribute changes (`source: unchanged`). Choose **State or one attribute** to ignore unrelated changes (`source: value` with `operator: unchanged`). Leave the attribute empty to track the state alone. For example, a fridge sensor reporting a new battery level restarts the whole-entity timer, while a timer tracking its temperature state keeps running.
 
-For Current value, Variation, Transition and Sequence, an omitted or empty `attribute` targets the state; a populated `attribute` targets that attribute. Missing attributes never fall back to the state. Nested paths are supported; wildcard paths such as `data.*.key` are limited to regular comparisons.
+For **Current value**, **Change since a condition was met**, **Transition** and **Sequence**, an omitted or empty `attribute` targets the state; a populated `attribute` targets that attribute. Missing attributes never fall back to the state. Nested paths are supported; wildcard paths such as `data.*.key` are limited to regular comparisons.
 
 ### Delays, conditions and messages
 
@@ -108,7 +108,7 @@ The editor offers **Minimum value** and **Maximum value** only in **Unusual beha
 | Meter total (`change`) | Change in a cumulative statistic with a sum, in the meter's unit. Uses Recorder's handling of meter resets. A previous bucket is required to avoid attributing a gap to a single reading. |
 | Average (`mean`) | Measurement statistics covering the whole window, averaged over equal-length statistic buckets. |
 | Minimum and maximum (`min`, `max`) in **Unusual behavior** | Lowest or highest recorded measurement over the whole window. |
-| Change from start to finish (`delta`) | Last numeric state minus the state at the start, including any reset. |
+| Change from start to end (`delta`) | Last numeric state minus the state at the start, including any reset. |
 | Sum of values (`sum`) | Sum of new numeric states. Repeated identical reports cannot be counted separately. |
 | Time spent in a state, number of entries into a state (`duration`, `count`) | Raw history and a `target_state`, such as `on`. Time is in seconds. An ongoing state contributes time, without an extra entry at the start. |
 
@@ -212,9 +212,11 @@ For this example, change `reference_mode` to `day_type` and `reference_periods` 
 
 **Simulate** replays seven days and shows the number of comparable observations and learned range for each activation. The reference history must also be available *before* the replay. For example, an eight-week reference plus a seven-day simulation can use nine weeks of data, plus any confirmation and measurement lookback. Check Recorder retention if results show learning or missing data, particularly for raw history and five-minute statistics.
 
-### Variations
+### Change since a condition was met
 
-A variation measures the current numeric value minus the baseline, rather than comparing the absolute value. The baseline starts when the Jinja condition becomes true and belongs to that condition window. This can detect heating without a sufficient temperature rise or insufficient progress during a running cycle.
+Choose **Change since a condition was met** to track a change from a specific moment. For example, to check how much a room has warmed since the heating started, use the heating state as the Jinja condition. Alert Manager records the temperature when the condition becomes true and subtracts it from each current reading. It clears the starting value when the condition becomes false.
+
+For a rolling window, choose **Period analysis** and **Change from start to end**. With a two-hour window, each check compares the temperature at the end of the window with the temperature two hours earlier, regardless of when the heating started.
 
 ### Transitions and automatic resolution
 
