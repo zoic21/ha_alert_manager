@@ -1497,7 +1497,7 @@ function reportFormValidity(form, { includeDrawer = true } = {}) {
     if (typeof field.reportValidity === "function") {
       const fieldValid = field.reportValidity();
       if (!fieldValid) {
-        const panel = field.closest?.(".analysis-advanced") ?? field.closest?.(".rule-information, .rule-options");
+        const panel = field.closest?.(".rule-information, .rule-advanced, .rule-options");
         if (panel && !panel.expanded) {
           panel.expanded = true;
           panel.updateComplete?.then(() => field.focus?.());
@@ -4824,7 +4824,8 @@ async function switchNotificationEditor(panel) {
 
 // Source: frontend-src/components/history-rule.js
 const historyWindows = [300,600,900,1800,3600,7200,10800,14400,21600,28800,43200,86400];
-const historyMetrics = ["change","delta","sum","mean","min","max","duration","count"];
+const anomalyMetrics = ["change","delta","sum","mean","min","max","duration","count"];
+const periodMetrics = anomalyMetrics.filter((metric) => metric !== "min" && metric !== "max");
 
 const historyConfirmations = Array.from({ length: 12 }, (_, i) => i + 1);
 const referenceModes = ["previous", "time_slot", "day_type", "same_weekday"];
@@ -4892,12 +4893,13 @@ function resizeWindow(draft, before) {
 }
 
 function analysisControls(rule, settings) {
-  const controls = { metric: historyMetrics, window: historyWindows, confirmations: historyConfirmations };
+  const controls = { metric: periodMetrics, window: historyWindows, confirmations: historyConfirmations };
   if (settings.metric === "change") {
     // Shortest intervals first. One part means the switch is off.
     controls.parts = Array.from({ length: 11 }, (_, i) => 12 - i).filter((n) => settings.window % (300 * n) === 0);
   }
   if (rule.source === "anomaly") {
+    controls.metric = anomalyMetrics;
     controls.reference_mode = settings.window === 86400 ? referenceModes.slice(1) : referenceModes;
     controls.direction = ["both","up","down"];
     controls.sensitivity = ["high","normal","low","custom"];
@@ -4954,6 +4956,10 @@ function hydrateAnalysis(panel, onPreviewChange) {
         : name === "parts" ? duration(settings.window / value)
         : t(value),
     }));
+    // Keep an existing period minimum or maximum readable without offering it as a new choice.
+    if (name === "metric" && !values.includes(current)) {
+      options.unshift({ value: current, label: t(current), disabled: true });
+    }
     panel._configureSelect(`rule-analysis-${name}`, options, String(current), (value) => {
       panel._captureRuleDraft();
       const draft = panel._editingRule;
@@ -4998,7 +5004,7 @@ function analysisSelect(name, t) {
   return `<div class="field analysis-${name}"><ha-select id="rule-analysis-${name}" data-field="rule-analysis-${name}" label="${esc(t(`rules.analysis.${name}`))}"></ha-select></div>`;
 }
 
-function renderAnalysisFields({ rule, t, renderTextField, renderNumberField, comparison, unit, expanded }) {
+function renderAnalysisFields({ rule, t, renderTextField, renderNumberField, comparison, unit }) {
   const config = historySettings(rule);
   const label = (name) => t(`rules.analysis.${name}`);
   const choices = analysisControls(rule, config);
@@ -5025,13 +5031,8 @@ function renderAnalysisFields({ rule, t, renderTextField, renderNumberField, com
     <ha-switch id="rule-analysis-${name}" aria-label="${esc(label(title))}" ${enabled ? "checked" : ""}></ha-switch>
   </div>`;
   const regular = config.parts > 1;
+  const margins = custom ? `<small data-analysis-margins>${esc(analysisMargins(config, unit, t))}</small>` : "";
   const advanced = `
-    <ha-expansion-panel class="analysis-advanced" ${expanded ? "expanded" : ""}>
-      <div slot="header" class="analysis-advanced-title">
-        <ha-icon icon="mdi:tune-variant" aria-hidden="true"></ha-icon>
-        <span>${esc(label("advanced"))}</span>
-        ${custom ? `<small data-analysis-margins>${esc(analysisMargins(config, unit, t))}</small>` : ""}
-      </div>
       <div class="analysis-grid analysis-settings">
         ${select("confirmations")}
       </div>
@@ -5048,8 +5049,7 @@ function renderAnalysisFields({ rule, t, renderTextField, renderNumberField, com
         ${numeric("min_absolute", 0, 1e12, analysisUnit(config, unit))}
         ${numeric("deviations", 0, 20, "")}
       </div>
-      <small>${esc(label("advanced_help"))}</small>` : ""}
-    </ha-expansion-panel>`;
+      <small>${esc(label("advanced_help"))}</small>` : ""}`;
   const help = `<ha-icon-button data-analysis-help aria-label="${esc(label("help"))}" title="${esc(label("help"))}" aria-expanded="false" aria-controls="analysis-help">
     <ha-icon icon="mdi:help-circle-outline"></ha-icon>
   </ha-icon-button>`;
@@ -5061,7 +5061,7 @@ function renderAnalysisFields({ rule, t, renderTextField, renderNumberField, com
     <div class="analysis-grid analysis-detection">
       ${period ? comparison : select("reference_mode") + select("direction") + select("sensitivity") + referencePeriods}
     </div>`;
-  return { fields, advanced, help };
+  return { fields, advanced, margins, help };
 }
 
 function analysisSummary(rule, t) {
@@ -5471,7 +5471,7 @@ function refreshRuleConditionSection({ openAdvanced = false } = {}) {
       return;
     }
     section.outerHTML = renderRuleConditionSection({
-      expanded: openAdvanced || section.querySelector?.(".analysis-advanced")?.expanded,
+      advancedOpen: openAdvanced || section.querySelector?.(".rule-advanced")?.expanded,
       optionsOpen: section.querySelector?.(".rule-options")?.expanded,
       mobile: useRuleSourceSheet(this),
       flappingAvailable: Boolean(this._config?.automatic?.flapping?.enabled),
@@ -5693,7 +5693,8 @@ function renderRuleEditor(context) {
         renderTestResult: context.renderTestResult,
         sequenceUnit: context.sequenceUnit, language: context.language,
         mobile: context.mobile, informationOpen: context.informationOpen,
-        optionsOpen: context.optionsOpen, editorError,
+        advancedOpen: context.advancedOpen || editorError,
+        optionsOpen: context.optionsOpen || editorError,
       });
     const drawer = `<ha-card outlined class="side-drawer rule-editor-drawer" role="dialog" aria-modal="false" aria-label="${esc(t(rule.id ? "rules.aria_edit_dialog" : "rules.aria_create_dialog"))}">
       ${renderDrawerResizeHandle(t("rules.aria_resize"))}
@@ -5741,6 +5742,7 @@ function renderRuleEditorPanel() {
       bottomSheetTag: this._nativeBottomSheetTag(),
       mobile: useRuleSourceSheet(this),
       informationOpen: sameRule ? information.expanded : undefined,
+      advancedOpen: sameRule && this.shadowRoot.querySelector(".rule-advanced")?.expanded,
       optionsOpen: sameRule && this.shadowRoot.querySelector(".rule-options")?.expanded,
       renderTextField: (...args) => this._textField(...args),
       renderNumberField: (...args) => this._numberField(...args),
@@ -5787,17 +5789,21 @@ function renderRuleAttribute(rule, t) {
   return `<div class="field rule-attribute-field" ${ATTRIBUTE_RULE_SOURCES.has(rule.source) ? "" : "hidden"}><ha-selector id="rule-attribute" data-field="attribute" label="${esc(t("rules.attribute_name"))}" helper="${esc(t(help))}"></ha-selector></div>`;
 }
 
-function renderRuleOptions({ rule, t, renderNumberField, flappingAvailable, optionsOpen, editorError }, optionalTemplate) {
-    const historical = isAnalysisSource(rule.source);
+function renderRuleAdvancedFields({ rule, t, renderNumberField }, optionalTemplate) {
     const interval = supportsEvaluationInterval(rule.source)
       ? renderNumberField("evaluation_interval", t("rules.evaluation_interval"), rule.evaluation_interval ?? 0, t("units.seconds"), 0, MAX_DURATION_SECONDS, { nameMode: "name", help: t("rules.evaluation_interval_help") })
       : "";
-    return `<ha-expansion-panel class="rule-options" ${optionsOpen || editorError ? "expanded" : ""}>
-        <div slot="header" class="rule-options-title"><ha-icon icon="mdi:tune-variant" aria-hidden="true"></ha-icon>${esc(t(historical ? "rules.message_settings" : "rules.analysis.advanced"))}</div>
+    return `<div class="fields">
+      ${ruleConditionType(rule) === "unchanged" ? "" : renderRuleAttribute(rule, t)}
+      ${optionalTemplate}
+      ${interval}
+    </div>`;
+}
+
+function renderRuleOptions({ rule, t, renderNumberField, flappingAvailable, optionsOpen }) {
+    return `<ha-expansion-panel class="rule-options" ${optionsOpen ? "expanded" : ""}>
+        <div slot="header" class="rule-options-title"><ha-icon icon="mdi:message-text-outline" aria-hidden="true"></ha-icon>${esc(t("rules.message_settings"))}</div>
         <div class="fields">
-          ${historical || ruleConditionType(rule) === "unchanged" ? "" : renderRuleAttribute(rule, t)}
-          ${optionalTemplate}
-          ${interval}
           <div class="field full rule-message-field"><ha-selector id="rule-message-template" label="${esc(t("rules.message_optional"))}" helper="${esc(t("rules.message_help"))}"></ha-selector></div>
           <div class="field full"><div class="switch-field-row"><span class="field-label">${esc(t("rules.update_message_when_active"))}</span><ha-switch id="rule-update-message-when-active" name="update_message_when_active" aria-label="${esc(t("rules.update_message_when_active"))}" ${rule.update_message_when_active ? "checked" : ""}></ha-switch></div><small>${esc(t(isAnalysisSource(rule.source) ? "rules.analysis.message_help" : "rules.update_message_when_active_help"))}</small></div>
         </div>
@@ -5920,7 +5926,7 @@ function updateRulePreview(panel) {
 }
 
 function renderRuleConditionSection(context) {
-    const { rule, t, renderTextField, renderNumberField, sequenceUnit = "", expanded = false, language } = context;
+    const { rule, t, renderTextField, renderNumberField, sequenceUnit = "", advancedOpen, language } = context;
     const jinjaOnly = rule.source === "jinja";
     const variation = VARIATION_RULE_SOURCES.has(rule.source);
     const unchanged = ruleConditionType(rule) === "unchanged";
@@ -5937,8 +5943,7 @@ function renderRuleConditionSection(context) {
     const delay = historical || sequence ? "" : renderNumberField("duration", t("rules.duration"), rule.duration, t("units.seconds"), 0, MAX_DURATION_SECONDS, { nameMode: "name" });
     const unit = historical ? analysisUnit(historySettings(rule), sequenceUnit) : sequenceUnit;
     const comparison = comparisonFree ? "" : `<div class="field${RANGE_RULE_OPERATORS.has(rule.operator) ? " full" : ""}"><ha-select id="rule-operator" data-field="operator" label="${esc(t(historical ? "rules.condition" : "rules.operator"))}"></ha-select></div>${renderRuleValues({ rule, t, unit, inset: true })}`;
-    const analysis = historical ? renderAnalysisFields({ rule, t, renderTextField, renderNumberField, comparison, unit: sequenceUnit, expanded }) : null;
-    const options = renderRuleOptions(context, requiredTemplate ? "" : template);
+    const analysis = historical ? renderAnalysisFields({ rule, t, renderTextField, renderNumberField, comparison, unit: sequenceUnit }) : null;
     return `<div data-rule-condition-section><section class="rule-editor-section">
         <div class="rule-section-heading rule-condition-heading">
           <div class="rule-condition-title"><h3>${esc(t("rules.condition"))}</h3>${analysis?.help ?? ""}</div>
@@ -5953,9 +5958,16 @@ function renderRuleConditionSection(context) {
           ${requiredTemplate ? template : ""}
           ${delay}
         </div>`}
-        ${analysis?.advanced ?? options}
+        <ha-expansion-panel class="rule-advanced" ${advancedOpen ? "expanded" : ""}>
+          <div slot="header" class="rule-advanced-title">
+            <ha-icon icon="mdi:tune-variant" aria-hidden="true"></ha-icon>
+            <span>${esc(t("rules.analysis.advanced"))}</span>
+            ${analysis?.margins ?? ""}
+          </div>
+          ${analysis?.advanced ?? renderRuleAdvancedFields(context, requiredTemplate ? "" : template)}
+        </ha-expansion-panel>
         <div class="rule-preview"><ha-icon icon="mdi:bell-ring-outline" aria-hidden="true"></ha-icon><div role="status" aria-atomic="true" data-rule-preview>${renderRulePreview(rule, t, sequenceUnit, language)}</div></div>
-        ${historical ? options : ""}
+        ${renderRuleOptions(context)}
       </section></div>`;
 }
 
@@ -6410,6 +6422,8 @@ function hydrateRuleEditorControls() {
           const measurements = ids?.length && ids.every((id) =>
             this._hass?.states?.[id]?.attributes?.state_class === "measurement");
           rule.analysis = { metric: measurements ? "mean" : "change", confirmations: 1 };
+        } else if (value === "period" && !periodMetrics.includes(rule.analysis.metric)) {
+          rule.analysis.metric = "mean";
         }
         rule.evaluation_interval = 0;
         const hasThreshold = wasHistorical && VARIATION_RULE_OPERATORS.has(rule.operator)
@@ -11663,8 +11677,11 @@ const ruleEditorStyles = `
     margin: 0 0 4px;
   }
   .rule-editor-form { background-color: var(--card-background-color); }
-  .rule-editor-form .rule-editor-section { padding-block: 12px; }
-  .rule-information, .rule-options {
+  .rule-editor-form .rule-editor-section {
+    padding-block: 12px;
+    --rule-field-fill: var(--input-fill-color);
+  }
+  .rule-information, .rule-advanced, .rule-options {
     display: block;
     --expansion-panel-content-padding: 0;
   }
@@ -11672,9 +11689,22 @@ const ruleEditorStyles = `
     padding: 4px 20px;
     border-bottom: 1px solid var(--divider-color);
   }
-  .rule-information::part(summary), .rule-options::part(summary) {
+  .rule-information::part(summary) {
     padding-inline: 0;
     background: var(--card-background-color);
+  }
+  /* HA uses the input fill behind focused headers. Keep it only for the fields. */
+  .rule-advanced, .rule-options {
+    margin-top: 8px;
+    --input-fill-color: transparent;
+  }
+  :is(.rule-advanced, .rule-options) > :not([slot]) {
+    --input-fill-color: var(--rule-field-fill);
+  }
+  .rule-advanced::part(summary), .rule-options::part(summary) {
+    padding-inline: 0;
+    background: transparent;
+    -webkit-tap-highlight-color: transparent;
   }
   .rule-identity, .rule-options-title {
     display: flex;
@@ -11705,12 +11735,11 @@ const ruleEditorStyles = `
     margin: 2px 0 0;
     font-weight: var(--ha-font-weight-normal, 400);
   }
-  .rule-information .fields, .rule-options .fields {
+  .rule-information .fields, .rule-advanced .fields, .rule-options .fields {
     grid-template-columns: minmax(0, 1fr);
     gap: 12px;
     margin: 8px 0 16px;
   }
-  .rule-options { margin-top: 8px; }
   .rule-options-title { color: var(--secondary-text-color); }
   .rule-options-title ha-icon { --mdc-icon-size: 20px; }
   .rule-flapping-section { border-top: 1px solid var(--divider-color); padding-top: 16px; }
@@ -11783,7 +11812,7 @@ const ruleEditorStyles = `
     line-height: 1.45;
     overflow-wrap: anywhere;
   }
-  .rule-preview ha-icon, .analysis-advanced-title ha-icon {
+  .rule-preview ha-icon, .rule-advanced-title ha-icon {
     flex: none;
     color: var(--primary-color);
     --mdc-icon-size: 20px;
@@ -11820,22 +11849,16 @@ const ruleEditorStyles = `
   .analysis-regular { align-items: center; }
   .analysis-regular > small { margin: 0; }
   .analysis-detection, .analysis-settings { margin-top: 12px; }
-  .analysis-advanced .analysis-three { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.17fr); margin-top: 6px; }
-  .analysis-advanced {
-    display: block;
-    margin-top: 8px;
-    --expansion-panel-content-padding: 0;
-  }
-  .analysis-advanced::part(summary) { padding-inline: 0; }
-  .analysis-advanced-title {
+  .rule-advanced .analysis-three { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.17fr); margin-top: 6px; }
+  .rule-advanced-title {
     display: flex;
     align-items: center;
     gap: 8px;
     padding-block: 8px;
     min-width: 0;
   }
-  .analysis-advanced-title small { margin: 0; margin-inline-start: auto; text-align: end; overflow-wrap: anywhere; }
-  .analysis-advanced[expanded] .analysis-advanced-title small { display: none; }
+  .rule-advanced-title small { margin: 0; margin-inline-start: auto; text-align: end; overflow-wrap: anywhere; }
+  .rule-advanced[expanded] .rule-advanced-title small { display: none; }
   .analysis-results {
     display: grid;
     gap: 8px;
@@ -11985,21 +12008,21 @@ const stateStyles = `
 // Source: frontend-src/styles/responsive-styles.js
 const responsiveStyles = `
   @container (max-width: 548px) {
-    .analysis-advanced .analysis-three {
+    .rule-advanced .analysis-three {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
-    .analysis-advanced .analysis-three > .field:last-child:nth-child(odd) {
+    .rule-advanced .analysis-three > .field:last-child:nth-child(odd) {
       grid-column: 1 / -1;
     }
   }
   @container (max-width: 530px) {
     .analysis-settings, .analysis-regular { grid-template-columns: minmax(0, 1fr); }
-    .analysis-advanced-title {
+    .rule-advanced-title {
       display: grid;
       grid-template-columns: auto minmax(0, 1fr);
       gap: 2px 8px;
     }
-    .analysis-advanced-title small { grid-column: 2; margin: 0; text-align: start; }
+    .rule-advanced-title small { grid-column: 2; margin: 0; text-align: start; }
   }
   @container (min-width: 496px) {
     .analysis-measure { grid-template-columns: minmax(282px, 1fr) minmax(0, 1fr); }
@@ -12015,7 +12038,7 @@ const responsiveStyles = `
     .rule-condition-heading ha-button { max-width: 100%; }
   }
   @container (max-width: 350px) {
-    .fields.rule-condition-fields, .analysis-grid, .analysis-advanced .analysis-three {
+    .fields.rule-condition-fields, .analysis-grid, .rule-advanced .analysis-three {
       grid-template-columns: minmax(0, 1fr);
     }
   }

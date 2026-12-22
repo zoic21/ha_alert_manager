@@ -2,7 +2,8 @@ import { esc } from "../utils/escaping.js";
 import { comparisonFreeRule, durationText } from "../utils/formatting.js";
 
 const historyWindows = [300,600,900,1800,3600,7200,10800,14400,21600,28800,43200,86400];
-const historyMetrics = ["change","delta","sum","mean","min","max","duration","count"];
+const anomalyMetrics = ["change","delta","sum","mean","min","max","duration","count"];
+export const periodMetrics = anomalyMetrics.filter((metric) => metric !== "min" && metric !== "max");
 
 const historyConfirmations = Array.from({ length: 12 }, (_, i) => i + 1);
 const referenceModes = ["previous", "time_slot", "day_type", "same_weekday"];
@@ -70,12 +71,13 @@ function resizeWindow(draft, before) {
 }
 
 function analysisControls(rule, settings) {
-  const controls = { metric: historyMetrics, window: historyWindows, confirmations: historyConfirmations };
+  const controls = { metric: periodMetrics, window: historyWindows, confirmations: historyConfirmations };
   if (settings.metric === "change") {
     // Shortest intervals first. One part means the switch is off.
     controls.parts = Array.from({ length: 11 }, (_, i) => 12 - i).filter((n) => settings.window % (300 * n) === 0);
   }
   if (rule.source === "anomaly") {
+    controls.metric = anomalyMetrics;
     controls.reference_mode = settings.window === 86400 ? referenceModes.slice(1) : referenceModes;
     controls.direction = ["both","up","down"];
     controls.sensitivity = ["high","normal","low","custom"];
@@ -132,6 +134,10 @@ export function hydrateAnalysis(panel, onPreviewChange) {
         : name === "parts" ? duration(settings.window / value)
         : t(value),
     }));
+    // Keep an existing period minimum or maximum readable without offering it as a new choice.
+    if (name === "metric" && !values.includes(current)) {
+      options.unshift({ value: current, label: t(current), disabled: true });
+    }
     panel._configureSelect(`rule-analysis-${name}`, options, String(current), (value) => {
       panel._captureRuleDraft();
       const draft = panel._editingRule;
@@ -176,7 +182,7 @@ function analysisSelect(name, t) {
   return `<div class="field analysis-${name}"><ha-select id="rule-analysis-${name}" data-field="rule-analysis-${name}" label="${esc(t(`rules.analysis.${name}`))}"></ha-select></div>`;
 }
 
-export function renderAnalysisFields({ rule, t, renderTextField, renderNumberField, comparison, unit, expanded }) {
+export function renderAnalysisFields({ rule, t, renderTextField, renderNumberField, comparison, unit }) {
   const config = historySettings(rule);
   const label = (name) => t(`rules.analysis.${name}`);
   const choices = analysisControls(rule, config);
@@ -203,13 +209,8 @@ export function renderAnalysisFields({ rule, t, renderTextField, renderNumberFie
     <ha-switch id="rule-analysis-${name}" aria-label="${esc(label(title))}" ${enabled ? "checked" : ""}></ha-switch>
   </div>`;
   const regular = config.parts > 1;
+  const margins = custom ? `<small data-analysis-margins>${esc(analysisMargins(config, unit, t))}</small>` : "";
   const advanced = `
-    <ha-expansion-panel class="analysis-advanced" ${expanded ? "expanded" : ""}>
-      <div slot="header" class="analysis-advanced-title">
-        <ha-icon icon="mdi:tune-variant" aria-hidden="true"></ha-icon>
-        <span>${esc(label("advanced"))}</span>
-        ${custom ? `<small data-analysis-margins>${esc(analysisMargins(config, unit, t))}</small>` : ""}
-      </div>
       <div class="analysis-grid analysis-settings">
         ${select("confirmations")}
       </div>
@@ -226,8 +227,7 @@ export function renderAnalysisFields({ rule, t, renderTextField, renderNumberFie
         ${numeric("min_absolute", 0, 1e12, analysisUnit(config, unit))}
         ${numeric("deviations", 0, 20, "")}
       </div>
-      <small>${esc(label("advanced_help"))}</small>` : ""}
-    </ha-expansion-panel>`;
+      <small>${esc(label("advanced_help"))}</small>` : ""}`;
   const help = `<ha-icon-button data-analysis-help aria-label="${esc(label("help"))}" title="${esc(label("help"))}" aria-expanded="false" aria-controls="analysis-help">
     <ha-icon icon="mdi:help-circle-outline"></ha-icon>
   </ha-icon-button>`;
@@ -239,7 +239,7 @@ export function renderAnalysisFields({ rule, t, renderTextField, renderNumberFie
     <div class="analysis-grid analysis-detection">
       ${period ? comparison : select("reference_mode") + select("direction") + select("sensitivity") + referencePeriods}
     </div>`;
-  return { fields, advanced, help };
+  return { fields, advanced, margins, help };
 }
 
 export function analysisSummary(rule, t) {

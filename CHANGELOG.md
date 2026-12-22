@@ -5,6 +5,39 @@ Development, beta and release-candidate entries summarize user-facing changes. I
 implementation details, cosmetic adjustments, temporary experiments and changes reverted
 before a stable release are intentionally omitted.
 
+## 2.17.1 — December 22, 2026
+
+### English
+
+- **Find the same controls in every rule.** Advanced settings now appear
+  above the summary, with Message and options below. Opening either section
+  no longer leaves a gray background.
+- **Choose when to start measuring.** Use **Change since a condition was met**
+  to track a rise in temperature since the heating started. Use **Change from
+  start to end** to compare the two ends of a period, such as the last two hours.
+- **Fewer choices in Period analysis.** The editor now offers minimum and
+  maximum values only under Unusual behavior. Existing rules keep their
+  original calculation.
+
+**To update**, install 2.17.1 in HACS, restart Home Assistant and refresh
+your browser or reopen the Companion app.
+
+### Français
+
+- **Retrouvez les mêmes réglages dans chaque règle.** Le résumé se trouve
+  toujours entre « Réglages avancés » et « Message et options ». Le fond
+  gris ne reste plus affiché après un clic.
+- **Choisissez le point de départ de la mesure.** « Variation depuis une
+  condition » permet par exemple de suivre la hausse de température depuis
+  le démarrage du chauffage. « Écart entre début et fin » compare les deux
+  extrémités d’une période, par exemple les deux dernières heures.
+- **Moins de choix dans « Sur une période ».** L’éditeur propose désormais
+  les valeurs minimale et maximale uniquement dans « Anomalie ». Les règles
+  existantes conservent leur calcul.
+
+**Pour mettre à jour**, installez la version 2.17.1 dans HACS, redémarrez
+Home Assistant, puis actualisez le navigateur ou rouvrez l’application Companion.
+
 ## 2.17.0 — December 22, 2026
 
 ### English

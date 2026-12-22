@@ -299,6 +299,27 @@ function historyPanel(language, source, analysis = {}) {
   return panel;
 }
 
+test("the editor distinguishes a condition baseline from the change over a rolling window", () => {
+  for (const [language, source, hint, metric, summary] of [
+    ["fr", "Variation depuis une condition", "à partir du moment où une condition est remplie", "Écart entre début et fin", "l’écart entre début et fin"],
+    ["en", "Change since a condition was met", "from the moment a condition is met", "Change from start to end", "the change from start to end"],
+  ]) {
+    const variation = historyPanel(language, "value_variation");
+    const picker = variation._renderRuleEditor();
+    assert.ok(picker.includes(`${source}<small>`));
+    assert.ok(picker.includes(hint));
+    for (const mode of ["period", "anomaly"]) {
+      const panel = historyPanel(language, mode, { metric: "delta", window: 7200 });
+      const controls = {};
+      panel._configureSelect = (id, options) => { controls[id] = options; };
+      hydrateAnalysis(panel);
+      assert.equal(controls["rule-analysis-metric"].find(({ value }) => value === "delta").label, metric);
+      assert.ok(panel._renderRuleEditor().includes(summary));
+      assert.ok(analysisSummary(panel._editingRule, panel._t).startsWith(metric));
+    }
+  }
+});
+
 test("both historical modes use native fields, with appropriate comparison and confirmation controls", () => {
   for (const language of ["en", "fr"]) {
     const period = historyPanel(language, "period");
@@ -491,7 +512,7 @@ test("periods are threshold-only and anomaly drafts toggle thresholds independen
     assert.deepEqual(controls[mode].options.map((item) => item.value), ["previous", "time_slot", "day_type", "same_weekday"]);
     assert.equal(controls[mode].options[1].label, language === "fr" ? "Même créneau horaire" : "Same time of day");
     const markup = panel._renderRuleEditor();
-    assert.match(markup, /rule-analysis-reference_mode[\s\S]*rule-analysis-direction[\s\S]*rule-analysis-sensitivity[\s\S]*analysis-advanced[\s\S]*ha-switch id="rule-analysis-threshold"/);
+    assert.match(markup, /rule-analysis-reference_mode[\s\S]*rule-analysis-direction[\s\S]*rule-analysis-sensitivity[\s\S]*rule-advanced[\s\S]*ha-switch id="rule-analysis-threshold"/);
     assert.match(markup, language === "fr" ? /Jours de référence/ : /Reference days/);
     assert.doesNotMatch(markup, /rule-operator|rules\.analysis\./);
     assert.equal(toggle.checked, false);
@@ -740,7 +761,7 @@ test("the historical editor puts Simulate beside Save with no range picker and s
     assert.match(footer, /data-action="test-rule" disabled loading[\s\S]+mdi:play[\s\S]+data-action="save-rule"/);
     assert.match(footer, language === "fr" ? /7 derniers jours sans envoyer de notification.*[\s\S]*Simuler/ : /last 7 days without sending notifications.*[\s\S]*Simulate/);
     assert.match(html, /ha-dropdown id="rule-source"/);
-    assert.match(html, /ha-expansion-panel class="analysis-advanced" >/);
+    assert.match(html, /ha-expansion-panel class="rule-advanced" >/);
     assert.match(html, /data-analysis-margins>[^<]*35[^<]*0 m³[^<]*×3/);
     assert.match(html, /aria-controls="analysis-help"/);
     assert.match(html, /id="analysis-help" hidden/);
@@ -823,7 +844,7 @@ test("the advanced alert timing selector preserves all 12 numeric confirmation c
       panel._configureSelect = (key, options, value, change) => { controls[key] = { options, value, change }; };
       const preview = () => renderRulePreview(rule, panel._t, "m³", language);
       const html = panel._renderRuleEditor();
-      const [main, advanced] = html.split('<ha-expansion-panel class="analysis-advanced"');
+      const [main, advanced] = html.split('<ha-expansion-panel class="rule-advanced"');
       assert.doesNotMatch(main, /rule-analysis-confirmations/);
       assert.doesNotMatch(advanced, /rule-analysis-step/);
       assert.match(advanced, /ha-select id="rule-analysis-confirmations".*rule-analysis-regular/s);
@@ -926,7 +947,7 @@ test("simulation results scroll to the top of the editor and errors reopen colla
   panel._updateRuleTestDisplay({scroll:true});
   assert.equal(scrolled, 0);
   const advanced = {expanded:false};
-  const field = { reportValidity: () => false, closest: (name) => name === ".analysis-advanced" ? advanced : null };
+  const field = { reportValidity: () => false, closest: (name) => name.split(", ").includes(".rule-advanced") ? advanced : null };
   form.querySelectorAll = (selector) => selector === "ha-input" ? [field] : [];
   assert.equal(panel._reportFormValidity(form), false);
   assert.equal(advanced.expanded, true);
@@ -969,13 +990,43 @@ test("history help toggles without touching the draft or stacking listeners", ()
   assert.deepEqual(panel._editingRule, before);
 });
 
-test("the live summary follows advanced settings and precedes message options for both historical modes", () => {
-  for (const source of ["period", "anomaly"]) {
+test("all rule types separate advanced conditions from message options around one live summary", () => {
+  for (const source of ["value", "unchanged", "jinja", "value_variation", "value_transition", "value_sequence", "period", "anomaly"]) {
     const panel = historyPanel("fr", source, { window: 7200 });
+    panel._config = { automatic: { flapping: { enabled: true } } };
     const markup = panel._renderRuleEditor();
     assert.equal(markup.match(/data-rule-preview/g).length, 1);
-    assert.match(markup, /class="analysis-advanced"[\s\S]*?<\/ha-expansion-panel>\s*<div class="rule-preview">[\s\S]*data-rule-preview[\s\S]*class="rule-options"/);
+    assert.match(markup, /class="rule-advanced"[\s\S]*?<\/ha-expansion-panel>\s*<div class="rule-preview">[\s\S]*data-rule-preview[\s\S]*class="rule-options"/);
+    const [main, advanced, options] = markup.split(/<ha-expansion-panel class="rule-(?:advanced|options)"/);
+    assert.match(advanced, /Réglages avancés/);
+    assert.doesNotMatch(main + advanced, /rule-message-template|rule-update-message-when-active|rule-flapping-enabled/);
+    assert.match(options, /Message et options[\s\S]*rule-message-template[\s\S]*rule-update-message-when-active[\s\S]*rule-flapping-enabled/);
+    assert.doesNotMatch(options, /rule-attribute|rule-condition-template|evaluation_interval|rule-analysis-/);
+    if (source === "jinja" || source === "value_variation") {
+      assert.match(main, /id="rule-condition-template"[^>]+required/);
+      assert.doesNotMatch(advanced, /id="rule-condition-template"/);
+    }
+    if (source === "value") assert.match(advanced, /rule-attribute[\s\S]*rule-condition-template[\s\S]*evaluation_interval/);
+    if (source === "value_sequence") assert.match(advanced, /rule-attribute/);
   }
+});
+
+test("rerendering the same rule keeps both panels independent without carrying them to another rule", () => {
+  const panel = historyPanel("en", "value");
+  panel._editingRule.id = "one";
+  const elements = {
+    ".rule-information": { dataset: { ruleId: "one" }, expanded: false },
+    ".rule-advanced": { expanded: true },
+    ".rule-options": { expanded: false },
+  };
+  panel.shadowRoot.querySelector = (selector) => elements[selector];
+  const html = panel._renderRuleEditor();
+  assert.match(html, /class="rule-advanced" expanded>/);
+  assert.match(html, /class="rule-options" >/);
+  elements[".rule-options"].expanded = true;
+  assert.match(panel._renderRuleEditor(), /class="rule-options" expanded>/);
+  panel._editingRule.id = "two";
+  assert.doesNotMatch(panel._renderRuleEditor(), /class="rule-(advanced|options)" expanded>/);
 });
 
 test("the compact editor keeps history controls and all picker descriptions translated", () => {
@@ -987,7 +1038,7 @@ test("the compact editor keeps history controls and all picker descriptions tran
     const before = serializeRuleDraft(panel._editingRule);
     const html = panel._renderRuleEditor();
     assert.doesNotMatch(html, /rules\.(picker|enabled|message_settings|source_)|undefined|NaN/);
-    const [main, advanced] = html.split('<ha-expansion-panel class="analysis-advanced"');
+    const [main, advanced] = html.split('<ha-expansion-panel class="rule-advanced"');
     assert.match(main, /rule-analysis-metric[\s\S]*rule-analysis-window[\s\S]*rule-operator/);
     assert.doesNotMatch(main, /rule-analysis-(step|parts|confirmations)|data-rule-preview/);
     assert.doesNotMatch(advanced, /rule-analysis-step/);

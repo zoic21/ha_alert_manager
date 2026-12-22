@@ -96,6 +96,14 @@ test("rule validation errors are rendered inside the fixed editor actions", () =
   assert.match(markup, /<\/form>\s*<div class="actions side-drawer-actions rule-editor-actions">/);
 });
 
+test("advanced and message headers stay neutral without removing the theme fill from inputs", () => {
+  const styles = compactCss(new AlertManagerPanel()._styles());
+  assert.match(styles, /\.rule-editor-form \.rule-editor-section\{[^}]*--rule-field-fill:var\(--input-fill-color\)/);
+  assert.match(styles, /\.rule-advanced,\.rule-options\{[^}]*--input-fill-color:transparent/);
+  assert.match(styles, /:is\(\.rule-advanced,\.rule-options\)>:not\(\[slot\]\)\{--input-fill-color:var\(--rule-field-fill\)/);
+  assert.match(styles, /\.rule-advanced::part\(summary\),\.rule-options::part\(summary\)\{[^}]*background:transparent;[^}]*-webkit-tap-highlight-color:transparent/);
+});
+
 test("rules content reserves the editor position and a visible gap", () => {
   const panel = new AlertManagerPanel();
   const styles = compactCss(panel._styles());

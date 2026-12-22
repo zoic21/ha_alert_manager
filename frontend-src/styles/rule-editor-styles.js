@@ -227,8 +227,11 @@ export const ruleEditorStyles = `
     margin: 0 0 4px;
   }
   .rule-editor-form { background-color: var(--card-background-color); }
-  .rule-editor-form .rule-editor-section { padding-block: 12px; }
-  .rule-information, .rule-options {
+  .rule-editor-form .rule-editor-section {
+    padding-block: 12px;
+    --rule-field-fill: var(--input-fill-color);
+  }
+  .rule-information, .rule-advanced, .rule-options {
     display: block;
     --expansion-panel-content-padding: 0;
   }
@@ -236,9 +239,22 @@ export const ruleEditorStyles = `
     padding: 4px 20px;
     border-bottom: 1px solid var(--divider-color);
   }
-  .rule-information::part(summary), .rule-options::part(summary) {
+  .rule-information::part(summary) {
     padding-inline: 0;
     background: var(--card-background-color);
+  }
+  /* HA uses the input fill behind focused headers. Keep it only for the fields. */
+  .rule-advanced, .rule-options {
+    margin-top: 8px;
+    --input-fill-color: transparent;
+  }
+  :is(.rule-advanced, .rule-options) > :not([slot]) {
+    --input-fill-color: var(--rule-field-fill);
+  }
+  .rule-advanced::part(summary), .rule-options::part(summary) {
+    padding-inline: 0;
+    background: transparent;
+    -webkit-tap-highlight-color: transparent;
   }
   .rule-identity, .rule-options-title {
     display: flex;
@@ -269,12 +285,11 @@ export const ruleEditorStyles = `
     margin: 2px 0 0;
     font-weight: var(--ha-font-weight-normal, 400);
   }
-  .rule-information .fields, .rule-options .fields {
+  .rule-information .fields, .rule-advanced .fields, .rule-options .fields {
     grid-template-columns: minmax(0, 1fr);
     gap: 12px;
     margin: 8px 0 16px;
   }
-  .rule-options { margin-top: 8px; }
   .rule-options-title { color: var(--secondary-text-color); }
   .rule-options-title ha-icon { --mdc-icon-size: 20px; }
   .rule-flapping-section { border-top: 1px solid var(--divider-color); padding-top: 16px; }
@@ -347,7 +362,7 @@ export const ruleEditorStyles = `
     line-height: 1.45;
     overflow-wrap: anywhere;
   }
-  .rule-preview ha-icon, .analysis-advanced-title ha-icon {
+  .rule-preview ha-icon, .rule-advanced-title ha-icon {
     flex: none;
     color: var(--primary-color);
     --mdc-icon-size: 20px;
@@ -384,22 +399,16 @@ export const ruleEditorStyles = `
   .analysis-regular { align-items: center; }
   .analysis-regular > small { margin: 0; }
   .analysis-detection, .analysis-settings { margin-top: 12px; }
-  .analysis-advanced .analysis-three { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.17fr); margin-top: 6px; }
-  .analysis-advanced {
-    display: block;
-    margin-top: 8px;
-    --expansion-panel-content-padding: 0;
-  }
-  .analysis-advanced::part(summary) { padding-inline: 0; }
-  .analysis-advanced-title {
+  .rule-advanced .analysis-three { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.17fr); margin-top: 6px; }
+  .rule-advanced-title {
     display: flex;
     align-items: center;
     gap: 8px;
     padding-block: 8px;
     min-width: 0;
   }
-  .analysis-advanced-title small { margin: 0; margin-inline-start: auto; text-align: end; overflow-wrap: anywhere; }
-  .analysis-advanced[expanded] .analysis-advanced-title small { display: none; }
+  .rule-advanced-title small { margin: 0; margin-inline-start: auto; text-align: end; overflow-wrap: anywhere; }
+  .rule-advanced[expanded] .rule-advanced-title small { display: none; }
   .analysis-results {
     display: grid;
     gap: 8px;

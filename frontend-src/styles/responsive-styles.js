@@ -1,20 +1,20 @@
 export const responsiveStyles = `
   @container (max-width: 548px) {
-    .analysis-advanced .analysis-three {
+    .rule-advanced .analysis-three {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
-    .analysis-advanced .analysis-three > .field:last-child:nth-child(odd) {
+    .rule-advanced .analysis-three > .field:last-child:nth-child(odd) {
       grid-column: 1 / -1;
     }
   }
   @container (max-width: 530px) {
     .analysis-settings, .analysis-regular { grid-template-columns: minmax(0, 1fr); }
-    .analysis-advanced-title {
+    .rule-advanced-title {
       display: grid;
       grid-template-columns: auto minmax(0, 1fr);
       gap: 2px 8px;
     }
-    .analysis-advanced-title small { grid-column: 2; margin: 0; text-align: start; }
+    .rule-advanced-title small { grid-column: 2; margin: 0; text-align: start; }
   }
   @container (min-width: 496px) {
     .analysis-measure { grid-template-columns: minmax(282px, 1fr) minmax(0, 1fr); }
@@ -30,7 +30,7 @@ export const responsiveStyles = `
     .rule-condition-heading ha-button { max-width: 100%; }
   }
   @container (max-width: 350px) {
-    .fields.rule-condition-fields, .analysis-grid, .analysis-advanced .analysis-three {
+    .fields.rule-condition-fields, .analysis-grid, .rule-advanced .analysis-three {
       grid-template-columns: minmax(0, 1fr);
     }
   }

@@ -189,7 +189,10 @@ test("rule editor rendering is pure and receives all dependencies explicitly", (
 
 test("condition updates replace only their section and preserve the editor scroller", () => {
   const form = { scrollTop: 428 };
-  const section = { outerHTML: "" };
+  const section = {
+    outerHTML: "",
+    querySelector: (selector) => ({ expanded: selector === ".rule-options" }),
+  };
   let editorRefreshes = 0;
   let hydrations = 0;
   const panel = {
@@ -214,6 +217,8 @@ test("condition updates replace only their section and preserve the editor scrol
   assert.equal(form.scrollTop, 428);
   assert.match(section.outerHTML, /data-rule-condition-section/);
   assert.match(section.outerHTML, /data-field="lower-bound"/);
+  assert.match(section.outerHTML, /class="rule-advanced" >/);
+  assert.match(section.outerHTML, /class="rule-options" expanded>/);
 });
 
 test("structural source and operator changes refresh only the condition section", () => {
@@ -785,6 +790,47 @@ test("history defaults follow sensor classes only on entry and compatible settin
   assert.equal(conditionEditor(saved, "measurement").draft.analysis.metric, "max");
 });
 
+test("minimum and maximum are offered only for anomalies and switch to average for period analysis", () => {
+  const allowed = ["change", "delta", "sum", "mean", "duration", "count"];
+  const { controls, draft } = conditionEditor(rule(), "measurement");
+  const metrics = () => controls["rule-analysis-metric"].options.map(({ value }) => value);
+  controls["rule-source"].change("period");
+  assert.deepEqual(metrics(), allowed);
+  Object.assign(draft.analysis, { window: 3600, confirmations: 3 });
+  draft.operator = "below";
+  draft.value = "0";
+  for (const metric of ["min", "max"]) {
+    controls["rule-source"].change("anomaly");
+    assert.deepEqual(metrics(), ["change", "delta", "sum", "mean", "min", "max", "duration", "count"]);
+    controls["rule-analysis-metric"].change(metric);
+    assert.equal(serializeRuleDraft(draft).analysis.metric, metric);
+    controls["rule-source"].change("period");
+    assert.deepEqual(metrics(), allowed);
+    assert.equal(controls["rule-analysis-metric"].value, "mean");
+    const saved = serializeRuleDraft(draft);
+    assert.deepEqual(saved.analysis, { metric: "mean", window: 3600, confirmations: 3 });
+    assert.equal(saved.operator, "below");
+    assert.equal(saved.value, "0");
+  }
+});
+
+test("editing an existing period extremum preserves it until the measurement changes", () => {
+  for (const metric of ["min", "max"]) {
+    const analysis = { metric, window: 7200, confirmations: 2 };
+    const { controls, draft } = conditionEditor(rule({ source: "period", analysis }), "measurement");
+    const picker = controls["rule-analysis-metric"];
+    assert.equal(picker.value, metric);
+    assert.deepEqual(picker.options.filter((item) => item.disabled), [
+      { value: metric, label: `rules.analysis.${metric}`, disabled: true },
+    ]);
+    draft.message = "Updated message";
+    assert.deepEqual(serializeRuleDraft(draft).analysis, analysis);
+    picker.change("mean");
+    assert.equal(serializeRuleDraft(draft).analysis.metric, "mean");
+    assert.ok(controls["rule-analysis-metric"].options.every(({ value }) => !["min", "max"].includes(value)));
+  }
+});
+
 test("switching to anomaly keeps an entered zero threshold and does not turn aligned periods into slots", () => {
   const { controls, draft } = conditionEditor(rule({
     source: "period", operator: "below", value: 0, analysis: { metric: "min", window: 3600 },
@@ -890,5 +936,5 @@ test("a rule switch only updates the draft, including the YAML and save payloads
   });
   assert.doesNotMatch(markup, /id="rule-enabled"[^>]+checked/);
   assert.match(markup, /class="rule-information" data-rule-id="rule-1" >[\s\S]*data-rule-name>Temperature</);
-  assert.match(markup, /data-field="duration"[\s\S]*class="rule-options"[\s\S]*data-field="evaluation_interval"[\s\S]*<\/ha-expansion-panel>\s*<div class="rule-preview">[\s\S]*data-rule-preview/);
+  assert.match(markup, /data-field="duration"[\s\S]*class="rule-advanced"[\s\S]*data-field="evaluation_interval"[\s\S]*<\/ha-expansion-panel>\s*<div class="rule-preview">[\s\S]*data-rule-preview/);
 });
