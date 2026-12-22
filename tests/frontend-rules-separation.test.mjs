@@ -189,7 +189,10 @@ test("rule editor rendering is pure and receives all dependencies explicitly", (
 
 test("condition updates replace only their section and preserve the editor scroller", () => {
   const form = { scrollTop: 428 };
-  const section = { outerHTML: "" };
+  const section = {
+    outerHTML: "",
+    querySelector: (selector) => ({ expanded: selector === ".rule-options" }),
+  };
   let editorRefreshes = 0;
   let hydrations = 0;
   const panel = {
@@ -214,6 +217,8 @@ test("condition updates replace only their section and preserve the editor scrol
   assert.equal(form.scrollTop, 428);
   assert.match(section.outerHTML, /data-rule-condition-section/);
   assert.match(section.outerHTML, /data-field="lower-bound"/);
+  assert.match(section.outerHTML, /class="rule-advanced" >/);
+  assert.match(section.outerHTML, /class="rule-options" expanded>/);
 });
 
 test("structural source and operator changes refresh only the condition section", () => {
@@ -890,5 +895,5 @@ test("a rule switch only updates the draft, including the YAML and save payloads
   });
   assert.doesNotMatch(markup, /id="rule-enabled"[^>]+checked/);
   assert.match(markup, /class="rule-information" data-rule-id="rule-1" >[\s\S]*data-rule-name>Temperature</);
-  assert.match(markup, /data-field="duration"[\s\S]*class="rule-options"[\s\S]*data-field="evaluation_interval"[\s\S]*<\/ha-expansion-panel>\s*<div class="rule-preview">[\s\S]*data-rule-preview/);
+  assert.match(markup, /data-field="duration"[\s\S]*class="rule-advanced"[\s\S]*data-field="evaluation_interval"[\s\S]*<\/ha-expansion-panel>\s*<div class="rule-preview">[\s\S]*data-rule-preview/);
 });

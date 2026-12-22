@@ -176,7 +176,7 @@ function analysisSelect(name, t) {
   return `<div class="field analysis-${name}"><ha-select id="rule-analysis-${name}" data-field="rule-analysis-${name}" label="${esc(t(`rules.analysis.${name}`))}"></ha-select></div>`;
 }
 
-export function renderAnalysisFields({ rule, t, renderTextField, renderNumberField, comparison, unit, expanded }) {
+export function renderAnalysisFields({ rule, t, renderTextField, renderNumberField, comparison, unit }) {
   const config = historySettings(rule);
   const label = (name) => t(`rules.analysis.${name}`);
   const choices = analysisControls(rule, config);
@@ -203,13 +203,8 @@ export function renderAnalysisFields({ rule, t, renderTextField, renderNumberFie
     <ha-switch id="rule-analysis-${name}" aria-label="${esc(label(title))}" ${enabled ? "checked" : ""}></ha-switch>
   </div>`;
   const regular = config.parts > 1;
+  const margins = custom ? `<small data-analysis-margins>${esc(analysisMargins(config, unit, t))}</small>` : "";
   const advanced = `
-    <ha-expansion-panel class="analysis-advanced" ${expanded ? "expanded" : ""}>
-      <div slot="header" class="analysis-advanced-title">
-        <ha-icon icon="mdi:tune-variant" aria-hidden="true"></ha-icon>
-        <span>${esc(label("advanced"))}</span>
-        ${custom ? `<small data-analysis-margins>${esc(analysisMargins(config, unit, t))}</small>` : ""}
-      </div>
       <div class="analysis-grid analysis-settings">
         ${select("confirmations")}
       </div>
@@ -226,8 +221,7 @@ export function renderAnalysisFields({ rule, t, renderTextField, renderNumberFie
         ${numeric("min_absolute", 0, 1e12, analysisUnit(config, unit))}
         ${numeric("deviations", 0, 20, "")}
       </div>
-      <small>${esc(label("advanced_help"))}</small>` : ""}
-    </ha-expansion-panel>`;
+      <small>${esc(label("advanced_help"))}</small>` : ""}`;
   const help = `<ha-icon-button data-analysis-help aria-label="${esc(label("help"))}" title="${esc(label("help"))}" aria-expanded="false" aria-controls="analysis-help">
     <ha-icon icon="mdi:help-circle-outline"></ha-icon>
   </ha-icon-button>`;
@@ -239,7 +233,7 @@ export function renderAnalysisFields({ rule, t, renderTextField, renderNumberFie
     <div class="analysis-grid analysis-detection">
       ${period ? comparison : select("reference_mode") + select("direction") + select("sensitivity") + referencePeriods}
     </div>`;
-  return { fields, advanced, help };
+  return { fields, advanced, margins, help };
 }
 
 export function analysisSummary(rule, t) {
