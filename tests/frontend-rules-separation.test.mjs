@@ -194,6 +194,7 @@ test("condition updates replace only their section and preserve the editor scrol
   let hydrations = 0;
   const panel = {
     _editingRule: rule({ source: "value_variation", operator: "between" }),
+    _numberField: (key) => `<ha-selector data-field="${key}"></ha-selector>`,
     _t: t,
     _refreshRuleEditor() { editorRefreshes += 1; },
     _hydrateRuleEditorControls() { hydrations += 1; },
@@ -549,7 +550,7 @@ test("choosing Sequence in a new ordinary rule immediately creates two editable 
     _ruleAttributeOptions: () => [], _configureSelector() {},
     _configureSelect(id, options, value, callback) { if (id === "rule-source") chooseSource = callback; },
     _captureRuleDraft() { this._editingRule = captureRuleDraftFromForm({ querySelector: () => null, querySelectorAll: () => [] }, this._editingRule); },
-    _refreshRuleEditor() {}, shadowRoot: { querySelector: () => null },
+    _refreshRuleConditionSection() {}, shadowRoot: { querySelector: () => null },
   };
   hydrateRuleEditorControls.call(panel);
   chooseSource("value_sequence");
@@ -705,4 +706,189 @@ test("sequence switches update only their step and preserve collapsed state", ()
   toggle.checked = true;
   toggle.onchange({ stopPropagation() {} });
   assert.equal(panel._editingRule.steps[0].enabled, true);
+});
+
+function conditionEditor(draft, stateClass) {
+  const controls = {};
+  const panel = {
+    _editingRule: normalizeRuleDraft(draft), _ruleEditorMode: "visual", _t: t, _durationText: String,
+    _hass: { states: { "sensor.temperature": { attributes: { state_class: stateClass } } } },
+    _ruleAttributeOptions: () => [], _configureSelector() {},
+    _configureSelect(id, options, value, change) { controls[id] = { options, value, change }; },
+    _captureRuleDraft() { return this._editingRule; },
+    _refreshRuleEditor() { hydrateRuleEditorControls.call(this); },
+    _refreshRuleConditionSection() { hydrateRuleEditorControls.call(this); },
+    shadowRoot: { querySelector: () => null },
+  };
+  hydrateRuleEditorControls.call(panel);
+  return { controls, draft: panel._editingRule };
+}
+
+test("No change groups both saved forms without changing their target, delay or template", () => {
+  for (const attribute of ["", "temperature"]) {
+    const saved = rule({ operator: "unchanged", attribute, value: "", condition_template: "{{ true }}" });
+    const { controls, draft } = conditionEditor(saved);
+    assert.equal(controls["rule-source"].value, "unchanged");
+    assert.equal(controls["rule-inactivity"].value, "value");
+    assert.ok(controls["rule-operator"].options.every(({ value }) => value !== "unchanged"));
+    for (const mobile of [true, false]) {
+      const html = renderRuleConditionSection({
+        rule: draft, mobile, t, renderTextField: () => "", renderNumberField: () => "",
+      });
+      assert.match(html, /"unchanged" aria-current="true"/);
+      assert.match(html, /id="rule-inactivity"[\s\S]*id="rule-attribute"/);
+      assert.doesNotMatch(html, /id="rule-operator"/);
+    }
+    controls["rule-inactivity"].change("value");
+    assert.deepEqual(serializeRuleDraft(draft), serializeRuleDraft(saved));
+    controls["rule-inactivity"].change("entity");
+    assert.equal(controls["rule-inactivity"].value, "entity");
+    assert.equal(serializeRuleDraft(draft).source, "unchanged");
+    assert.equal(serializeRuleDraft(draft).attribute, null);
+    controls["rule-inactivity"].change("value");
+    assert.equal(draft.source, "value");
+    assert.equal(draft.operator, "unchanged");
+    assert.equal(draft.duration, saved.duration);
+    assert.equal(draft.condition_template, saved.condition_template);
+    controls["rule-source"].change("value");
+    assert.equal(draft.operator, "equals");
+    assert.equal(controls["rule-source"].value, "value");
+  }
+});
+
+test("history defaults follow sensor classes only on entry and compatible settings survive a mode change", () => {
+  for (const [stateClass, metric] of [["measurement", "mean"], ["total_increasing", "change"], [undefined, "change"]]) {
+    const { controls, draft } = conditionEditor(rule(), stateClass);
+    controls["rule-source"].change("period");
+    assert.equal(draft.analysis.confirmations, 1);
+    const fresh = conditionEditor(rule(), stateClass);
+    fresh.controls["rule-source"].change("anomaly");
+    assert.equal(serializeRuleDraft(fresh.draft).analysis.confirmations, 1);
+    assert.equal(draft.analysis.metric, metric);
+    Object.assign(draft.analysis, { metric: "duration", target_state: "off", window: 3600, confirmations: 3 });
+    draft.evaluation_interval = 600;
+    controls["rule-source"].change("anomaly");
+    assert.equal(draft.analysis.metric, "duration");
+    assert.equal(draft.analysis.target_state, "off");
+    assert.equal(draft.analysis.window, 3600);
+    assert.equal(draft.analysis.confirmations, 3);
+    assert.equal(serializeRuleDraft(draft).evaluation_interval, undefined);
+    assert.equal(draft.analysis.reference_mode, undefined);
+    assert.equal("operator" in serializeRuleDraft(draft), false);
+    assert.equal("parts" in draft.analysis, false);
+    controls["rule-source"].change("period");
+    assert.equal(serializeRuleDraft(draft).evaluation_interval, undefined);
+    assert.equal("reference_mode" in draft.analysis, false);
+    assert.equal("direction" in draft.analysis, false);
+  }
+  const saved = rule({ source: "period", analysis: { metric: "max", window: 600 } });
+  assert.equal(conditionEditor(saved, "measurement").draft.analysis.metric, "max");
+});
+
+test("switching to anomaly keeps an entered zero threshold and does not turn aligned periods into slots", () => {
+  const { controls, draft } = conditionEditor(rule({
+    source: "period", operator: "below", value: 0, analysis: { metric: "min", window: 3600 },
+    evaluation_interval: 3600,
+  }));
+  controls["rule-source"].change("anomaly");
+  assert.equal(draft.operator, "below");
+  assert.equal(serializeRuleDraft(draft).value, "0");
+  assert.equal(draft.analysis.direction, "down");
+  assert.equal(draft.analysis.reference_mode, undefined);
+  assert.equal(draft.evaluation_interval, 0);
+});
+
+test("the native condition menu and sheet expose the same eight choices in four groups", () => {
+  const sources = ["value", "unchanged", "jinja", "value_variation", "value_transition", "value_sequence", "period", "anomaly"];
+  for (const mobile of [false, true]) {
+    const markup = renderRuleConditionSection({
+      rule: rule({ source: "value_transition" }), t, mobile,
+      renderTextField: () => "", renderNumberField: () => "",
+    });
+    const picker = markup.split(mobile ? '<ha-bottom-sheet id="rule-source-sheet"' : '<ha-dropdown id="rule-source"')[1]
+      .split(mobile ? "</ha-bottom-sheet>" : "</ha-dropdown>")[0];
+    const choices = mobile ? /data-rule-source="([^"]+)"/g : /<ha-dropdown-item value="([^"]+)"/g;
+    assert.deepEqual([...picker.matchAll(choices)].map((match) => match[1]), sources);
+    assert.equal(picker.match(/class="rule-source-group"/g).length, 4);
+    assert.equal(picker.match(/class="rule-source-label"/g).length, 8);
+    assert.equal(picker.match(/aria-current="true"/g).length, 1);
+    assert.equal(picker.match(/icon="mdi:check"/g).length, 1);
+    assert.match(picker, /"value_transition" aria-current="true"/);
+    for (const source of sources) assert.ok(picker.includes(`<small>rules.picker.${source}</small>`));
+    assert.doesNotMatch(picker, /slot="submenu"/);
+  }
+});
+
+test("dismissing the source sheet or picking the current type preserves the draft and focus", (testContext) => {
+  const previous = globalThis.requestAnimationFrame;
+  globalThis.requestAnimationFrame = (callback) => callback();
+  testContext.after(() => {
+    if (previous) globalThis.requestAnimationFrame = previous;
+    else delete globalThis.requestAnimationFrame;
+  });
+  const changes = [];
+  let focused = 0;
+  let opens = 0;
+  const trigger = {
+    isConnected: true, focus() { focused += 1; },
+    getAttribute(key) { return this[key]; },
+    setAttribute(key, value) { this[key] = value; },
+  };
+  const sheet = {
+    localName: "ha-bottom-sheet",
+    getAttribute: () => "Condition type",
+    addEventListener(type, handler, options) {
+      assert.equal(type, "closed");
+      assert.equal(options.once, true);
+      opens += 1;
+      this.close = handler;
+    },
+  };
+  const root = { querySelector: (id) => ({ "#rule-source": trigger, "#rule-source-sheet": sheet })[id] };
+  const context = {
+    mode: "visual", draft: rule(), sourceOptions: [{ value: "value" }, { value: "period" }],
+    configureSelect() {}, configureSelector() {}, onSourceChanged: (value) => changes.push(value),
+  };
+  hydrateRuleEditor(root, context);
+  hydrateRuleEditor(root, context);
+  const pick = (ruleSource) => sheet.onclick({ target: { closest: () => ({ dataset: { ruleSource } }) } });
+  for (const value of ["unsupported", "value", "period"]) {
+    trigger.onclick();
+    trigger.onclick();
+    assert.equal(sheet.open, true);
+    pick(value);
+    assert.deepEqual(changes, []);
+    assert.equal(sheet.open, value === "unsupported");
+    sheet.open = false;
+    sheet.close();
+    assert.equal(trigger["aria-expanded"], "false");
+  }
+  assert.equal(opens, 3);
+  assert.equal(focused, 3);
+  assert.deepEqual(changes, ["period"]);
+});
+
+test("a rule switch only updates the draft, including the YAML and save payloads", () => {
+  const enabled = {};
+  const original = rule();
+  const panel = {
+    _ruleEditorMode: "visual", _editingRule: normalizeRuleDraft(original), _t: t,
+    _ruleAttributeOptions: () => [], _configureSelector() {}, _configureSelect() {},
+    _clearRuleTestResult() { this.cleared = true; },
+    shadowRoot: { querySelector: (id) => id === "#rule-enabled" ? enabled : null },
+  };
+  hydrateRuleEditorControls.call(panel);
+  enabled.onchange({ target: { checked: false } });
+  assert.equal(panel._ruleDirty, true);
+  assert.equal(panel.cleared, true);
+  assert.equal(original.enabled, true);
+  assert.equal(serializeRuleDraft(panel._editingRule).enabled, false);
+  assert.match(ruleToYaml(panel._editingRule), /enabled: false/);
+  const markup = renderRuleEditor({
+    rule: panel._editingRule, mode: "visual", t,
+    renderTextField: () => "", renderNumberField: (key) => `<ha-selector data-field="${key}"></ha-selector>`,
+  });
+  assert.doesNotMatch(markup, /id="rule-enabled"[^>]+checked/);
+  assert.match(markup, /class="rule-information" data-rule-id="rule-1" >[\s\S]*data-rule-name>Temperature</);
+  assert.match(markup, /data-field="duration"[\s\S]*class="rule-options"[\s\S]*data-field="evaluation_interval"[\s\S]*<\/ha-expansion-panel>\s*<div class="rule-preview">[\s\S]*data-rule-preview/);
 });

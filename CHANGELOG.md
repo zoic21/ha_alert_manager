@@ -5,6 +5,54 @@ Development, beta and release-candidate entries summarize user-facing changes. I
 implementation details, cosmetic adjustments, temporary experiments and changes reverted
 before a stable release are intentionally omitted.
 
+## 2.17.0 — December 22, 2026
+
+### English
+
+- **Set up a rule more easily.** The editor groups conditions by purpose.
+  A live summary shows what will trigger the alert and when.
+- **Compare similar times.** Detect unusual activity at the same time
+  on previous days, separate weekdays from weekends or compare only
+  the same weekday. Add a fixed threshold to ignore small differences.
+- **Choose the window and Alert Manager sets the frequency.** A two-hour
+  window is checked every 20 minutes. The last 24 hours are checked every
+  four hours.
+- **Spot a possible leak.** Require the meter to increase regularly to
+  distinguish repeated use from a single large draw. The confirmation
+  delay is shown as a duration.
+- **Try it before saving.** Simulate the last seven days without sending
+  notifications. The results show when alerts would have started and ended.
+
+**Before updating**, review existing period and anomaly rules. They also
+use the automatic frequency. A 24-hour window now moves forward every
+four hours. Two matching checks are four hours apart. Review confirmation
+delays and messages that refer to full days. Install 2.17.0 in HACS,
+restart Home Assistant and refresh the browser or reopen the Companion App.
+
+### Français
+
+- **Créez vos règles plus facilement.** Les conditions sont regroupées
+  par usage. Le résumé indique ce qui déclenchera l’alerte et à quel moment.
+- **Comparez les mêmes créneaux horaires.** Vous pouvez distinguer la
+  semaine du week-end ou comparer uniquement les mêmes jours de la semaine.
+  Ajoutez un seuil fixe pour ignorer les petits écarts.
+- **Choisissez la période, la fréquence est automatique.** Pour une période
+  de 2 h, la vérification a lieu toutes les 20 min. Sur les dernières 24 h,
+  elle a lieu toutes les 4 h.
+- **Repérez une éventuelle fuite d’eau.** Exigez des hausses régulières du
+  compteur pour distinguer des puisages répétés d’un seul gros puisage.
+  Le délai de confirmation s’affiche en minutes ou en heures.
+- **Essayez la règle avant de l’enregistrer.** La simulation sur les sept
+  derniers jours indique quand les alertes auraient commencé et pris fin,
+  sans envoyer de notification.
+
+**Avant la mise à jour**, vérifiez les règles existantes « Sur une période »
+et « Anomalie ». La fréquence automatique s’applique aussi à ces règles.
+Sur 24 h, deux vérifications positives sont désormais espacées de 4 h.
+Revoyez les délais de confirmation et les messages qui parlent de journées
+complètes. Installez la version 2.17.0 dans HACS, redémarrez Home Assistant
+puis actualisez le navigateur ou rouvrez l’application Companion.
+
 ## 2.16.0 — December 21, 2026
 
 ### English

@@ -1,9 +1,10 @@
-import { analysisSummary, historySettings, hydrateAnalysis, renderAnalysisFields, renderAnalysisResult } from "./history-rule.js";
+import { renderRulePreview } from "./rule-preview.js";
+import { analysisMargins, analysisSummary, analysisUnit, historySettings, hydrateAnalysis, renderAnalysisFields, renderAnalysisResult } from "./history-rule.js";
 import { durationFieldValue, hydrateDurationFields } from "./duration-field.js";
 import { TRANSITION_RULE_SOURCES, ATTRIBUTE_RULE_SOURCES, CUSTOM_RULE_EXCLUDED_ENTITY_IDS, MAX_DURATION_SECONDS, MDI_CLOSE, MDI_DOTS_VERTICAL, MDI_PLUS, RANGE_RULE_OPERATORS, TEXT_RULE_OPERATORS, VARIATION_RULE_OPERATORS, VARIATION_RULE_SOURCES } from "../utils/constants.js";
 import { integrationEntityId } from "../utils/integration-entities.js";
 import { esc } from "../utils/escaping.js";
-import { durationText, isAnalysisSource, newRuleDefaults, normalizeRuleTarget, ruleToYaml, supportsEvaluationInterval } from "../utils/formatting.js";
+import { comparisonFreeRule, durationText, isAnalysisSource, newRuleDefaults, normalizeRuleTarget, ruleToYaml, supportsEvaluationInterval } from "../utils/formatting.js";
 import { hydrateConfigurationSorting, renderSideDrawer, renderConfigurationRemove, renderDrawerResizeHandle, replaceBottomSheetContent } from "./configuration-drawer.js";
 import { confirmDiscard } from "./confirmation-dialog.js";
 
@@ -28,11 +29,11 @@ export function normalizeRuleDraft(rule = {}) {
       steps: (rule.steps ?? [newSequenceStep(), newSequenceStep()]).map((step) => ({ ...step, value: Array.isArray(step.value) ? [...step.value] : step.value })),
     };
     if (isAnalysisSource(normalized.source)) {
-      normalized.analysis = historySettings(normalized);
+      normalized.analysis = historySettings(rule);
+      normalized.evaluation_interval = 0;
       normalized.duration = 0;
-      if (normalized.source === "period" && !VARIATION_RULE_OPERATORS.has(normalized.operator)) normalized.operator = "above";
     }
-    if (VARIATION_RULE_SOURCES.has(normalized.source)
+    if ((normalized.source === "period" || VARIATION_RULE_SOURCES.has(normalized.source))
       && !VARIATION_RULE_OPERATORS.has(normalized.operator)) {
       normalized.operator = "above";
     }
@@ -64,7 +65,7 @@ export function captureRuleDraftFromForm(form, currentRule = {}, selectorValues 
         : raw === "" ? null : Number(raw);
     };
     const source = value("source") ?? currentRule.source ?? "value";
-    const comparisonFree = ["jinja", "unchanged", "anomaly"].includes(source);
+    const comparisonFree = comparisonFreeRule(source, currentRule.operator);
     const selectedOperator = value("operator") ?? currentRule.operator ?? "equals";
     const operator = comparisonFree ? "equals" : selectedOperator;
     const valueInputs = Array.from(form.querySelectorAll?.("[data-rule-value-index]") ?? []);
@@ -93,10 +94,7 @@ export function captureRuleDraftFromForm(form, currentRule = {}, selectorValues 
       : selectorEntityIds ?? currentRule.entity_ids ?? [];
     return {
       ...currentRule,
-      ...(isAnalysisSource(source) ? {
-        analysis: historySettings({ ...currentRule, source }, value),
-        _historyDays: Number(value("rule-analysis-days") ?? currentRule._historyDays ?? 7),
-      } : {}),
+      ...(isAnalysisSource(source) ? { analysis: historySettings({ ...currentRule, source }, value) } : {}),
       name: String(value("name") ?? currentRule.name ?? ""),
       entity_ids: Array.isArray(entityIds) ? [...entityIds] : [String(entityIds)],
       enabled: Boolean(currentRule.enabled ?? true),
@@ -112,7 +110,7 @@ export function captureRuleDraftFromForm(form, currentRule = {}, selectorValues 
       resolve_mode: value("resolve_mode") ?? currentRule.resolve_mode ?? "duration",
       resolve_condition: captureResolutionCondition(form, currentRule.resolve_condition),
       duration: Number(value("duration") ?? currentRule.duration ?? 900),
-      evaluation_interval: Number(value(source === "period" ? "rule-analysis-step" : "evaluation_interval") ?? currentRule.evaluation_interval ?? 0),
+      evaluation_interval: Number(value("evaluation_interval") ?? currentRule.evaluation_interval ?? 0),
       message: String(selectorValues.message || currentRule.message || ""),
       update_message_when_active: Boolean(
         form.querySelector?.("#rule-update-message-when-active")?.checked
@@ -172,7 +170,7 @@ function preserveSequenceValue(previous, captured) {
 
 export function serializeRuleDraft(draft) {
     const source = draft.source;
-    const comparisonFree = ["jinja", "unchanged", "anomaly"].includes(source);
+    const comparisonFree = comparisonFreeRule(source, draft.operator);
     const operator = comparisonFree ? "equals" : draft.operator;
     const comparisonValue = comparisonFree || operator === "unchanged"
       ? ""
@@ -190,8 +188,7 @@ export function serializeRuleDraft(draft) {
       attribute: ATTRIBUTE_RULE_SOURCES.has(source)
         ? String(draft.attribute ?? "").trim() || null
         : null,
-      operator,
-      value: comparisonValue,
+      ...(source === "anomaly" && comparisonFree ? {} : { operator, value: comparisonValue }),
       ...(TRANSITION_RULE_SOURCES.has(source) ? { from_value: draft.from_value, to_value: draft.to_value, auto_resolve: Number(draft.auto_resolve ?? 1), resolve_mode: draft.resolve_mode ?? "duration" } : {}),
       ...(source === "value_sequence" ? {
         steps: (draft.steps ?? []).map(({ _expanded, ...step }) => ({ ...step, value: Array.isArray(step.value) ? [...step.value] : step.value })),
@@ -203,7 +200,7 @@ export function serializeRuleDraft(draft) {
         ? { resolve_condition: { ...draft.resolve_condition } } : {}),
       ...(isAnalysisSource(source) ? { analysis: historySettings(draft) } : {}),
       duration: source === "value_sequence" || isAnalysisSource(source) ? 0 : Number(draft.duration),
-      evaluation_interval: supportsEvaluationInterval(source) ? Number(draft.evaluation_interval ?? 0) : 0,
+      ...(!isAnalysisSource(source) ? { evaluation_interval: supportsEvaluationInterval(source) ? Number(draft.evaluation_interval ?? 0) : 0 } : {}),
       message: String(draft.message ?? "").trim() || null,
       update_message_when_active: Boolean(draft.update_message_when_active),
       condition_template: source === "value_sequence" || isAnalysisSource(source) ? null : String(draft.condition_template ?? "").trim() || null,
@@ -247,15 +244,20 @@ export function refreshRuleEditor() {
     this._syncRuleTableEditingHighlight();
 }
 
-export function refreshRuleConditionSection() {
+export function refreshRuleConditionSection({ openAdvanced = false } = {}) {
     const section = this.shadowRoot?.querySelector?.("[data-rule-condition-section]");
     if (!section) {
       this._refreshRuleEditor();
       return;
     }
     section.outerHTML = renderRuleConditionSection({
+      expanded: openAdvanced || section.querySelector?.(".analysis-advanced")?.expanded,
+      optionsOpen: section.querySelector?.(".rule-options")?.expanded,
+      mobile: useRuleSourceSheet(this),
+      flappingAvailable: Boolean(this._config?.automatic?.flapping?.enabled),
       rule: normalizeRuleDraft(this._editingRule ?? {}),
       sequenceUnit: sequenceRuleUnit(this._editingRule, this._hass?.states),
+      language: this._language,
       renderTextField: (...args) => this._textField(...args),
       renderNumberField: (...args) => this._numberField(...args),
       t: (key, replacements) => this._t(key, replacements),
@@ -456,26 +458,38 @@ export function renderRuleEditor(context) {
       flappingAvailable = false,
     } = context;
     const yamlMode = mode === "yaml";
+    const historical = isAnalysisSource(rule.source);
+    const simulationHelp = historical ? esc(t("rules.analysis.simulate_help")) : "";
+    const editorAlert = mode === "visual" && editorError ? `<ha-alert class="rule-editor-error" alert-type="error" role="alert">${esc(editorError)}</ha-alert>` : "";
+    const testButton = mode === "visual" ? `<ha-button type="button" appearance="plain" data-action="test-rule" ${testLoading ? "disabled loading" : ""}
+      ${historical ? `title="${simulationHelp}" aria-description="${simulationHelp}"` : ""}>
+      <ha-icon slot="start" icon="mdi:${historical ? "play" : "flask-outline"}"></ha-icon>${esc(t(historical ? "rules.analysis.simulate" : "buttons.test"))}
+    </ha-button>` : "";
     const editorContent = yamlMode
       ? renderRuleYamlEditor({ yamlError, t })
       : renderRuleVisualEditor({
         rule, t, renderTextField, renderNumberField, flappingAvailable,
         testResult,
         renderTestResult: context.renderTestResult,
-        sequenceUnit: context.sequenceUnit,
+        sequenceUnit: context.sequenceUnit, language: context.language,
+        mobile: context.mobile, informationOpen: context.informationOpen,
+        optionsOpen: context.optionsOpen, editorError,
       });
     const drawer = `<ha-card outlined class="side-drawer rule-editor-drawer" role="dialog" aria-modal="false" aria-label="${esc(t(rule.id ? "rules.aria_edit_dialog" : "rules.aria_create_dialog"))}">
       ${renderDrawerResizeHandle(t("rules.aria_resize"))}
       <ha-dialog-header show-border>
         <ha-icon-button id="rule-editor-close" slot="navigationIcon" data-action="cancel-rule"></ha-icon-button>
         <span slot="title">${esc(t(rule.id ? "rules.modify" : "rules.create"))}</span>
-        ${rule.id ? "" : `<span slot="subtitle">${esc(t("rules.new_subtitle"))}</span>`}
+        ${yamlMode ? "" : `<ha-switch slot="actionItems" id="rule-enabled" aria-label="${esc(t("rules.enabled"))}" title="${esc(t("rules.enabled"))}" ${rule.enabled !== false ? "checked" : ""}></ha-switch>`}
         <ha-dropdown slot="actionItems" data-rule-editor-menu size="m" placement="bottom-end"><ha-icon-button slot="trigger" aria-label="${esc(t("rules.aria_menu"))}" title="${esc(t("rules.aria_menu"))}"><ha-svg-icon path="${MDI_DOTS_VERTICAL}"></ha-svg-icon></ha-icon-button><ha-dropdown-item value="switch-editor"><ha-icon slot="icon" icon="mdi:playlist-edit"></ha-icon>${esc(t(yamlMode ? "rules.edit_visually" : "rules.edit_yaml"))}</ha-dropdown-item>${rule.id ? `<ha-dropdown-item value="duplicate-rule"><ha-icon slot="icon" icon="mdi:plus-circle-multiple-outline"></ha-icon>${esc(duplicateLabel)}</ha-dropdown-item>` : ""}${rule.id ? `<ha-dropdown-item value="delete-rule" variant="danger"><ha-icon slot="icon" icon="mdi:delete"></ha-icon>${esc(t("buttons.delete"))}</ha-dropdown-item>` : ""}</ha-dropdown>
       </ha-dialog-header>
       <form id="rule-form" class="side-drawer-form rule-editor-form">
         ${editorContent}
       </form>
-        <div class="actions side-drawer-actions rule-editor-actions">${mode === "visual" && editorError ? `<ha-alert class="rule-editor-error" alert-type="error" role="alert">${esc(editorError)}</ha-alert>` : ""}${mode === "visual" ? `<ha-button type="button" appearance="plain" data-action="test-rule" ${testLoading ? "disabled loading" : ""}><ha-icon slot="start" icon="mdi:flask-outline"></ha-icon>${esc(t(isAnalysisSource(rule.source) ? "rules.analysis.simulate" : "buttons.test"))}</ha-button>` : ""}<span class="action-spacer"></span><ha-button appearance="accent" variant="brand" data-action="save-rule" ${busy ? "disabled" : ""}><ha-icon slot="start" icon="mdi:content-save"></ha-icon>${esc(t("buttons.save"))}</ha-button></div>
+        <div class="actions side-drawer-actions rule-editor-actions">${editorAlert}
+          ${testButton}<span class="action-spacer"></span>
+          <ha-button appearance="accent" variant="brand" data-action="save-rule" ${busy ? "disabled" : ""}><ha-icon slot="start" icon="mdi:content-save"></ha-icon>${esc(t("buttons.save"))}</ha-button>
+        </div>
     </ha-card>`;
     return renderSideDrawer({
       drawer,
@@ -485,10 +499,17 @@ export function renderRuleEditor(context) {
     });
 }
 
+function useRuleSourceSheet(panel) {
+  return panel._narrow && Boolean(globalThis.customElements?.get("ha-bottom-sheet"));
+}
+
 export function renderRuleEditorPanel() {
+    const information = this.shadowRoot?.querySelector?.(".rule-information");
+    const sameRule = information?.dataset?.ruleId === String(this._editingRule?.id ?? "");
     return renderRuleEditor({
       rule: normalizeRuleDraft(this._editingRule ?? {}),
       sequenceUnit: sequenceRuleUnit(this._editingRule, this._hass?.states),
+      language: this._language,
       mode: this._ruleEditorMode,
       busy: this._busy,
       editorError: this._ruleEditorError,
@@ -498,6 +519,9 @@ export function renderRuleEditorPanel() {
       t: (key, replacements) => this._t(key, replacements),
       duplicateLabel: this._duplicateRuleLabel(),
       bottomSheetTag: this._nativeBottomSheetTag(),
+      mobile: useRuleSourceSheet(this),
+      informationOpen: sameRule ? information.expanded : undefined,
+      optionsOpen: sameRule && this.shadowRoot.querySelector(".rule-options")?.expanded,
       renderTextField: (...args) => this._textField(...args),
       renderNumberField: (...args) => this._numberField(...args),
       renderTestResult: (result) => this._renderRuleTestResult(result),
@@ -505,55 +529,213 @@ export function renderRuleEditorPanel() {
     });
 }
 
+function ruleIdentity(rule, t) {
+  return {
+    name: rule.name || t("rules.editor_information"),
+    entities: rule.entity_ids?.length ? rule.entity_ids.join(", ") : t("rules.editor_information_help"),
+  };
+}
+
 export function renderRuleVisualEditor(context) {
-    const { rule, t, renderTextField, renderNumberField, flappingAvailable = false, testResult, renderTestResult = () => "" } = context;
+    const { rule, t, renderTextField, testResult, renderTestResult = () => "" } = context;
+    const identity = ruleIdentity(rule, t);
+    const expanded = !rule.name || !rule.entity_ids?.length || (context.informationOpen ?? !rule.id);
     return `
         <div class="rule-test-result" data-rule-test-result>${renderTestResult(testResult)}</div>
-        <section class="rule-editor-section">
-          <div class="rule-section-heading"><div><h3>${esc(t("rules.editor_information"))}</h3><small>${esc(t("rules.editor_information_help"))}</small></div></div>
+        <ha-expansion-panel class="rule-information" data-rule-id="${esc(rule.id ?? "")}" ${expanded ? "expanded" : ""}>
+          <div slot="header" class="rule-identity">
+            <ha-icon icon="mdi:bell-outline" aria-hidden="true"></ha-icon>
+            <div><strong data-rule-name>${esc(identity.name)}</strong><small data-rule-entities>${esc(identity.entities)}</small></div>
+          </div>
           <div class="fields">
             ${renderTextField("name", t("rules.name"), rule.name, true, "name", "full")}
-            <div class="field full"><ha-selector id="rule-label-ids" label="${esc(t("rules.labels"))}" helper="${esc(t("rules.labels_help"))}"></ha-selector></div>
             <div class="field full"><ha-selector id="rule-entity-ids" label="${esc(t("rules.entities"))}" helper="${esc(t("rules.entities_help"))}"></ha-selector></div>
+            <div class="field full"><ha-selector id="rule-label-ids" label="${esc(t("rules.labels"))}" helper="${esc(t("rules.labels_help"))}"></ha-selector></div>
           </div>
-        </section>
-        ${renderRuleConditionSection({ rule, t, renderTextField, renderNumberField, sequenceUnit: context.sequenceUnit })}
-        <section class="rule-editor-section">
-          <div class="rule-section-heading"><div><h3>${esc(t("rules.editor_trigger"))}</h3><small>${esc(t(isAnalysisSource(rule.source) ? "rules.analysis.trigger_help" : "rules.editor_trigger_help"))}</small></div></div>
-          <div class="fields">
-            ${rule.source === "value_sequence" || isAnalysisSource(rule.source) ? "" : renderNumberField("duration", t("rules.duration"), rule.duration, t("units.seconds"), 0, MAX_DURATION_SECONDS, { nameMode: "name" })}
-            ${supportsEvaluationInterval(rule.source) && !isAnalysisSource(rule.source) ? renderNumberField("evaluation_interval", t("rules.evaluation_interval"), rule.evaluation_interval ?? 0, t("units.seconds"), 0, MAX_DURATION_SECONDS, { nameMode: "name", help: t("rules.evaluation_interval_help") }) : ""}
-            <div class="field full rule-message-field"><ha-selector id="rule-message-template" label="${esc(t("rules.message_optional"))}" helper="${esc(t("rules.message_help"))}"></ha-selector></div>
-            <div class="field full"><div class="switch-field-row"><span class="field-label">${esc(t("rules.update_message_when_active"))}</span><ha-switch id="rule-update-message-when-active" name="update_message_when_active" aria-label="${esc(t("rules.update_message_when_active"))}" ${rule.update_message_when_active ? "checked" : ""}></ha-switch></div><small>${esc(t(isAnalysisSource(rule.source) ? "rules.analysis.message_help" : "rules.update_message_when_active_help"))}</small></div>
-          </div>
-        </section>
-        ${flappingAvailable ? `<section class="rule-editor-section">
+        </ha-expansion-panel>
+        ${renderRuleConditionSection(context)}`;
+}
+
+// Two stored forms track different clocks. Group them only in the visual editor.
+function ruleConditionType(rule) {
+  const source = rule.source ?? "value";
+  return source === "value" && rule.operator === "unchanged" ? "unchanged" : source;
+}
+
+function renderRuleAttribute(rule, t) {
+  const help = rule.source === "value" ? "rules.attribute_path_help" : "rules.attribute_variation_path_help";
+  return `<div class="field rule-attribute-field" ${ATTRIBUTE_RULE_SOURCES.has(rule.source) ? "" : "hidden"}><ha-selector id="rule-attribute" data-field="attribute" label="${esc(t("rules.attribute_name"))}" helper="${esc(t(help))}"></ha-selector></div>`;
+}
+
+function renderRuleOptions({ rule, t, renderNumberField, flappingAvailable, optionsOpen, editorError }, optionalTemplate) {
+    const historical = isAnalysisSource(rule.source);
+    const interval = supportsEvaluationInterval(rule.source)
+      ? renderNumberField("evaluation_interval", t("rules.evaluation_interval"), rule.evaluation_interval ?? 0, t("units.seconds"), 0, MAX_DURATION_SECONDS, { nameMode: "name", help: t("rules.evaluation_interval_help") })
+      : "";
+    return `<ha-expansion-panel class="rule-options" ${optionsOpen || editorError ? "expanded" : ""}>
+        <div slot="header" class="rule-options-title"><ha-icon icon="mdi:tune-variant" aria-hidden="true"></ha-icon>${esc(t(historical ? "rules.message_settings" : "rules.analysis.advanced"))}</div>
+        <div class="fields">
+          ${historical || ruleConditionType(rule) === "unchanged" ? "" : renderRuleAttribute(rule, t)}
+          ${optionalTemplate}
+          ${interval}
+          <div class="field full rule-message-field"><ha-selector id="rule-message-template" label="${esc(t("rules.message_optional"))}" helper="${esc(t("rules.message_help"))}"></ha-selector></div>
+          <div class="field full"><div class="switch-field-row"><span class="field-label">${esc(t("rules.update_message_when_active"))}</span><ha-switch id="rule-update-message-when-active" name="update_message_when_active" aria-label="${esc(t("rules.update_message_when_active"))}" ${rule.update_message_when_active ? "checked" : ""}></ha-switch></div><small>${esc(t(isAnalysisSource(rule.source) ? "rules.analysis.message_help" : "rules.update_message_when_active_help"))}</small></div>
+        </div>
+        ${flappingAvailable ? `<section class="rule-flapping-section">
           <div class="rule-section-heading"><div><h3>${esc(t("rules.flapping_title"))}</h3><small>${esc(t("rules.flapping_help"))}</small></div></div>
           <div class="fields">
             <div class="field full"><div class="switch-field-row"><span class="field-label">${esc(t("rules.flapping_enabled"))}</span><ha-switch id="rule-flapping-enabled" aria-label="${esc(t("rules.flapping_enabled"))}" ${rule.flapping_enabled ? "checked" : ""}></ha-switch></div></div>
             <div class="fields full rule-flapping-settings" ${rule.flapping_enabled ? "" : "hidden"}>${renderNumberField("flapping_occurrences", t("automatic.fields.flapping_occurrences.label"), rule.flapping_occurrences, "", 2, 1000, { required: false, nameMode: "name", help: t("rules.flapping_inherit_help") })}${renderNumberField("flapping_window", t("automatic.fields.flapping_window.label"), rule.flapping_window, t("units.seconds"), 1, MAX_DURATION_SECONDS, { required: false, nameMode: "name", help: t("rules.flapping_inherit_help") })}${renderNumberField("flapping_recovery", t("automatic.fields.flapping_recovery.label"), rule.flapping_recovery, t("units.seconds"), 1, MAX_DURATION_SECONDS, { required: false, nameMode: "name", help: `${t("automatic.fields.flapping_recovery.help")} ${t("rules.flapping_inherit_help")}` })}</div>
           </div>
-        </section>` : ""}`;
+        </section>` : ""}
+      </ha-expansion-panel>`;
 }
 
-export function renderRuleConditionSection({ rule, t, renderTextField, renderNumberField, sequenceUnit = "" }) {
+const RULE_SOURCE_GROUPS = [
+  ["monitor", [["value", "gauge"], ["unchanged", "timer-sand"], ["jinja", "code-braces"]]],
+  ["change", [["value_variation", "delta"], ["value_transition", "swap-horizontal"], ["value_sequence", "format-list-numbered"]]],
+  ["period", [["period", "chart-bar"]]],
+  ["anomaly", [["anomaly", "chart-bell-curve"]]],
+];
+
+function ruleSourceOptions(t) {
+  return RULE_SOURCE_GROUPS.flatMap(([, items]) =>
+    items.map(([value]) => ({ value, label: t(`rules.source_${value}`) })));
+}
+
+function renderRuleSource(rule, t, mobile) {
+  const title = esc(t("rules.picker.title"));
+  const source = ruleConditionType(rule);
+  const known = RULE_SOURCE_GROUPS.some(([, items]) => items.some(([value]) => value === source));
+  const label = esc(t(known ? `rules.source_${source}` : "rules.source"));
+  const attributes = mobile
+    ? 'id="rule-source" aria-expanded="false" aria-haspopup="dialog" aria-controls="rule-source-sheet"'
+    : 'slot="trigger"';
+  const trigger = `<ha-button type="button" ${attributes} appearance="plain" variant="brand" with-caret aria-label="${title} · ${label}">${label}</ha-button>`;
+  const items = RULE_SOURCE_GROUPS.map(([group, entries]) => {
+    const heading = `<h4 class="rule-source-group">${esc(t(`rules.picker.group_${group}`))}</h4>`;
+    return heading + entries.map(([value, icon]) => {
+      const current = source === value;
+      const name = esc(t(`rules.source_${value}`));
+      const hint = esc(t(`rules.picker.${value}`));
+      const content = `<ha-icon slot="${mobile ? "start" : "icon"}" icon="mdi:${icon}" aria-hidden="true"></ha-icon>
+        <span class="rule-source-label">${name}<small>${hint}</small></span>
+        ${current ? `<ha-icon slot="${mobile ? "end" : "details"}" icon="mdi:check" aria-hidden="true"></ha-icon>` : ""}`;
+      return mobile
+        ? `<ha-button type="button" appearance="plain" variant="neutral" data-rule-source="${value}" aria-current="${current}">${content}</ha-button>`
+        : `<ha-dropdown-item value="${value}" aria-current="${current}" ${current ? "selected" : ""}>${content}</ha-dropdown-item>`;
+    }).join("");
+  }).join("");
+  if (!mobile) return `<ha-dropdown id="rule-source" placement="bottom-end">${trigger}${items}</ha-dropdown>`;
+  return `${trigger}<ha-bottom-sheet id="rule-source-sheet" aria-label="${title}">
+    <ha-dialog-header slot="header">
+      <ha-icon-button slot="navigationIcon" data-dialog="close" aria-label="${esc(t("rules.aria_close"))}" title="${esc(t("rules.aria_close"))}"><ha-icon icon="mdi:close"></ha-icon></ha-icon-button>
+      <span slot="title">${title}</span>
+    </ha-dialog-header>
+    <div class="rule-source-list">${items}</div>
+  </ha-bottom-sheet>`;
+}
+
+function hydrateRuleSource(root, context) {
+  const sheet = root?.querySelector?.("#rule-source-sheet");
+  const source = ruleConditionType(context.draft);
+  const choose = (value) => {
+    context.onSourceChanged(value);
+    const trigger = root?.querySelector?.("#rule-source");
+    const button = trigger?.querySelector?.('[slot="trigger"]') ?? trigger;
+    // A structural refresh also focuses the drawer close button during hydration.
+    if (button?.isConnected) requestAnimationFrame(() => {
+      if (button.isConnected) button.focus({ preventScroll: true });
+    });
+  };
+  if (sheet?.localName !== "ha-bottom-sheet") {
+    context.configureSelect("rule-source", context.sourceOptions, source, choose);
+    return;
+  }
+  const trigger = root.querySelector("#rule-source");
+  sheet.accessibleLabel = sheet.getAttribute("aria-label");
+  trigger.onclick = () => {
+    if (trigger.getAttribute("aria-expanded") === "true") return;
+    trigger.setAttribute("aria-expanded", "true");
+    let selected;
+    sheet.onclick = (event) => {
+      const value = event.target.closest?.("[data-rule-source]")?.dataset.ruleSource;
+      if (!sheet.open || !context.sourceOptions.some((item) => item.value === value)) return;
+      selected = value;
+      sheet.open = false;
+    };
+    sheet.addEventListener("closed", () => {
+      if (!trigger.isConnected) return;
+      trigger.setAttribute("aria-expanded", "false");
+      if (selected && selected !== source) {
+        context.onSourcePicked?.();
+        choose(selected);
+      } else trigger.focus({ preventScroll: true });
+    }, { once: true });
+    sheet.open = true;
+  };
+}
+
+function updateRuleIdentity(panel) {
+  const header = panel.shadowRoot?.querySelector?.(".rule-information");
+  if (!header) return;
+  const identity = ruleIdentity(panel._editingRule, (key) => panel._t(key));
+  header.querySelector("[data-rule-name]").textContent = identity.name;
+  header.querySelector("[data-rule-entities]").textContent = identity.entities;
+}
+
+function updateRulePreview(panel) {
+  const section = panel.shadowRoot?.querySelector?.("[data-rule-condition-section]");
+  const preview = section?.querySelector?.("[data-rule-preview]");
+  if (!preview) return;
+  const rule = panel._editingRule;
+  const t = (key, vars) => panel._t(key, vars);
+  const unit = sequenceRuleUnit(rule, panel._hass?.states);
+  for (const label of section.querySelectorAll?.("[data-comparison-unit]") ?? []) label.textContent = unit;
+  const markup = renderRulePreview(rule, t, unit, panel._language);
+  if (preview.innerHTML !== markup) preview.innerHTML = markup;
+  if (!isAnalysisSource(rule.source)) return;
+  const margins = section.querySelector("[data-analysis-margins]");
+  if (margins) margins.textContent = analysisMargins(rule.analysis, unit, t);
+}
+
+export function renderRuleConditionSection(context) {
+    const { rule, t, renderTextField, renderNumberField, sequenceUnit = "", expanded = false, language } = context;
     const jinjaOnly = rule.source === "jinja";
     const variation = VARIATION_RULE_SOURCES.has(rule.source);
-    const unchanged = rule.source === "unchanged";
+    const unchanged = ruleConditionType(rule) === "unchanged";
     const transition = TRANSITION_RULE_SOURCES.has(rule.source);
     const sequence = rule.source === "value_sequence";
-    const comparisonFree = jinjaOnly || unchanged || transition || sequence || rule.source === "anomaly";
+    const comparisonFree = unchanged || transition || sequence || comparisonFreeRule(rule.source, rule.operator);
+    const historical = isAnalysisSource(rule.source);
+    const requiredTemplate = jinjaOnly || variation;
+    const templateKey = jinjaOnly ? "rules.condition_template_only" : variation ? "rules.condition_template_variation" : "rules.condition_template";
+    const templateHelp = rule.source === "unchanged" ? "rules.condition_template_unchanged_help"
+      : !requiredTemplate && rule.operator === "unchanged" ? "rules.condition_template_selected_unchanged_help"
+      : `${templateKey}_help`;
+    const template = historical || sequence ? "" : `<div class="field full rule-template-field"><ha-selector id="rule-condition-template" label="${esc(t(templateKey))}" ${requiredTemplate ? 'required aria-required="true"' : ""} helper="${esc(t(templateHelp))}"></ha-selector></div>`;
+    const delay = historical || sequence ? "" : renderNumberField("duration", t("rules.duration"), rule.duration, t("units.seconds"), 0, MAX_DURATION_SECONDS, { nameMode: "name" });
+    const unit = historical ? analysisUnit(historySettings(rule), sequenceUnit) : sequenceUnit;
+    const comparison = comparisonFree ? "" : `<div class="field${RANGE_RULE_OPERATORS.has(rule.operator) ? " full" : ""}"><ha-select id="rule-operator" data-field="operator" label="${esc(t(historical ? "rules.condition" : "rules.operator"))}"></ha-select></div>${renderRuleValues({ rule, t, unit, inset: true })}`;
+    const analysis = historical ? renderAnalysisFields({ rule, t, renderTextField, renderNumberField, comparison, unit: sequenceUnit, expanded }) : null;
+    const options = renderRuleOptions(context, requiredTemplate ? "" : template);
     return `<div data-rule-condition-section><section class="rule-editor-section">
-        <div class="rule-section-heading"><div><h3>${esc(t("rules.condition"))}</h3><small>${esc(t("rules.editor_condition_help"))}</small></div></div>
-        <div class="fields">
-          <div class="field"><ha-select id="rule-source" data-field="source" label="${esc(t("rules.source"))}"></ha-select></div>
-          <div class="field rule-attribute-field" ${ATTRIBUTE_RULE_SOURCES.has(rule.source) ? "" : "hidden"}><ha-selector id="rule-attribute" data-field="attribute" label="${esc(t("rules.attribute_name"))}" helper="${esc(t(["value_variation", "value_transition", "value_sequence"].includes(rule.source) ? "rules.attribute_variation_path_help" : "rules.attribute_path_help"))}"></ha-selector></div>
-          ${transition ? `${renderTextField("from_value", t("rules.from_value"), rule.from_value ?? "", true, "name")}${renderTextField("to_value", t("rules.to_value"), rule.to_value ?? "", true, "name")}${renderResolutionEditor({ rule, t, renderNumberField })}<small class="full">${esc(t("rules.transition_help"))}</small>` : ""}
-          ${sequence ? renderSequenceEditor({ rule, t, renderNumberField, unit: sequenceUnit }) + renderResolutionEditor({ rule, t, renderNumberField }) : ""}
-          ${isAnalysisSource(rule.source) ? renderAnalysisFields({ rule, t, renderTextField, renderNumberField }) : ""}
-          ${comparisonFree ? "" : `<div class="field full"><ha-select id="rule-operator" data-field="operator" label="${esc(t("rules.operator"))}"></ha-select></div>${renderRuleValues({ rule, t })}`}
-          ${sequence || isAnalysisSource(rule.source) ? "" : `<div class="field full rule-template-field"><ha-selector id="rule-condition-template" label="${esc(t(jinjaOnly ? "rules.condition_template_only" : variation ? "rules.condition_template_variation" : "rules.condition_template"))}" ${jinjaOnly || variation ? 'required aria-required="true"' : ""} helper="${esc(t(jinjaOnly ? "rules.condition_template_only_help" : variation ? "rules.condition_template_variation_help" : unchanged ? "rules.condition_template_unchanged_help" : rule.operator === "unchanged" ? "rules.condition_template_selected_unchanged_help" : "rules.condition_template_help"))}"></ha-selector></div>`}
+        <div class="rule-section-heading rule-condition-heading">
+          <div class="rule-condition-title"><h3>${esc(t("rules.condition"))}</h3>${analysis?.help ?? ""}</div>
+          ${renderRuleSource(rule, t, context.mobile)}
         </div>
+        ${analysis?.fields ?? `
+        <div class="fields rule-condition-fields">
+          ${transition ? `${renderTextField("from_value", t("rules.from_value"), rule.from_value ?? "", true, "name", "", true)}${renderTextField("to_value", t("rules.to_value"), rule.to_value ?? "", true, "name", "", true)}${renderResolutionEditor({ rule, t, renderNumberField })}<small class="full">${esc(t("rules.transition_help"))}</small>` : ""}
+          ${sequence ? renderSequenceEditor({ rule, t, renderNumberField, unit: sequenceUnit }) + renderResolutionEditor({ rule, t, renderNumberField }) : ""}
+          ${unchanged ? `<div class="field full"><ha-select id="rule-inactivity" label="${esc(t("rules.inactivity_scope"))}"></ha-select></div>
+          ${renderRuleAttribute(rule, t)}` : comparison}
+          ${requiredTemplate ? template : ""}
+          ${delay}
+        </div>`}
+        ${analysis?.advanced ?? options}
+        <div class="rule-preview"><ha-icon icon="mdi:bell-ring-outline" aria-hidden="true"></ha-icon><div role="status" aria-atomic="true" data-rule-preview>${renderRulePreview(rule, t, sequenceUnit, language)}</div></div>
+        ${historical ? options : ""}
       </section></div>`;
 }
 
@@ -565,14 +747,18 @@ export function renderRuleYamlEditor({ yamlError, t }) {
     </section>`;
 }
 
-export function renderRuleValues({ rule, t }) {
+export function renderRuleValues({ rule, t, unit = "", inset = false }) {
     if (rule.operator === "unchanged") return "";
-    if (RANGE_RULE_OPERATORS.has(rule.operator)) {
-      const bounds = ruleValueList(rule.value);
-      return `<div class="field"><span class="field-label">${esc(t("rules.lower_bound"))}</span><ha-input data-field="lower-bound" type="number" step="any" value="${esc(bounds[0] ?? "")}" required aria-label="${esc(t("rules.lower_bound"))}"></ha-input></div><div class="field"><span class="field-label">${esc(t("rules.upper_bound"))}</span><ha-input data-field="upper-bound" type="number" step="any" value="${esc(bounds[1] ?? "")}" required aria-label="${esc(t("rules.upper_bound"))}"></ha-input></div>`;
-    }
     if (!TEXT_RULE_OPERATORS.has(rule.operator)) {
-      return `<div class="field full"><span class="field-label">${esc(t("rules.value"))}</span><ha-input data-field="value" name="value" type="number" step="any" value="${esc(rule.value)}" required aria-label="${esc(t("rules.value"))}"></ha-input></div>`;
+      const range = RANGE_RULE_OPERATORS.has(rule.operator);
+      const values = ruleValueList(rule.value);
+      return (range ? ["lower-bound", "upper-bound"] : ["value"]).map((name, index) => {
+        const label = esc(t(isAnalysisSource(rule.source) && !range ? "rules.analysis.threshold" : `rules.${name.replace("-", "_")}`));
+        return `<div class="field${!range && !inset ? " full" : ""}">
+          ${inset ? "" : `<span class="field-label">${label}</span>`}
+          <ha-input data-field="${name}" ${range ? "" : 'name="value"'} type="number" step="any" value="${esc(values[index] ?? "")}" required aria-label="${label}" ${inset ? `inset-label label="${label}" without-spin-buttons` : ""}>${inset ? `<span slot="end" ${isAnalysisSource(rule.source) ? "" : "data-comparison-unit"}>${esc(unit)}</span>` : ""}</ha-input>
+        </div>`;
+      }).join("");
     }
     const values = ruleValueList(rule.value);
     const multipleHint = rule.operator === "equals" || rule.operator === "contains"
@@ -649,6 +835,8 @@ export function handleRuleInput(event) {
     const target = event.target;
     if (target?.closest?.("#rule-form")) {
       this._captureRuleDraft();
+      if (target.dataset?.field === "name") updateRuleIdentity(this);
+      updateRulePreview(this);
       this._clearRuleEditorError();
       this._clearRuleTestResult();
       this._ruleDirty = true;
@@ -824,9 +1012,7 @@ export async function testRule(form) {
     this._ruleTestLoading = true;
     this._updateRuleTestDisplay();
     try {
-      const result = isAnalysisSource(rule.source)
-        ? await this._api.testRule(rule, id, draft._historyDays ?? 7)
-        : await this._api.testRule(rule, id);
+      const result = await this._api.testRule(rule, id);
       if (sequence !== this._ruleTestSequence) return;
       this._ruleTestResult = result;
     } catch (error) {
@@ -868,12 +1054,9 @@ export function hydrateRuleEditor(root, context) {
       context.onResolveModeChanged,
     );
   }
-  context.configureSelect(
-    "rule-source",
-    context.sourceOptions,
-    context.draft.source ?? "value",
-    context.onSourceChanged,
-  );
+  hydrateRuleSource(root, context);
+  const enabled = root?.querySelector?.("#rule-enabled");
+  if (enabled) enabled.onchange = context.onEnabledChanged;
   context.configureSelect(
     "rule-operator",
     context.operatorOptions,
@@ -927,41 +1110,37 @@ export function hydrateRuleEditorMenu(root, onSelected) {
 }
 
 export function hydrateRuleEditorControls() {
-  if (this._ruleEditorMode === "visual" && isAnalysisSource(this._editingRule.source)) hydrateAnalysis(this);
+  if (this._ruleEditorMode === "visual" && isAnalysisSource(this._editingRule.source)) hydrateAnalysis(this, () => updateRulePreview(this));
   hydrateSequenceEditor.call(this);
   hydrateResolutionEditor.call(this);
   const variation = VARIATION_RULE_SOURCES.has(this._editingRule.source);
+  if (this._ruleEditorMode === "visual" && ruleConditionType(this._editingRule) === "unchanged") {
+    this._configureSelect("rule-inactivity", [
+      { value: "entity", label: this._t("rules.inactivity_entity") },
+      { value: "value", label: this._t("rules.inactivity_value") },
+    ], this._editingRule.source === "unchanged" ? "entity" : "value", (scope) => {
+      const whole = scope === "entity";
+      if (whole === (this._editingRule.source === "unchanged")) return;
+      this._captureRuleDraft();
+      Object.assign(this._editingRule, {
+        source: whole ? "unchanged" : "value",
+        operator: whole ? "equals" : "unchanged",
+        value: "", attribute: "",
+      });
+      this._ruleDirty = true;
+      this._refreshRuleConditionSection();
+    });
+  }
   hydrateRuleEditor(this.shadowRoot, {
     excludedEntityIds: CUSTOM_RULE_EXCLUDED_ENTITY_IDS.map((id) => integrationEntityId(this._alerts, id)),
     mode: this._ruleEditorMode,
     draft: this._editingRule,
     closeLabel: this._t("rules.aria_close"),
-    sourceOptions: [
-      { value: "value", label: this._t("rules.source_value") },
-      { value: "value_transition", label: this._t("rules.source_value_transition") },
-      { value: "value_sequence", label: this._t("rules.source_value_sequence") },
-      { value: "value_variation", label: this._t("rules.source_value_variation") },
-      { value: "period", label: this._t("rules.source_period") },
-      { value: "anomaly", label: this._t("rules.source_anomaly") },
-      { value: "unchanged", label: this._t("rules.source_unchanged") },
-      { value: "jinja", label: this._t("rules.source_jinja") },
-    ],
-    operatorOptions: (variation || this._editingRule.source === "period" ? [
-      { value: "above", label: this._t("operators.above") },
-      { value: "below", label: this._t("operators.below") },
-      { value: "between", label: this._t("operators.between") },
-      { value: "outside", label: this._t("operators.outside") },
-    ] : [
-      { value: "equals", label: this._t("operators.equals") },
-      { value: "not_equals", label: this._t("operators.not_equals") },
-      { value: "contains", label: this._t("operators.contains") },
-      { value: "not_contains", label: this._t("operators.not_contains") },
-      { value: "above", label: this._t("operators.above") },
-      { value: "below", label: this._t("operators.below") },
-      { value: "between", label: this._t("operators.between") },
-      { value: "outside", label: this._t("operators.outside") },
-      { value: "unchanged", label: this._t("operators.unchanged") },
-    ]),
+    sourceOptions: ruleSourceOptions((key) => this._t(key)),
+    operatorOptions: [
+      ...(variation || isAnalysisSource(this._editingRule.source) ? [] : TEXT_RULE_OPERATORS),
+      ...VARIATION_RULE_OPERATORS,
+    ].map((value) => ({ value, label: this._t(`operators.${value}`) })),
     attributeOptions: this._ruleAttributeOptions(),
     resolveModeOptions: [
       { value: "duration", label: this._t("rules.resolve_mode_duration") },
@@ -975,19 +1154,53 @@ export function hydrateRuleEditorControls() {
       this._refreshRuleConditionSection();
     },
     configureSelect: (...args) => this._configureSelect(...args),
-    configureSelector: (...args) => this._configureSelector(...args),
+    configureSelector: (id, ...args) => {
+      const field = this.shadowRoot?.querySelector?.(`#${id}`);
+      // HA selectors default to required, including optional templates and attributes.
+      if (field) field.required = id === "rule-entity-ids"
+        || (id === "rule-condition-template" && (variation || this._editingRule.source === "jinja"));
+      this._configureSelector(id, ...args);
+    },
     onMenuSelected: (event) => this._handleSelected(event),
+    onSourcePicked: () => {
+      this._clearRuleEditorError();
+      this._clearRuleTestResult();
+    },
+    onEnabledChanged: (event) => {
+      this._editingRule.enabled = event.target.checked;
+      this._ruleDirty = true;
+      this._clearRuleTestResult();
+    },
     onSourceChanged: (value) => {
-      const previousSource = this._editingRule.source ?? "value";
+      const previousSource = ruleConditionType(this._editingRule);
+      if (previousSource === value) return;
       this._captureRuleDraft();
       this._editingRule.source = value;
-      if (isAnalysisSource(value) && previousSource !== value) {
-        this._editingRule.analysis = historySettings({ source: value });
-        this._editingRule.duration = 0;
-        this._editingRule.evaluation_interval = 0;
-        this._editingRule.operator = "above";
+      if (previousSource === "unchanged") {
+        this._editingRule.operator = "equals";
         this._editingRule.value = "";
-        this._editingRule.condition_template = "";
+      }
+      const wasHistorical = isAnalysisSource(previousSource);
+      const historical = isAnalysisSource(value);
+      if (wasHistorical && !historical) this._editingRule.evaluation_interval = 0;
+      if (historical) {
+        const rule = this._editingRule;
+        if (!wasHistorical) {
+          const ids = rule.entity_ids;
+          const measurements = ids?.length && ids.every((id) =>
+            this._hass?.states?.[id]?.attributes?.state_class === "measurement");
+          rule.analysis = { metric: measurements ? "mean" : "change", confirmations: 1 };
+        }
+        rule.evaluation_interval = 0;
+        const hasThreshold = wasHistorical && VARIATION_RULE_OPERATORS.has(rule.operator)
+          && [rule.value].flat().some((item) => String(item ?? "").trim());
+        if (!hasThreshold) {
+          rule.operator = value === "period" ? "above" : "equals";
+          rule.value = "";
+        }
+        rule.analysis = historySettings(rule);
+        rule.duration = 0;
+        rule.condition_template = "";
       }
       if (value === "value_sequence" && (this._editingRule.steps?.length ?? 0) < 2) {
         this._editingRule.steps = [newSequenceStep(), newSequenceStep()];
@@ -1001,21 +1214,10 @@ export function hydrateRuleEditorControls() {
         this._editingRule.operator = "above";
         this._editingRule.value = this._ruleValueList(this._editingRule.value)[0] ?? "";
       }
-      if (isAnalysisSource(value) || isAnalysisSource(previousSource) || value === "value_sequence" || previousSource === "value_sequence" || TRANSITION_RULE_SOURCES.has(value) || TRANSITION_RULE_SOURCES.has(previousSource)) {
-        this._ruleDirty = true;
-        this._refreshRuleEditor();
-        return;
-      }
       this._ruleDirty = true;
-      if (["jinja", "unchanged"].includes(previousSource)
-        || ["jinja", "unchanged"].includes(value)
-        || VARIATION_RULE_SOURCES.has(previousSource)
-        || VARIATION_RULE_SOURCES.has(value)) {
-        this._refreshRuleConditionSection();
-      } else {
-        const attributeField = this.shadowRoot.querySelector(".rule-attribute-field");
-        if (attributeField) attributeField.hidden = !ATTRIBUTE_RULE_SOURCES.has(value);
-      }
+      // Only entering or leaving history changes the tester outside this section.
+      if (historical !== wasHistorical) this._refreshRuleEditor();
+      else this._refreshRuleConditionSection();
     },
     onOperatorChanged: (value) => {
       this._captureRuleDraft();
@@ -1026,8 +1228,6 @@ export function hydrateRuleEditorControls() {
       } else if (RANGE_RULE_OPERATORS.has(value)) {
         const bounds = this._ruleValueList(this._editingRule.value);
         this._editingRule.value = [bounds[0] ?? "", bounds[1] ?? ""];
-      } else if (value === "unchanged") {
-        this._editingRule.value = "";
       } else {
         this._editingRule.value = this._ruleValueList(this._editingRule.value)[0] ?? "";
       }
@@ -1040,7 +1240,9 @@ export function hydrateRuleEditorControls() {
         this._editingRule.entity_ids,
       );
       this._ruleDirty = true;
-      if (this._editingRule.source === "value_sequence") this._refreshRuleConditionSection();
+      updateRuleIdentity(this);
+      if (this._editingRule.source === "value_sequence" || isAnalysisSource(this._editingRule.source)) this._refreshRuleConditionSection();
+      else updateRulePreview(this);
     },
     onLabelsChanged: (value) => {
       this._editingRule.label_ids = this._multipleSelectorValue(value, this._editingRule.label_ids);
@@ -1051,9 +1253,11 @@ export function hydrateRuleEditorControls() {
       this._editingRule.attribute = String(value ?? "");
       this._ruleDirty = true;
       if (this._editingRule.source === "value_sequence") this._refreshRuleConditionSection();
+      else updateRulePreview(this);
     },
     onConditionTemplateChanged: (value) => {
       this._editingRule.condition_template = String(value ?? "");
+      updateRulePreview(this);
       this._ruleDirty = true;
     },
     onMessageChanged: (value) => {

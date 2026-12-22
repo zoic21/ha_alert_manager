@@ -8,6 +8,14 @@ Custom rules monitor situations specific to your installation: a fridge drawing 
 
 Choose a name, select the entities, choose an operation and configure its comparison or condition. Set a trigger delay when brief anomalies should be ignored. An optional Jinja message explains the problem when the alert activates.
 
+Select the rule type next to **Condition**. The eight choices are grouped by purpose in a desktop menu or a bottom sheet on mobile. The check mark shows the current choice. The summary below **Advanced settings** stays visible when you collapse the panel. It updates as you edit the draft without querying Home Assistant or evaluating templates.
+
+For example, **Current value** can alert when a fridge stays above 9.5 °C for 40 uninterrupted minutes. **Period analysis** can alert when its average exceeds 9.5 °C over an hour, even if it cooled down briefly. **Unusual behavior** compares a measurement with its history.
+
+Expand the rule name to edit its name, entities or labels. **Advanced settings** holds optional fields such as the attribute, additional Jinja condition and minimum evaluation interval. Historical rules keep their message under **Message and options**. Changes to the switch in the editor take effect when you save.
+
+For period analysis and unusual behavior, choose the measurement and window first. Use **Period analysis** for a fixed threshold. Use **Unusual behavior** to compare with past measurements, optionally requiring a fixed threshold as well. Use **Compare with** to choose the reference. Under **Alert when**, choose **Higher than usual**, **Lower than usual** or **Either direction**. These options compare the measurement with its usual range, so a change from the previous reading alone does not trigger an alert. Select **Custom** sensitivity to edit the minimum gaps and spread multiplier under **Advanced settings**. The collapsed row keeps all three values visible. Select **Simulate** next to **Save** to see the results at the top of the editor.
+
 Each selected entity is evaluated independently and has its own alert. A configuration supports up to **500 rules**, with **50 entities per rule**. Rules can be enabled, disabled, duplicated and edited without writing an automation.
 
 The **Test** button evaluates the unsaved draft against current values. For each entity it shows the value read, comparison and Jinja results, rendered message, errors and the profiles that would notify a new alert. This preview does not save the rule, change alerts or timers, or send notifications. A compatible baseline is needed to test a variation; a current value cannot prove that a transition happened.
@@ -20,7 +28,7 @@ each finding to remove or replace the label in the rule editor.
 
 ## Limit repeated evaluations
 
-Use **Minimum evaluation interval** beside the trigger delay for expensive conditions
+Use **Minimum evaluation interval** under **Advanced settings** for expensive conditions
 or frequently updated sensors. Zero (the default) keeps the usual event-driven
 behavior. In YAML, both settings are in whole seconds.
 
@@ -40,7 +48,7 @@ interval has not elapsed. **Test** and manual reevaluation also run immediately.
 
 A short anomaly or recovery between checks can be missed. Leave the interval at
 zero when every change matters. Transitions and sequences always observe events
-and do not offer this setting.
+and do not offer this setting. Historical rules calculate their own check frequency as described below.
 
 ## Find and organize rules
 
@@ -66,18 +74,20 @@ attribute comparisons omit the unit.
 
 | Operation | YAML source | Use it to |
 | --- | --- | --- |
-| Value | `value` | Compare the state or an attribute with an expected value, threshold or range, or check that this specific value has stopped changing. |
+| Current value | `value` | Compare the state or an attribute with an expected value, threshold or range. |
 | Period analysis | `period` | Compare an aggregate over a completed window with a threshold or range. |
-| Unusual behavior | `anomaly` | Detect sustained deviations from earlier measurements. |
+| Unusual behavior | `anomaly` | Compare with previous periods or the same hours on earlier days. Optionally require a threshold too. |
 | Variation | `value_variation` | Measure a numeric change from a baseline recorded when a Jinja condition becomes true. |
 | Sequence | `value_sequence` | Recognize 2–20 ordered conditions on the same state or attribute before creating an alert. |
 | Transition | `value_transition` | Observe a specific `from_value` → `to_value` change and resolve the resulting alert after a duration, when the arrival value is left, or when a value condition matches. |
-| No change | `unchanged` | Detect an entity with no state or attribute change for the configured duration. |
+| No change | `unchanged` or `value` with `operator: unchanged` | Detect inactivity for the configured duration on the whole entity, its state or one attribute. |
 | Jinja | `jinja` | Use a template as the complete rule condition. |
 
-Value comparisons include equality, inequality, contains/not contains, above/below and between/outside a range. Text comparisons can use several values. Inactivity can concern the whole entity or only the selected state/attribute: choose the operation that matches the behavior you need to observe.
+Value comparisons include equality, inequality, contains/not contains, above/below and between/outside a range. Text comparisons can use several values.
 
-For Value, Variation, Transition and Sequence, an omitted or empty `attribute` targets the state; a populated `attribute` targets that attribute. Missing attributes never fall back to the state. Nested paths are supported; wildcard paths such as `data.*.key` are limited to regular comparisons.
+Under **No change**, choose **Entire entity** to restart the timer whenever the state or any attribute changes (`source: unchanged`). Choose **State or one attribute** to ignore unrelated changes (`source: value` with `operator: unchanged`). Leave the attribute empty to track the state alone. For example, a fridge sensor reporting a new battery level restarts the whole-entity timer, while a timer tracking its temperature state keeps running.
+
+For Current value, Variation, Transition and Sequence, an omitted or empty `attribute` targets the state; a populated `attribute` targets that attribute. Missing attributes never fall back to the state. Nested paths are supported; wildcard paths such as `data.*.key` are limited to regular comparisons.
 
 ### Delays, conditions and messages
 
@@ -89,19 +99,35 @@ A Jinja rendering error is indeterminate, **not a recovery**: it preserves exist
 
 ### Period analysis and unusual behavior
 
-Select an entity, choose **Period analysis** or **Unusual behavior**, then choose the measurement and window. Each entity has its own history. No extra helper or automation is required. The optional message can use `{{ value }}` for the computed measurement. These operations use recorded states or statistics, so they omit attribute selection and Jinja conditions. Use **Consecutive checks** (1–12) for confirmation.
+Select an entity, choose **Period analysis** or **Unusual behavior**, then choose the measurement and window. The editor suggests the mean when all selected sensors have `state_class: measurement`. Otherwise it starts with **Meter total**. Switching between the two historical modes keeps the measurement and window. Each entity has its own history. No extra helper or automation is required. The optional message can use `{{ value }}` for the computed measurement. These operations use recorded states or statistics, so they omit attribute selection and Jinja conditions.
 
 | Measurement | Data required from Home Assistant Recorder |
 | --- | --- |
-| Meter consumption (`change`) | Change in a cumulative statistic with a sum, in the meter's unit. Uses Recorder's handling of meter resets. A previous bucket is required to avoid attributing a gap to a single reading. |
+| Meter total (`change`) | Change in a cumulative statistic with a sum, in the meter's unit. Uses Recorder's handling of meter resets. A previous bucket is required to avoid attributing a gap to a single reading. |
 | Average, minimum, maximum (`mean`, `min`, `max`) | Measurement statistics covering the whole window. The average uses equal-length statistic buckets. |
-| Net change (`delta`) | Last numeric state minus the state at the start, including any reset. |
-| Sum of new values (`sum`) | Sum of new numeric states. Repeated identical reports cannot be counted separately. |
-| Time in a state, entries into a state (`duration`, `count`) | Raw history and a `target_state`, such as `on`. Time is in seconds. An ongoing state contributes time, without an extra entry at the start. |
+| Change from start to finish (`delta`) | Last numeric state minus the state at the start, including any reset. |
+| Sum of values (`sum`) | Sum of new numeric states. Repeated identical reports cannot be counted separately. |
+| Time spent in a state, number of entries into a state (`duration`, `count`) | Raw history and a `target_state`, such as `on`. Time is in seconds. An ongoing state contributes time, without an extra entry at the start. |
 
-Choose a window from 5 minutes to 24 hours. Checks run five minutes after a window closes to allow for Recorder processing. Daily checks use local midnight including daylight saving changes. Other checks align to UTC clock boundaries. Whole-hour windows use hourly statistics when the interval and subdivisions allow it. Finer checks require five-minute statistics, which may have shorter retention. Raw metrics need the `recorder.get_history` action. Statistic metrics need `recorder.get_statistics`.
+**Choose the analysis window.** Alert Manager checks the most recent window at intervals of one sixth of its length, with at least five minutes between checks. The summary shows the interval. This applies to both historical modes and every comparison.
 
-**Period analysis** compares the measurement against a number or range. Choose a shorter calculation interval to use overlapping windows. A zero interval uses consecutive whole windows. For a meter, the optional distribution setting requires positive consumption in each equal section. The following example detects more than 6 litres in two hours on a meter in m³, with consumption in all four half-hours. A single large draw would fail that distribution check.
+| Analysis window | Time between checks |
+| --- | --- |
+| 5, 10, 15 or 30 minutes | 5 minutes |
+| 1, 2, 3 or 4 hours | 10, 20, 30 or 40 minutes respectively |
+| 6, 8, 12 or 24 hours | 1 hour, 1 hour 20 minutes, 2 hours or 4 hours respectively |
+
+A two-hour check at 10:05 covers 08:00–10:00. The next check at 10:25 covers 08:20–10:20. The five-minute offset allows Recorder to finish saving data. Windows align to UTC clock boundaries. Whole-hour windows use hourly statistics when the interval and subdivisions allow it. Finer checks require five-minute statistics, which may have shorter retention. Raw metrics need the `recorder.get_history` action. Statistic metrics need `recorder.get_statistics`.
+
+**Confirmation delay** in **Advanced settings** starts at the first matching check. New rules in the visual editor start with **None**. With checks every 20 minutes and a one-hour delay, a first match at 10:05 must still match at 10:25, 10:45 and 11:05. A non-matching check resets the delay. For unusual behavior, all checks must be on the same side of the usual range.
+
+The same timing applies to existing historical rules. Remove `evaluation_interval` from their YAML. The editor and engine derive it from `analysis.window`. When updating, check the confirmation delay and any message referring to complete calendar days. With a 24-hour window, two matching checks are now four hours apart. Seven matching checks span 24 hours.
+
+In the editor, changing the analysis window recalculates the frequency and keeps compatible delays and meter subdivisions. The editor warns when it resets an incompatible setting. `analysis.confirmations` counts matching checks from 1 to 12, including the first. The one-hour delay above uses `confirmations: 4`.
+
+For **Meter total**, optionally turn on **Require regular increases**. Choose an **Interval** within the analysis window. A two-hour window with a 30-minute interval requires a positive increase in each of four half-hours (`analysis.parts: 4`). A single large draw fails this check. Several separate draws can pass it even if water did not flow continuously. Turning this off uses `parts: 1`. This option works independently of **Add a fixed threshold** in unusual behavior rules. A five-minute window cannot be subdivided.
+
+**Period analysis** compares the measurement against a number or range. This example detects more than 6 litres in two hours on a meter in m³, with consumption in all four half-hours.
 
 ```yaml
 name: Sustained water use
@@ -109,16 +135,15 @@ entity_ids: [sensor.water_meter]
 source: period
 operator: above
 value: 0.006
-evaluation_interval: 600
 analysis:
   metric: change
   window: 7200
   parts: 4
 ```
 
-**Unusual behavior** compares non-overlapping windows with the previous 7–90 periods (default 30). At least seven complete reference values are needed. The reference excludes the current window and the entire confirmation sequence. A daily rule with two confirmations can therefore first trigger after nine complete days. Short windows compare adjacent periods, without day-of-week or time-of-day matching.
+For windows shorter than 24 hours, **Unusual behavior** defaults to the previous 7–90 complete periods (default 30). For a two-hour window, the references are consecutive two-hour periods even though the rule checks every 20 minutes. At least seven complete values are needed. The reference excludes the current window and the entire confirmation sequence.
 
-The normal range is centred on the median. Its half-width is the largest of the absolute floor, the percentage of the absolute median, and a multiplier times 1.4826 times the median absolute deviation. High, normal and low sensitivity use 10% and 2, 20% and 3, or 35% and 4 respectively. Choose custom sensitivity for an absolute floor, especially near zero. All confirmations must fall outside the range on the same permitted side. An open alert keeps its original reference until a valid reading no longer matches.
+The normal range is centred on the median. Its half-width is the largest of the absolute floor, the percentage of the absolute median, and a multiplier times 1.4826 times the median absolute deviation. High, normal and low sensitivity use 10% and 2, 20% and 3, or 35% and 4 respectively. Choose custom sensitivity for an absolute floor, especially near zero. All confirmations must fall outside the range on the same permitted side. Previous-period comparisons keep the original range throughout an open alert. Time-based comparisons use each slot’s own range and exclude the open incident.
 
 ```yaml
 name: Unusual fridge consumption
@@ -133,9 +158,56 @@ analysis:
   confirmations: 2
 ```
 
-**Simulate** replays the last 1, 7 or 30 days using the unsaved settings. It starts with no open alert, uses earlier measurements for reference and confirmation, and only looks backwards at each step. An incident already under way can appear at the first qualifying check. Expand each entity to see coverage, the latest reading and the 100 most recent episodes, including trigger values, expected ranges and recovery times. The total includes all episodes. The preview leaves live alerts, timers, storage and notifications untouched. Its range is never saved with the rule.
+The blue summary shows meter total thresholds below 1 m³ in litres. For example, a threshold of `0.0059` m³ appears as **5.9 L**. Both bounds of a range use the same unit. The input, YAML, simulation and evaluation keep the meter’s original unit.
 
-Missing or incomplete windows cannot open or clear an alert. Check the entity's Recorder inclusion, statistics support and retention if the preview shows gaps. Very busy raw histories are split into bounded reads. If Recorder still truncates a response, reduce the preview range or use a statistical measurement. Monitoring checks the most recent closed window on startup or resume. It does not send missed historical notifications.
+**Simulate** replays the last seven days using the unsaved settings. This covers a full week independently of the measurement window and reference period. A rule comparing the same hours over 14 days still uses 14 earlier days for each check. It starts with no open alert, uses earlier measurements for reference and confirmation, and only looks backwards at each step. An incident already under way can appear at the first qualifying check. Expand each entity to see coverage, the latest reading and the 100 most recent episodes, including trigger values, expected ranges and recovery times. The total includes all episodes. The preview leaves live alerts, timers, storage and notifications untouched. Its range is never saved with the rule.
+
+Missing or incomplete windows cannot open or clear an alert. Check the entity's Recorder inclusion, statistics support and retention if the preview shows gaps. Very busy raw histories are split into bounded reads. If Recorder still truncates a response, use a statistical measurement or a shorter reference history. Monitoring checks the most recent closed window on startup or resume. It does not send missed historical notifications.
+
+#### Require a threshold as well
+
+In **Unusual behavior → Advanced settings**, turn on **Add a fixed threshold** to add a numeric comparison. Every confirmation must satisfy both the selected direction of the anomaly and the comparison. For example, a normal evening peak above your limit will not trigger a high-usage alert. A statistically unusual but tiny increase below your limit will not trigger it either.
+
+In YAML, set `operator` and `value` together at the top level, or omit both to use the anomaly alone. If you omit `analysis.direction`, `above` defaults to `up`, `below` to `down` and other cases to `both`. A meter can also require positive consumption in each subdivision, with or without a threshold.
+
+#### Compare similar days and times
+
+Under **Unusual behavior → Compare with**, choose which past measurements are comparable. For example, a check on Monday from 08:00 to 10:00 can use any of these references.
+
+| Comparison | Reference for Monday 08:00–10:00 | YAML `analysis.reference_mode` | `analysis.reference_periods` |
+| --- | --- | --- | --- |
+| Previous periods | Adjacent two-hour periods | Omit | 7–90 periods, default 30 |
+| Same time of day | 08:00–10:00 on all previous days | `time_slot` | 7–90 days, default 14 |
+| Same time · weekday or weekend | 08:00–10:00 on Mondays through Fridays | `day_type` | 28–90 days, default 28 |
+| Same weekday and time | 08:00–10:00 on Mondays only | `same_weekday` | 7–12 weeks, default 8 |
+
+- **Weekday or weekend** groups Monday through Friday together and Saturday and Sunday together. Holidays follow their regular day of the week. A 28-day reference contains up to 20 weekdays or 8 weekend days.
+- For **24 hours**, each check covers the last 24 elapsed hours, including across daylight saving changes. Choose the same time on previous days (default 30 days), the same time on weekdays or weekends, or the same weekday and time. Two confirmations are four hours apart.
+- A slot spanning midnight belongs to the day it starts in Home Assistant's time zone. A repeated hour counts at most once per date. Missing hours and shorter slots crossing a clock change are skipped.
+- Each check needs **seven complete matching observations**. A short history keeps the rule in learning mode. Other days or hours never fill the gaps. The confirmation sequence and any open incident are excluded from learning, including after a restart.
+
+This example requires a consumption above 5.9 litres over two hours on a meter in m³, a positive change in each half-hour, and an unusually high reading. The confirmation delay is 1 hour 40 minutes with checks every 20 minutes (`confirmations: 6`).
+
+```yaml
+name: Unusual sustained water use
+entity_ids: [sensor.water_meter]
+source: anomaly
+operator: above
+value: 0.0059
+analysis:
+  metric: change
+  window: 7200
+  parts: 4
+  confirmations: 6
+  reference_mode: time_slot
+  direction: up
+  reference_periods: 14
+  sensitivity: normal
+```
+
+For this example, change `reference_mode` to `day_type` and `reference_periods` to `28` to separate weekdays and weekends. For the same day and time each week, use `same_weekday` and `8`. With `source: period`, omit all reference, direction and sensitivity fields.
+
+**Simulate** replays seven days and shows the number of comparable observations and learned range for each activation. The reference history must also be available *before* the replay. For example, an eight-week reference plus a seven-day simulation can use nine weeks of data, plus any confirmation and measurement lookback. Check Recorder retention if results show learning or missing data, particularly for raw history and five-minute statistics.
 
 ### Variations
 

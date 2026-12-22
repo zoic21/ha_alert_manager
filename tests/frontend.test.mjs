@@ -3015,7 +3015,8 @@ test("rule rows and editor use native Home Assistant components", () => {
   assert.match(editor, /id="rule-update-message-when-active"/);
   assert.doesNotMatch(editor, /component\.alert_manager\.config_panel\.rules\.condition_template/);
   assert.match(editor, /class="field rule-attribute-field" >/);
-  assert.doesNotMatch(editor, /rule-enabled|id="rule-enabled"|Activer la règle/);
+  assert.match(editor, /<ha-switch slot="actionItems" id="rule-enabled" aria-label="Règle activée"/);
+  assert.doesNotMatch(editor.split('<form id="rule-form"')[1], /id="rule-enabled"|Activer la règle/);
   assert.match(editor, /<section class="rule-editor-section">[\s\S]*<h3>Condition<\/h3>/);
   assert.match(editor, /data-action="add-rule-value"/);
   assert.match(editor, /<ha-dropdown-item value="delete-rule" variant="danger">[\s\S]*Supprimer<\/ha-dropdown-item>/);
@@ -3059,18 +3060,19 @@ test("attribute input follows the selected rule source without rerendering", () 
   };
   const operator = { addEventListener() {} };
   const entity = { addEventListener() {} };
-  const attribute = { hidden: true };
+  let refreshes = 0;
+  panel._refreshRuleEditor = () => { refreshes++; };
   panel.shadowRoot.querySelector = (query) => ({
     "#rule-source": source,
     "#rule-operator": operator,
     "#rule-entity-ids": entity,
-    ".rule-attribute-field": attribute,
   })[query] ?? null;
 
   panel._hydrateSelectors();
   source.listener({ detail: { value: "value" } });
   assert.equal(panel._editingRule.source, "value");
-  assert.equal(attribute.hidden, false);
+  assert.match(panel._renderRuleEditor(), /class="field rule-attribute-field" >/);
+  assert.equal(refreshes, 0);
   source.listener({ detail: { value: "unchanged" } });
   assert.match(panel._renderRuleEditor(), /class="field rule-attribute-field" hidden/);
   assert.equal(panel._editingRule.attribute, "");
@@ -4005,14 +4007,14 @@ test("custom rule choices use native Home Assistant selects", () => {
 
   assert.equal(source.value, "value");
   assert.deepEqual(source.options, [
-    { value: "value", label: "Valeur" },
+    { value: "value", label: "Valeur actuelle" },
+    { value: "unchanged", label: "Sans changement" },
+    { value: "jinja", label: "Jinja" },
+    { value: "value_variation", label: "Variation" },
     { value: "value_transition", label: "Transition" },
     { value: "value_sequence", label: "Séquence" },
-    { value: "value_variation", label: "Variation" },
-    { value: "period", label: "Analyse sur une période" },
-    { value: "anomaly", label: "Comportement inhabituel" },
-    { value: "unchanged", label: "Aucun changement" },
-    { value: "jinja", label: "Jinja" },
+    { value: "period", label: "Sur une période" },
+    { value: "anomaly", label: "Anomalie" },
   ]);
   assert.equal(operator.value, "above");
   assert.deepEqual(operator.options.map((option) => option.value), [
@@ -4024,7 +4026,6 @@ test("custom rule choices use native Home Assistant selects", () => {
     "below",
     "between",
     "outside",
-    "unchanged",
   ]);
 });
 

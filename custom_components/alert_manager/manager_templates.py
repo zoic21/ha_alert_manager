@@ -136,10 +136,14 @@ class _TemplatesMixin:
         """Cache enabled rules and rebuild template dependency indexes."""
         self._public_snapshot_dirty = True
         self._refresh_config_caches()
-        previous = {rule.id: rule for rule in self._rules if rule.evaluation_interval}
         previous_rules = self._rules
         self._rules = [Rule.from_dict(rule) for rule in self.config.get("rules", [])]
         if self._rule_next_evaluation:
+            previous = {
+                rule.id: rule
+                for rule in previous_rules
+                if rule.evaluation_interval and rule.source not in HISTORY_SOURCES
+            }
             unchanged = {
                 f"rule:{rule.id}:{entity_id}"
                 for rule in self._rules
@@ -661,15 +665,12 @@ class _TemplatesMixin:
                 ("source", rule.source),
                 (
                     "operator",
-                    None
-                    if rule.source in ("jinja", "unchanged", "anomaly")
-                    else rule.operator,
+                    None if not rule.has_comparison else rule.operator,
                 ),
                 (
                     "comparison_value",
                     None
-                    if rule.source in ("jinja", "unchanged", "anomaly")
-                    or rule.operator == "unchanged"
+                    if not rule.has_comparison or rule.operator == "unchanged"
                     else rule.value,
                 ),
                 ("attribute", rule.attribute),

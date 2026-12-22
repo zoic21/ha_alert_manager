@@ -535,6 +535,8 @@ export function replaceRule(rule) {
     else this._config.rules[index] = rule;
     if (this._editingRule?.id === rule.id) {
       this._editingRule = { ...this._editingRule, enabled: rule.enabled };
+      const toggle = this.shadowRoot?.querySelector?.("#rule-enabled");
+      if (toggle) toggle.checked = rule.enabled;
       this._clearRuleTestResult();
     }
     this._refreshRulesData();

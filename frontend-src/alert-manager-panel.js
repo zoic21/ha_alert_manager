@@ -307,9 +307,7 @@ class AlertManagerPanel extends HTMLElement {
     this.shadowRoot.addEventListener("input", (event) => this._handleInput(event));
     this.shadowRoot.addEventListener("change", (event) => this._handleChange(event));
     this.shadowRoot.addEventListener("bottom-sheet-closed", (event) => void handleBottomSheetClosed(this, ACTION_HANDLERS, event));
-    this.shadowRoot.addEventListener("wa-select", (event) => {
-      void this._handleMenuSelected(event);
-    });
+    this.shadowRoot.addEventListener("wa-select", (event) => void this._handleMenuSelected(event));
     this._ruleEditorResizeMove = (event) => this._resizeRuleEditor(event);
     this._ruleEditorResizeEnd = () => this._stopRuleEditorResize();
   }
@@ -543,11 +541,15 @@ class AlertManagerPanel extends HTMLElement {
     if (!element || this._configuredControls.has(element)) return;
     element.options = options;
     element.value = value;
-    element.addEventListener("selected", (event) => {
-      element.value = event.detail?.value;
+    const menu = element.localName === "ha-dropdown";
+    element.addEventListener(menu ? "wa-select" : "selected", (event) => {
+      if (menu) event.stopPropagation();
+      const selected = menu ? event.detail?.item?.value : event.detail?.value;
+      if (menu && (!options.some((item) => item.value === selected) || selected === element.value)) return;
+      element.value = selected;
       if (id.startsWith("rule-")) this._clearRuleEditorError();
       if (id.startsWith("rule-")) this._clearRuleTestResult();
-      onChange?.(event.detail?.value);
+      onChange?.(selected);
       this._markConfigurationControlDirty(element);
       if (id === "rule-source") this._refreshRuleAttributeSelector();
     });
@@ -626,23 +628,19 @@ class AlertManagerPanel extends HTMLElement {
   }
 
   _numberField(id, label, value, suffix, min, max, options = {}) {
-    if (suffix === "s" || suffix === this._t("units.seconds")) {
+    if (!options.inset && (suffix === "s" || suffix === this._t("units.seconds"))) {
       return renderDurationField(id, label, value, min, max, options);
     }
-    const {
-      step = "1",
-      nameMode = "id",
-      required = true,
-      help = "",
-    } = options;
+    const { step = "1", nameMode = "id", required = true, help = "", inset, accessible = label } = options;
     const field = nameMode === "name" ? ` data-field="${esc(id)}"` : "";
-    return `<div class="field"><span class="field-label">${esc(label)}</span><ha-input ${field} id="${esc(id)}" type="number" min="${min}" max="${max}" step="${step}" value="${esc(value ?? "")}" ${required ? "required" : ""} aria-label="${esc(label)}"><span slot="end">${esc(suffix)}</span></ha-input>${help ? `<small>${esc(help)}</small>` : ""}</div>`;
+    const caption = inset ? `label="${esc(label)}" inset-label without-spin-buttons` : "";
+    return `<div class="field">${inset ? "" : `<span class="field-label">${esc(label)}</span>`}<ha-input ${field} id="${esc(id)}" type="number" min="${min}" max="${max}" step="${step}" value="${esc(value ?? "")}" ${required ? "required" : ""} ${caption} aria-label="${esc(accessible)}"><span slot="end">${esc(suffix)}</span></ha-input>${help ? `<small>${esc(help)}</small>` : ""}</div>`;
   }
 
-  _textField(name, label, value, required = false, mode = "name", className = "") {
+  _textField(name, label, value, required = false, mode = "name", className = "", inset = false) {
     const key = mode === "id" ? `id="${esc(name)}"` : `name="${esc(name)}"`;
     const field = mode === "name" ? `data-field="${esc(name)}"` : "";
-    return `<div class="field${className ? ` ${esc(className)}` : ""}"><span class="field-label">${esc(label)}</span><ha-input ${key} ${field} type="text" value="${esc(value)}" ${required ? "required" : ""} aria-label="${esc(label)}"></ha-input></div>`;
+    return `<div class="field${className ? ` ${esc(className)}` : ""}">${inset ? "" : `<span class="field-label">${esc(label)}</span>`}<ha-input ${key} ${field} ${inset ? `label="${esc(label)}" inset-label` : ""} type="text" value="${esc(value)}" ${required ? "required" : ""} aria-label="${esc(label)}"></ha-input></div>`;
   }
 
   async _handleClick(event) {

@@ -78,7 +78,15 @@ export function reportFormValidity(form, { includeDrawer = true } = {}) {
   let valid = form.reportValidity?.() ?? true;
   form.querySelectorAll?.("ha-input").forEach((field) => {
     if (typeof field.reportValidity === "function") {
-      valid = field.reportValidity() && valid;
+      const fieldValid = field.reportValidity();
+      if (!fieldValid) {
+        const panel = field.closest?.(".analysis-advanced") ?? field.closest?.(".rule-information, .rule-options");
+        if (panel && !panel.expanded) {
+          panel.expanded = true;
+          panel.updateComplete?.then(() => field.focus?.());
+        }
+      }
+      valid = fieldValid && valid;
     } else if (field.required && String(field.value ?? "") === "") {
       valid = false;
     }

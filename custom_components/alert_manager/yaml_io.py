@@ -183,7 +183,7 @@ def rule_to_yaml_data(
         result["analysis"] = data.get("analysis")
     if result["source"] in ATTRIBUTE_SOURCES:
         result["attribute"] = data.get("attribute")
-    if result["source"] not in ("jinja", "unchanged", "anomaly", *TRANSITION_SOURCES):
+    if source not in ("jinja", "unchanged", *TRANSITION_SOURCES) and "operator" in data:
         result["operator"] = data.get("operator")
         if result["operator"] != "unchanged":
             result["value"] = data.get("value")
@@ -225,7 +225,7 @@ def rule_to_yaml_data(
             "flapping_recovery": data.get("flapping_recovery"),
         }
     )
-    if source not in TRANSITION_SOURCES:
+    if source not in (*TRANSITION_SOURCES, *HISTORY_SOURCES):
         result["evaluation_interval"] = data.get("evaluation_interval", 0)
     if include_id:
         return {"id": data.get("id"), **result}
