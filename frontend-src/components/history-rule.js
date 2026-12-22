@@ -2,7 +2,8 @@ import { esc } from "../utils/escaping.js";
 import { comparisonFreeRule, durationText } from "../utils/formatting.js";
 
 const historyWindows = [300,600,900,1800,3600,7200,10800,14400,21600,28800,43200,86400];
-const historyMetrics = ["change","delta","sum","mean","min","max","duration","count"];
+const anomalyMetrics = ["change","delta","sum","mean","min","max","duration","count"];
+export const periodMetrics = anomalyMetrics.filter((metric) => metric !== "min" && metric !== "max");
 
 const historyConfirmations = Array.from({ length: 12 }, (_, i) => i + 1);
 const referenceModes = ["previous", "time_slot", "day_type", "same_weekday"];
@@ -70,12 +71,13 @@ function resizeWindow(draft, before) {
 }
 
 function analysisControls(rule, settings) {
-  const controls = { metric: historyMetrics, window: historyWindows, confirmations: historyConfirmations };
+  const controls = { metric: periodMetrics, window: historyWindows, confirmations: historyConfirmations };
   if (settings.metric === "change") {
     // Shortest intervals first. One part means the switch is off.
     controls.parts = Array.from({ length: 11 }, (_, i) => 12 - i).filter((n) => settings.window % (300 * n) === 0);
   }
   if (rule.source === "anomaly") {
+    controls.metric = anomalyMetrics;
     controls.reference_mode = settings.window === 86400 ? referenceModes.slice(1) : referenceModes;
     controls.direction = ["both","up","down"];
     controls.sensitivity = ["high","normal","low","custom"];
@@ -132,6 +134,10 @@ export function hydrateAnalysis(panel, onPreviewChange) {
         : name === "parts" ? duration(settings.window / value)
         : t(value),
     }));
+    // Keep an existing period minimum or maximum readable without offering it as a new choice.
+    if (name === "metric" && !values.includes(current)) {
+      options.unshift({ value: current, label: t(current), disabled: true });
+    }
     panel._configureSelect(`rule-analysis-${name}`, options, String(current), (value) => {
       panel._captureRuleDraft();
       const draft = panel._editingRule;

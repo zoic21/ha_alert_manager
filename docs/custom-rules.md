@@ -99,12 +99,15 @@ A Jinja rendering error is indeterminate, **not a recovery**: it preserves exist
 
 ### Period analysis and unusual behavior
 
-Select an entity, choose **Period analysis** or **Unusual behavior**, then choose the measurement and window. The editor suggests the mean when all selected sensors have `state_class: measurement`. Otherwise it starts with **Meter total**. Switching between the two historical modes keeps the measurement and window. Each entity has its own history. No extra helper or automation is required. The optional message can use `{{ value }}` for the computed measurement. These operations use recorded states or statistics, so they omit attribute selection and Jinja conditions.
+Select an entity, choose **Period analysis** or **Unusual behavior**, then choose the measurement and window. The editor suggests the mean when all selected sensors have `state_class: measurement`. Otherwise it starts with **Meter total**. Each entity has its own history. No extra helper or automation is required. The optional message can use `{{ value }}` for the computed measurement. These operations use recorded states or statistics, so they omit attribute selection and Jinja conditions.
+
+The editor offers **Minimum value** and **Maximum value** only in **Unusual behavior**. Switching to **Period analysis** keeps the window and uses **Average** for these two measurements. Other measurements stay the same. Existing period rules and YAML using `min` or `max` keep their original calculation until you choose a different measurement. To alert when a value stays above or below a fixed threshold, use **Current value** with a trigger delay.
 
 | Measurement | Data required from Home Assistant Recorder |
 | --- | --- |
 | Meter total (`change`) | Change in a cumulative statistic with a sum, in the meter's unit. Uses Recorder's handling of meter resets. A previous bucket is required to avoid attributing a gap to a single reading. |
-| Average, minimum, maximum (`mean`, `min`, `max`) | Measurement statistics covering the whole window. The average uses equal-length statistic buckets. |
+| Average (`mean`) | Measurement statistics covering the whole window, averaged over equal-length statistic buckets. |
+| Minimum and maximum (`min`, `max`) in **Unusual behavior** | Lowest or highest recorded measurement over the whole window. |
 | Change from start to finish (`delta`) | Last numeric state minus the state at the start, including any reset. |
 | Sum of values (`sum`) | Sum of new numeric states. Repeated identical reports cannot be counted separately. |
 | Time spent in a state, number of entries into a state (`duration`, `count`) | Raw history and a `target_state`, such as `on`. Time is in seconds. An ongoing state contributes time, without an extra entry at the start. |

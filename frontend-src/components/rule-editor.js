@@ -1,5 +1,5 @@
 import { renderRulePreview } from "./rule-preview.js";
-import { analysisMargins, analysisSummary, analysisUnit, historySettings, hydrateAnalysis, renderAnalysisFields, renderAnalysisResult } from "./history-rule.js";
+import { analysisMargins, analysisSummary, analysisUnit, historySettings, hydrateAnalysis, periodMetrics, renderAnalysisFields, renderAnalysisResult } from "./history-rule.js";
 import { durationFieldValue, hydrateDurationFields } from "./duration-field.js";
 import { TRANSITION_RULE_SOURCES, ATTRIBUTE_RULE_SOURCES, CUSTOM_RULE_EXCLUDED_ENTITY_IDS, MAX_DURATION_SECONDS, MDI_CLOSE, MDI_DOTS_VERTICAL, MDI_PLUS, RANGE_RULE_OPERATORS, TEXT_RULE_OPERATORS, VARIATION_RULE_OPERATORS, VARIATION_RULE_SOURCES } from "../utils/constants.js";
 import { integrationEntityId } from "../utils/integration-entities.js";
@@ -1202,6 +1202,8 @@ export function hydrateRuleEditorControls() {
           const measurements = ids?.length && ids.every((id) =>
             this._hass?.states?.[id]?.attributes?.state_class === "measurement");
           rule.analysis = { metric: measurements ? "mean" : "change", confirmations: 1 };
+        } else if (value === "period" && !periodMetrics.includes(rule.analysis.metric)) {
+          rule.analysis.metric = "mean";
         }
         rule.evaluation_interval = 0;
         const hasThreshold = wasHistorical && VARIATION_RULE_OPERATORS.has(rule.operator)
