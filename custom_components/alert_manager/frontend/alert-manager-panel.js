@@ -4875,8 +4875,8 @@ function historySettings(rule, read = () => undefined) {
 }
 
 // The first check starts the confirmation delay.
-function confirmationDelay(count, step, duration) {
-  return duration((count - 1) * step);
+function confirmationTiming(count, step, duration) {
+  return { count, delay: duration((count - 1) * step) };
 }
 
 function resizeWindow(draft, before) {
@@ -4949,7 +4949,8 @@ function hydrateAnalysis(panel, onPreviewChange) {
     const current = settings[name] ?? values[0];
     const options = values.map((value) => ({
       value: String(value),
-      label: name === "confirmations" ? (value === 1 ? t("none") : confirmationDelay(value, step, duration))
+      label: name === "confirmations" && value === 1 ? t("none")
+        : name === "confirmations" ? t("confirmation_option", confirmationTiming(value, step, duration))
         : name === "window" && value === 86400 ? t("hours_24")
         : name === "window" ? duration(value)
         : name === "reference_mode" ? t(referenceLabel(value, settings))
@@ -5001,7 +5002,8 @@ function analysisMargins(config, unit, t) {
 }
 
 function analysisSelect(name, t) {
-  return `<div class="field analysis-${name}"><ha-select id="rule-analysis-${name}" data-field="rule-analysis-${name}" label="${esc(t(`rules.analysis.${name}`))}"></ha-select></div>`;
+  const description = name === "confirmations" ? ' aria-describedby="analysis-confirmations-help"' : "";
+  return `<div class="field analysis-${name}"><ha-select id="rule-analysis-${name}" data-field="rule-analysis-${name}" label="${esc(t(`rules.analysis.${name}`))}"${description}></ha-select></div>`;
 }
 
 function renderAnalysisFields({ rule, t, renderTextField, renderNumberField, comparison, unit }) {
@@ -5020,7 +5022,7 @@ function renderAnalysisFields({ rule, t, renderTextField, renderNumberField, com
     !period && label(config.reference_mode ? `${config.reference_mode}_help` : "anomaly_help"),
     config.reference_mode && label("slot_help"),
     !period && label("threshold_help"),
-    label("confirmations_help"), label("recorder_help"), label("simulate_help"),
+    label("recorder_help"), label("simulate_help"),
   ].filter(Boolean).join(" ");
   const referencePeriods = config.sensitivity
     ? numeric("reference_periods", limits.min, limits.max, label(`${limits.unit}_unit`), "reference", `reference_${limits.unit}s`)
@@ -5032,10 +5034,14 @@ function renderAnalysisFields({ rule, t, renderTextField, renderNumberField, com
   </div>`;
   const regular = config.parts > 1;
   const margins = custom ? `<small data-analysis-margins>${esc(analysisMargins(config, unit, t))}</small>` : "";
+  const confirmationHelp = t("rules.analysis.confirmations_help", {
+    interval: durationText.call({ _t: t }, historyInterval(config.window)),
+  });
   const advanced = `
       <div class="analysis-grid analysis-settings">
         ${select("confirmations")}
       </div>
+      <small id="analysis-confirmations-help">${esc(confirmationHelp)}</small>
       ${rule._timingReset ? `<small data-timing-reset role="status">${esc(label("timing_reset"))}</small>` : ""}
       ${choices.parts?.length ? toggle("regular", "require_regular", regular) : ""}
       ${regular ? `<div class="analysis-grid analysis-regular">
@@ -5167,8 +5173,11 @@ function historyPreview(rule, unit, tr, duration, format) {
   if (config.parts > 1) {
     details.push(tr("parts", { duration: duration(config.window / config.parts) }));
   }
-  if (count > 1) {
-    details.push({ emphasis: tr("confirmation_delay", { delay: confirmationDelay(count, step, duration) }) });
+  if (count === 1) {
+    details.push(tr("first_detection"));
+  } else {
+    const key = config.direction === "both" ? "confirmation_same_side" : "confirmation_delay";
+    details.push({ emphasis: tr(key, confirmationTiming(count, step, duration)) });
   }
   const schedule = [];
   if (lookback) schedule.push(tr(mode || "periods", { count: lookback }));

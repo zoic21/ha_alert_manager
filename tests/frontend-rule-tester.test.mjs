@@ -406,9 +406,10 @@ test("all historical modes use the same automatic interval in the form, preview 
       const dto = serializeRuleDraft(panel._editingRule);
       assert.equal(dto.evaluation_interval, undefined);
       assert.equal(controls["rule-analysis-step"], undefined);
-      assert.equal(controls["rule-analysis-confirmations"].options[1].label, panel._durationText(interval));
+      assert.equal(controls["rule-analysis-confirmations"].options[1].label, `${panel._durationText(interval)} · 2 vérifications`);
       assert.doesNotMatch(ruleToYaml(dto), /evaluation_interval/);
       const markup = panel._renderRuleEditor();
+      assert.ok(markup.includes(`Les vérifications sont espacées de ${panel._durationText(interval)}.`));
       assert.match(markup, /Vérification automatique/);
       assert.doesNotMatch(markup, /rule-analysis-step|rules\.(analysis|preview)\.|NaN|undefined/);
     }
@@ -436,11 +437,12 @@ test("resizing preserves a compatible delay and meter interval and flags incompa
   controls["rule-analysis-window"].change("3600");
   assert.equal(rule.analysis.confirmations, 5);
   assert.equal(rule.analysis.parts, 2);
-  assert.match(panel._renderRuleEditor(), /pendant 40 min/);
+  assert.equal(controls["rule-analysis-confirmations"].options[4].label, "40 min · 5 vérifications");
+  assert.match(panel._renderRuleEditor(), /espacées de 10 min.*5 détections consécutives, soit 40 min après la première/s);
   controls["rule-analysis-window"].change("28800");
   assert.equal(rule.analysis.confirmations, 1);
   assert.equal(rule.analysis.parts, 1);
-  assert.match(panel._renderRuleEditor(), /data-timing-reset/);
+  assert.match(panel._renderRuleEditor(), /espacées de 1 h 20 min.*data-timing-reset.*Alerte dès la première détection/s);
   assert.ok(!("_timingReset" in serializeRuleDraft(rule)));
 });
 
@@ -766,7 +768,9 @@ test("the historical editor puts Simulate beside Save with no range picker and s
     assert.match(html, /aria-controls="analysis-help"/);
     assert.match(html, /id="analysis-help" hidden/);
     assert.match(html, /rule-analysis-reference_periods"[^>]+inset-label/);
-    assert.match(html, language === "fr" ? /pendant 4 h[\s\S]*14 derniers jours\. Vérification automatique toutes les 4 h/ : /for 4 h[\s\S]*14 days\. Checked every 4 h/);
+    assert.match(html, language === "fr"
+      ? /2 détections consécutives, soit 4 h après la première[\s\S]*14 derniers jours\. Vérification automatique toutes les 4 h/
+      : /2 consecutive matches, 4 h after the first detection[\s\S]*14 days\. Checked every 4 h/);
     assert.doesNotMatch(html, /rules\.(preview|analysis)\.|\{(count|duration|subject)\}/);
     assert.equal(panel._editingRule.analysis.min_percent, 35);
   }
@@ -779,7 +783,7 @@ test("anomaly preview combines a rolling threshold with the direction and refere
   });
   const dto = { ...panel._editingRule, operator: "above", value: "0.0059", evaluation_interval: 600 };
   const markup = renderRulePreview(dto, panel._t, "m³", "fr");
-  assert.match(markup, /le cumul sur 2 h est au-dessus de la normale et dépasse 5,9 L.*à chaque vérification pendant 3 h 20 min/);
+  assert.match(markup, /le cumul sur 2 h est au-dessus de la normale et dépasse 5,9 L.*11 détections consécutives, soit 3 h 20 min après la première/);
   assert.match(markup, /2 h.*Le compteur doit augmenter dans chaque tranche de 30 min.*14 derniers jours.*Vérification automatique toutes les 20 min/);
   assert.doesNotMatch(markup, /00 h 05|détections de suite|5 min de décalage/);
   assert.doesNotMatch(renderRulePreview({ ...dto, analysis: { ...dto.analysis, window: 86400, reference_mode: undefined } }, panel._t), /00 h 05|jours de suite/);
@@ -806,8 +810,8 @@ test("history labels describe the comparison and show the length of each meter i
     assert.ok(!parts.some((item) => item.value === "1"));
     const markup = panel._renderRuleEditor();
     assert.match(markup, language === "fr"
-      ? /Période analysée.*Comparer avec.*Alerter si.*Historique utilisé.*Délai de confirmation.*Exiger une augmentation régulière.*Intervalle.*Au moins une hausse par intervalle.*Ajouter un seuil fixe/s
-      : /Analysis period.*Compare with.*Alert when.*History used.*Confirmation delay.*Require regular increases.*Interval.*At least one increase per interval.*Add a fixed threshold/s);
+      ? /Période analysée.*Comparer avec.*Alerter si.*Historique utilisé.*Délai après la première détection.*Exiger une augmentation régulière.*Intervalle.*Au moins une hausse par intervalle.*Ajouter un seuil fixe/s
+      : /Analysis period.*Compare with.*Alert when.*History used.*Delay after first detection.*Require regular increases.*Interval.*At least one increase per interval.*Add a fixed threshold/s);
     assert.match(markup, /id="rule-operator"[^>]+label="Condition"/);
     assert.match(markup, /value="0.0059"[^>]*>.*m³/s);
     assert.match(markup, language === "fr" ? /5,9 L/ : /5\.9 L/);
@@ -829,6 +833,37 @@ test("only sub-cubic-metre totals use litres in the summary", () => {
   assert.match(preview(["0.001", "0.05"], { operator: "between" }), /entre 1 L et 50 L/);
   assert.match(preview(["0.5", "1.5"], { operator: "outside" }), /0,5 m³.*1,5 m³/);
   assert.match(renderRulePreview(draft({ operator: "above", value: "0.0059" }), panel._t, "m³", "fr"), /0,0059 m³/);
+});
+
+test("the selector and live preview count the first detection in a one-hour window", () => {
+  for (const language of ["fr", "en"]) {
+    const fr = language === "fr";
+    const panel = historyPanel(language, "anomaly", {
+      metric: "change", window: 3600, reference_mode: "time_slot", direction: "both", confirmations: 1,
+    });
+    const html = panel._renderRuleEditor();
+    assert.match(html, /id="rule-analysis-confirmations"[^>]+aria-describedby="analysis-confirmations-help"/);
+    assert.match(html, fr
+      ? /id="analysis-confirmations-help">Les vérifications sont espacées de 10 min\. La première détection compte.*repart de zéro/
+      : /id="analysis-confirmations-help">Checks are 10 min apart\. The first detection counts.*count resets/);
+    const preview = {}, controls = {};
+    const section = { querySelector: (key) => key === "[data-rule-preview]" ? preview : null };
+    panel.shadowRoot.querySelector = (key) => key === "[data-rule-condition-section]" ? section : null;
+    panel._captureRuleDraft = () => panel._editingRule;
+    panel._configureSelect = (key, options, value, change) => { controls[key] = { options, value, change }; };
+    panel._refreshRuleConditionSection = () => assert.fail("changing the delay must preserve focus");
+    panel._hydrateRuleEditorControls();
+    const timing = controls["rule-analysis-confirmations"];
+    assert.equal(timing.options[2].label, fr ? "20 min · 3 vérifications" : "20 min · 3 checks");
+    timing.change("3");
+    assert.match(preview.innerHTML, fr
+      ? /cumul sur 1 h.*3 détections consécutives dans le même sens, soit 20 min après la première.*toutes les 10 min/
+      : /over 1 h.*3 consecutive matches in the same direction, 20 min after the first detection.*every 10 min/);
+    assert.equal(serializeRuleDraft(panel._editingRule).analysis.confirmations, 3);
+    timing.change("1");
+    assert.match(preview.innerHTML, fr ? /Alerte dès la première détection/ : /Alert on the first detection/);
+    assert.doesNotMatch(preview.innerHTML, /20 min|30 min|undefined|NaN|\{\w+\}/);
+  }
 });
 
 test("the advanced alert timing selector preserves all 12 numeric confirmation counts", () => {
@@ -855,14 +890,15 @@ test("the advanced alert timing selector preserves all 12 numeric confirmation c
       const timing = controls["rule-analysis-confirmations"];
       assert.equal(timing.value, "10");
       assert.deepEqual(timing.options.map((o) => o.value), Array.from({ length: 12 }, (_, i) => String(i + 1)));
-      assert.equal(timing.options[0].label, fr ? "Aucun" : "None");
-      assert.equal(timing.options[9].label, "3 h");
-      assert.match(preview(), /3 h/);
+      assert.equal(timing.options[0].label, fr ? "Sans délai · 1 vérification" : "No delay · 1 check");
+      assert.equal(timing.options[9].label, fr ? "3 h · 10 vérifications" : "3 h · 10 checks");
+      assert.match(preview(), fr ? /10 détections consécutives.*3 h après la première/ : /10 consecutive matches.*3 h after the first detection/);
       timing.change("1");
       assert.equal(serializeRuleDraft(rule).analysis.confirmations, 1);
-      assert.doesNotMatch(preview(), /0 s|3 h|<strong>|détection|detection/);
+      assert.match(preview(), fr ? /Alerte dès la première détection/ : /Alert on the first detection/);
+      assert.doesNotMatch(preview(), /0 s|3 h|<strong>|consécutives|consecutive/);
       timing.change("12");
-      assert.match(preview(), /3 h 40 min/);
+      assert.match(preview(), fr ? /12 détections consécutives.*3 h 40 min/ : /12 consecutive matches.*3 h 40 min/);
       assert.equal(serializeRuleDraft(rule).analysis.confirmations, 12);
       assert.match(ruleToYaml(serializeRuleDraft(rule)), /"confirmations": 12/);
     }
@@ -880,9 +916,9 @@ test("24 hour periods always use a rolling four-hour schedule", () => {
   panel._refreshRuleConditionSection = () => assert.fail("changing frequency must keep the selector mounted");
   hydrateAnalysis(panel);
   const label = (n) => controls["rule-analysis-confirmations"].options[n - 1].label;
-  assert.equal(label(1), "Aucun");
-  assert.equal(label(3), "8 h");
-  assert.match(renderRulePreview(rule, panel._t), /pendant 8 h.*toutes les 4 h/);
+  assert.equal(label(1), "Sans délai · 1 vérification");
+  assert.equal(label(3), "8 h · 3 vérifications");
+  assert.match(renderRulePreview(rule, panel._t), /3 détections consécutives, soit 8 h après la première.*toutes les 4 h/);
   assert.equal(controls["rule-analysis-step"], undefined);
   assert.doesNotMatch(ruleToYaml(serializeRuleDraft(rule)), /evaluation_interval/);
   assert.equal(serializeRuleDraft(rule).analysis.confirmations, 3);
@@ -915,10 +951,10 @@ test("draft edits update the summary in place and preserve the original numeric 
   panel._captureRuleDraft = () => { panel._editingRule.analysis.confirmations = 3; };
   panel._refreshRuleEditor = panel._refreshRuleConditionSection = () => assert.fail("input focus must survive edits");
   panel._handleRuleInput({ target: { closest: () => true } });
-  assert.match(preview.innerHTML, /pendant 8 h/);
+  assert.match(preview.innerHTML, /3 détections consécutives dans le même sens, soit 8 h après la première/);
   assert.match(margins.textContent, /20 %/);
   const markup = panel._renderRuleEditor();
-  assert.match(markup, /ha-select id="rule-analysis-confirmations"[^>]+label="Délai de confirmation"/);
+  assert.match(markup, /ha-select id="rule-analysis-confirmations"[^>]+label="Délai après la première détection"/);
   assert.doesNotMatch(markup, /ha-input [^>]*id="rule-analysis-confirmations"/);
 });
 
