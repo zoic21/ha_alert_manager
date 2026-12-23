@@ -5,6 +5,43 @@ Development, beta and release-candidate entries summarize user-facing changes. I
 implementation details, cosmetic adjustments, temporary experiments and changes reverted
 before a stable release are intentionally omitted.
 
+## 2.18.0 — December 23, 2026
+
+### English
+
+- **Avoid repeated low battery alerts.** In **Low batteries**, set
+  **Recovery hysteresis** to 5 points. With a 15% threshold, the same alert
+  stays open until the battery reaches 20%, even if it fluctuates around 15%.
+  Any acknowledgement stays in place. You can adjust the margin for each
+  device or percentage sensor.
+- **See when an alert will trigger.** Period and unusual behavior rules now
+  show the delay after the first detection and the number of consecutive
+  checks required. For example, three checks 10 minutes apart mean a
+  20-minute wait. Existing rules keep their timing.
+
+**To update**, install 2.18.0 in HACS, restart Home Assistant and refresh
+your browser or reopen the Companion app. The battery margin stays at 0
+after an update. New installations start at 5 points.
+
+### Français
+
+- **Évitez les alertes répétées de batterie faible.** Dans le pack
+  **Batteries faibles**, réglez **Hystérésis de résolution** sur 5 points.
+  Avec un seuil de 15 %, la même alerte reste ouverte jusqu’à 20 %, même
+  si le niveau oscille autour de 15 %. L’acquittement est conservé.
+  Vous pouvez ajuster la marge pour chaque appareil ou chaque capteur
+  qui indique un niveau en pourcentage.
+- **Un délai de déclenchement plus clair.** Pour les règles « Sur une
+  période » et « Anomalie », le délai après la première détection s’affiche
+  avec le nombre de vérifications consécutives nécessaires. Par exemple,
+  trois vérifications espacées de 10 minutes donnent 20 minutes d’attente.
+  Les délais de vos règles restent inchangés.
+
+**Pour mettre à jour**, installez la version 2.18.0 dans HACS, redémarrez
+Home Assistant, puis actualisez le navigateur ou rouvrez l’application
+Companion. La marge de batterie reste à 0 après la mise à jour. Elle est
+réglée sur 5 points pour les nouvelles installations.
+
 ## 2.17.1 — December 22, 2026
 
 ### English

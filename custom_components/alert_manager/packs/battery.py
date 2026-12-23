@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 from typing import Any
 
@@ -17,6 +18,7 @@ from homeassistant.helpers import entity_registry as er
 
 from ..const import (
     CATEGORY_BATTERY,
+    DEFAULT_BATTERY_HYSTERESIS,
     DEFAULT_BATTERY_THRESHOLD,
     MAX_THRESHOLD,
     MIN_THRESHOLD,
@@ -164,10 +166,14 @@ def _should_evaluate(
     return new_state.state != STATE_UNAVAILABLE
 
 
-def _evaluate(
-    hass: HomeAssistant, state: State, config: dict[str, Any]
+def evaluate(
+    hass: HomeAssistant,
+    state: State,
+    config: dict[str, Any],
+    *,
+    active: bool = False,
 ) -> PackMatch | PackNeutral | None:
-    """Match low batteries while preserving them through unavailability."""
+    """Apply the recovery margin only after a numeric alert has activated."""
     if state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
         return PackNeutral()
     if not _applies(hass, state):
@@ -178,8 +184,15 @@ def _evaluate(
         return None if state.state == STATE_OFF else PackNeutral()
     value = safe_float(state.state)
     threshold = config.get("threshold", DEFAULT_BATTERY_THRESHOLD)
-    if value is None or value > threshold:
+    if value is None:
         return None
+    if value > threshold:
+        if not active:
+            return None
+        recovery = min(100, threshold + config.get("hysteresis", 0))
+        # Decimal thresholds can round up by one float step (14.9 + 0.3).
+        if value >= recovery or math.isclose(value, recovery, rel_tol=1e-15):
+            return None
     return PackMatch(
         condition_key="automatic.battery",
         condition_params={"threshold": f"{threshold:g}"},
@@ -194,7 +207,7 @@ PACK = AutomaticPack(
     translation_key="battery",
     prerequisites=(),
     applies=_applies,
-    evaluate=_evaluate,
+    evaluate=evaluate,
     should_evaluate=_should_evaluate,
     config_fields=(
         PackConfigField(
@@ -212,6 +225,15 @@ PACK = AutomaticPack(
                 minimum=MIN_THRESHOLD,
                 maximum=MAX_THRESHOLD,
                 unit="%",
+                entity_domains=("sensor",),
+            ),
+            PackConfigField(
+                id="hysteresis",
+                type="number",
+                translation_key="hysteresis",
+                default=DEFAULT_BATTERY_HYSTERESIS,
+                minimum=0,
+                maximum=100,
                 entity_domains=("sensor",),
             ),
         ),

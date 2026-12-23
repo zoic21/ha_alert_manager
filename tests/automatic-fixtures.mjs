@@ -1,7 +1,10 @@
 // Canonical automatic-pack fixtures shared by UI interaction regressions.
 export function automaticPacks() {
   return ["unavailable", "connectivity", "unifi", "battery", "execution_errors", "flapping"].map((id) => {
-    const numbers = id === "battery" ? [{ id: "threshold", default: 15, unit: "%" }]
+    const numbers = id === "battery" ? [
+      { id: "threshold", default: 15, unit: "%", entity_domains: ["sensor"] },
+      { id: "hysteresis", default: 5, minimum: 0, maximum: 100, entity_domains: ["sensor"] },
+    ]
       : id === "execution_errors" ? [{ id: "failure_threshold", default: 1 }]
       : id === "flapping" ? [{ id: "occurrences", default: 5 }, { id: "window", default: 3600, unit: "s" }, { id: "recovery", default: 1800, unit: "s" }] : [];
     const scalar = numbers.map((field) => ({ type: "number", translation_key: field.id, ...field }));

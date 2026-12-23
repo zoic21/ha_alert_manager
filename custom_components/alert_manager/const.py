@@ -13,7 +13,7 @@ from .history_analysis import HISTORY_SOURCES
 
 DOMAIN: Final = "alert_manager"
 JINJA_BLOCK_PATTERN: Final = re.compile(r"{{(.*?)}}|{%(.*?)%}", re.DOTALL)
-INTEGRATION_VERSION: Final = "2.17.1"
+INTEGRATION_VERSION: Final = "2.18.0"
 # Build-time identity covers both distributed bundles without import-time I/O.
 FRONTEND_CACHE_VERSION: Final = f"{INTEGRATION_VERSION}.{FRONTEND_BUNDLE_HASH}"
 PLATFORMS: Final = [Platform.BUTTON, Platform.SENSOR, Platform.SWITCH]
@@ -88,6 +88,7 @@ DATA_COHERENCE_SCAN_TASK: HassKey = HassKey(f"{DOMAIN}_coherence_scan_task")
 DEFAULT_DELAY: Final = 900
 DEFAULT_PENDING_DISPLAY_DELAY: Final = 10
 DEFAULT_BATTERY_THRESHOLD: Final = 15.0
+DEFAULT_BATTERY_HYSTERESIS: Final = 5.0
 DEFAULT_FLAPPING_OCCURRENCES: Final = 5
 DEFAULT_FLAPPING_WINDOW: Final = 3600
 DEFAULT_FLAPPING_RECOVERY: Final = 1800

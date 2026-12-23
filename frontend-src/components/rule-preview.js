@@ -1,7 +1,7 @@
 import { RANGE_RULE_OPERATORS, TEXT_RULE_OPERATORS, TRANSITION_RULE_SOURCES, VARIATION_RULE_SOURCES } from "../utils/constants.js";
 import { comparisonFreeRule, durationText, isAnalysisSource } from "../utils/formatting.js";
 import { esc } from "../utils/escaping.js";
-import { historySettings, historyInterval, analysisUnit, confirmationDelay, referenceLimits } from "./history-rule.js";
+import { historySettings, historyInterval, analysisUnit, confirmationTiming, referenceLimits } from "./history-rule.js";
 
 // Describe the draft only. The rule tester remains the sole source of evaluation results.
 function previewComparison(rule, subject, unit, tr, format) {
@@ -48,8 +48,11 @@ function historyPreview(rule, unit, tr, duration, format) {
   if (config.parts > 1) {
     details.push(tr("parts", { duration: duration(config.window / config.parts) }));
   }
-  if (count > 1) {
-    details.push({ emphasis: tr("confirmation_delay", { delay: confirmationDelay(count, step, duration) }) });
+  if (count === 1) {
+    details.push(tr("first_detection"));
+  } else {
+    const key = config.direction === "both" ? "confirmation_same_side" : "confirmation_delay";
+    details.push({ emphasis: tr(key, confirmationTiming(count, step, duration)) });
   }
   const schedule = [];
   if (lookback) schedule.push(tr(mode || "periods", { count: lookback }));

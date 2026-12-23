@@ -115,7 +115,11 @@
           "label": "Detection window"
         },
         "threshold": {
-          "label": "Global threshold"
+          "label": "Low battery threshold"
+        },
+        "hysteresis": {
+          "label": "Recovery hysteresis (points)",
+          "help": "With a 15% threshold and a 5-point margin, the alert resolves at 20%. Set to 0 to resolve as soon as the level rises above the threshold."
         },
         "monitoring": {
           "label": "Monitoring"
@@ -438,12 +442,12 @@
       "attribute_variation_wildcard": "Attribute variation requires one numeric value and does not support wildcard paths.",
       "condition_template_too_long": "The Jinja condition must not exceed 65,536 characters.",
       "invalid_history_settings": "Invalid history settings.",
-      "history_requires_complete_periods": "Use the confirmation delay in advanced settings. Keep duration at 0 and omit the attribute and Jinja condition.",
+      "history_requires_complete_periods": "Set the delay after first detection in advanced settings. Keep duration at 0 and omit the attribute and Jinja condition.",
       "invalid_history_metric": "Select a supported metric.",
       "invalid_history_reference_mode": "Choose a comparison available for this window in Unusual behavior.",
       "invalid_history_window": "Select a valid analysis window.",
       "invalid_history_target_state": "Enter the target state.",
-      "invalid_history_confirmations": "Select an available confirmation delay. In YAML, confirmations must be an integer from 1 to 12.",
+      "invalid_history_confirmations": "Select an available delay after first detection. In YAML, confirmations must be an integer from 1 to 12.",
       "invalid_history_comparison": "Select a numeric comparison.",
       "invalid_history_parts": "Use equal sections that are multiples of five minutes.",
       "invalid_anomaly_settings": "Check the sensitivity and reference length (7–12 weeks for the same day, 28–90 days for weekdays and weekends, 7–90 periods otherwise).",
@@ -931,7 +935,7 @@
         "count": "Number of entries into a state",
         "target_state": "Target state",
         "parts": "Interval",
-        "none": "None",
+        "none": "No delay · 1 check",
         "parts_help": "At least one increase per interval.",
         "reference_mode": "Compare with",
         "require_threshold": "Add a fixed threshold",
@@ -963,10 +967,11 @@
         "min_percent": "Min. relative gap",
         "min_absolute": "Min. absolute gap",
         "deviations": "Spread multiplier",
-        "confirmations": "Confirmation delay",
+        "confirmations": "Delay after first detection",
+        "confirmation_option": "{delay} · {count} checks",
         "require_regular": "Require regular increases",
         "recorder_help": "The time between checks is one sixth of the window, with a minimum of 5 min. The rule allows 5 min for Home Assistant to record the data.",
-        "confirmations_help": "The delay starts at the first detection. A check that no longer meets the condition resets the delay.",
+        "confirmations_help": "Checks are {interval} apart. The first detection counts toward the total. If a check no longer meets the condition, the count resets.",
         "simulate": "Simulate",
         "help_change": "Amount recorded by a meter during the selected period. Home Assistant accounts for meter resets.",
         "help_delta": "Each check subtracts the value at the start of the period from the value at the end. Meter resets are not corrected.",
@@ -1008,7 +1013,7 @@
         "period_unit": "periods",
         "threshold": "Threshold",
         "parts_five": "At least one increase every 5 min.",
-        "timing_reset": "Some settings no longer fit this window. Review the confirmation delay and regular increases.",
+        "timing_reset": "Some settings no longer fit this window. Review the delay after first detection and regular increases.",
         "hours_24": "24 h",
         "time_slot_24h": "Same time on previous days",
         "day_type_24h": "Same time · weekday or weekend",
@@ -1105,7 +1110,9 @@
         "also_up": "{subject} is higher than usual and",
         "also_down": "{subject} is lower than usual and",
         "also_both": "{subject} falls outside the usual range and",
-        "confirmation_delay": "After the first detection, the condition must hold at every check for {delay}.",
+        "first_detection": "Alert on the first detection.",
+        "confirmation_delay": "Alert after {count} consecutive matches, {delay} after the first detection.",
+        "confirmation_same_side": "Alert after {count} consecutive matches in the same direction, {delay} after the first detection.",
         "periods": "Compared with the previous {count} periods.",
         "time_slot": "Compared with the same time of day over the last {count} days.",
         "day_type": "Compared with the same time over the last {count} days, separating weekdays and weekends.",

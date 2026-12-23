@@ -57,6 +57,7 @@ def test_22_storage_yaml_and_backup_keep_the_same_configuration(hass):
         normalized = validate_config(loaded)
         assert parse_config_yaml(raw_yaml) == normalized
         assert normalized["excluded_labels"] == ["skip"]
+        assert normalized["automatic"]["battery"]["hysteresis"] == 0
         assert normalized["rules"][0]["id"] == "power"
         assert normalized["rules"][0]["source"] == "value"
         assert normalized["rules"][0]["attribute"] == "power"
@@ -104,7 +105,10 @@ def test_obsolete_fields_are_rejected_in_updates_but_cleaned_from_storage(
         restarted = AlertManager(hass, entry)
         await restarted.async_setup()
         assert not restarted.recovery_active
-        expected = validate_config({"excluded_labels": ["keep"]})
+        # Older stores used the trigger threshold for recovery, even implicitly.
+        expected = validate_config(
+            {"excluded_labels": ["keep"], "automatic": {"battery": {"hysteresis": 0}}}
+        )
         assert restarted.get_config() == expected
         assert hass.stores["alert_manager"]["config"] == expected
         await restarted.async_unload()

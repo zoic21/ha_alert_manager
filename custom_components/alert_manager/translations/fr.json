@@ -115,7 +115,11 @@
           "label": "Fenêtre de détection"
         },
         "threshold": {
-          "label": "Seuil global"
+          "label": "Seuil de batterie faible"
+        },
+        "hysteresis": {
+          "label": "Hystérésis de résolution (points)",
+          "help": "Avec un seuil de 15 % et une marge de 5 points, l’alerte se résout à 20 %. Avec 0, elle se résout dès que le niveau dépasse le seuil."
         },
         "monitoring": {
           "label": "Surveillance"
@@ -438,12 +442,12 @@
       "attribute_variation_wildcard": "La variation d’un attribut exige une valeur numérique unique et n’accepte pas les chemins avec un joker.",
       "condition_template_too_long": "La condition Jinja ne doit pas dépasser 65 536 caractères.",
       "invalid_history_settings": "Paramètres d’analyse invalides.",
-      "history_requires_complete_periods": "Pour cette analyse, utilisez le délai de confirmation des réglages avancés. Laissez duration à 0, sans attribut ni condition Jinja.",
+      "history_requires_complete_periods": "Réglez le délai après la première détection dans les réglages avancés. Laissez duration à 0, sans attribut ni condition Jinja.",
       "invalid_history_metric": "Sélectionnez une mesure compatible.",
       "invalid_history_reference_mode": "Choisissez une comparaison disponible pour cette période en mode Anomalie.",
       "invalid_history_window": "Sélectionnez une période d’analyse valide.",
       "invalid_history_target_state": "Renseignez l’état recherché.",
-      "invalid_history_confirmations": "Choisissez un délai de confirmation proposé. En YAML, confirmations doit être un entier de 1 à 12.",
+      "invalid_history_confirmations": "Choisissez un délai après la première détection parmi les valeurs proposées. En YAML, confirmations doit être un entier de 1 à 12.",
       "invalid_history_comparison": "Sélectionnez une comparaison numérique.",
       "invalid_history_parts": "Choisissez des tranches égales de cinq minutes ou d’un multiple de cinq minutes.",
       "invalid_anomaly_settings": "Vérifiez la sensibilité et la référence (7 à 12 semaines pour le même jour, 28 à 90 jours pour semaine et week-end, 7 à 90 périodes sinon).",
@@ -931,7 +935,7 @@
         "count": "Nombre de passages dans un état",
         "target_state": "État recherché",
         "parts": "Intervalle",
-        "none": "Aucun",
+        "none": "Sans délai · 1 vérification",
         "parts_help": "Au moins une hausse par intervalle.",
         "reference_mode": "Comparer avec",
         "require_threshold": "Ajouter un seuil fixe",
@@ -963,10 +967,11 @@
         "min_percent": "Écart relatif min.",
         "min_absolute": "Écart absolu min.",
         "deviations": "Facteur de dispersion",
-        "confirmations": "Délai de confirmation",
+        "confirmations": "Délai après la première détection",
+        "confirmation_option": "{delay} · {count} vérifications",
         "require_regular": "Exiger une augmentation régulière",
         "recorder_help": "L’intervalle entre deux vérifications correspond à un sixième de la période, avec un minimum de 5 min. La règle laisse 5 min à Home Assistant pour enregistrer les données.",
-        "confirmations_help": "Le délai commence à la première détection. Si la condition cesse d’être remplie lors d’une vérification, le délai repart de zéro.",
+        "confirmations_help": "Les vérifications sont espacées de {interval}. La première détection compte dans le total. Si la condition n’est plus remplie, le décompte repart de zéro.",
         "simulate": "Simuler",
         "help_change": "Quantité enregistrée par un compteur pendant la période. Home Assistant tient compte des remises à zéro.",
         "help_delta": "À chaque vérification, la valeur au début de la période est soustraite à la valeur de fin. Les remises à zéro ne sont pas corrigées.",
@@ -1008,7 +1013,7 @@
         "period_unit": "périodes",
         "threshold": "Seuil",
         "parts_five": "Au moins une hausse toutes les 5 min.",
-        "timing_reset": "Certains réglages ne conviennent plus à cette période. Vérifiez le délai de confirmation et les hausses régulières.",
+        "timing_reset": "Certains réglages ne conviennent plus à cette période. Vérifiez le délai après la première détection et les hausses régulières.",
         "hours_24": "24 h",
         "time_slot_24h": "Même heure les jours précédents",
         "day_type_24h": "Même heure · semaine/week-end",
@@ -1105,7 +1110,9 @@
         "also_up": "{subject} est au-dessus de la normale et",
         "also_down": "{subject} est en dessous de la normale et",
         "also_both": "{subject} sort de la plage habituelle et",
-        "confirmation_delay": "Après la première détection, la condition doit rester vraie à chaque vérification pendant {delay}.",
+        "first_detection": "Alerte dès la première détection.",
+        "confirmation_delay": "Alerte après {count} détections consécutives, soit {delay} après la première.",
+        "confirmation_same_side": "Alerte après {count} détections consécutives dans le même sens, soit {delay} après la première.",
         "periods": "Comparaison avec les {count} périodes précédentes.",
         "time_slot": "Comparaison avec le même créneau des {count} derniers jours.",
         "day_type": "Comparaison avec le même créneau des {count} derniers jours, en distinguant semaine et week-end.",

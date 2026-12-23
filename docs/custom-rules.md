@@ -122,11 +122,13 @@ The editor offers **Minimum value** and **Maximum value** only in **Unusual beha
 
 A two-hour check at 10:05 covers 08:00–10:00. The next check at 10:25 covers 08:20–10:20. The five-minute offset allows Recorder to finish saving data. Windows align to UTC clock boundaries. Whole-hour windows use hourly statistics when the interval and subdivisions allow it. Finer checks require five-minute statistics, which may have shorter retention. Raw metrics need the `recorder.get_history` action. Statistic metrics need `recorder.get_statistics`.
 
-**Confirmation delay** in **Advanced settings** starts at the first matching check. New rules in the visual editor start with **None**. With checks every 20 minutes and a one-hour delay, a first match at 10:05 must still match at 10:25, 10:45 and 11:05. A non-matching check resets the delay. For unusual behavior, all checks must be on the same side of the usual range.
+**Delay after first detection** in **Advanced settings** shows the wait and the total number of matching checks, including the first. New rules in the visual editor default to **No delay · 1 check**, which triggers the alert on the first match.
+
+For example, a one-hour analysis window means a check every 10 minutes. With **20 min · 3 checks**, a first match at 10:05 must still match at 10:15 and 10:25. The alert triggers at 10:25. A non-matching check resets the count. For unusual behavior, all matches must be on the same side of the usual range.
 
 The same timing applies to existing historical rules. Remove `evaluation_interval` from their YAML. The editor and engine derive it from `analysis.window`. When updating, check the confirmation delay and any message referring to complete calendar days. With a 24-hour window, two matching checks are now four hours apart. Seven matching checks span 24 hours.
 
-In the editor, changing the analysis window recalculates the frequency and keeps compatible delays and meter subdivisions. The editor warns when it resets an incompatible setting. `analysis.confirmations` counts matching checks from 1 to 12, including the first. The one-hour delay above uses `confirmations: 4`.
+In the editor, changing the analysis window recalculates the frequency and keeps compatible delays and meter subdivisions. The editor warns when it resets an incompatible setting. `analysis.confirmations` counts matching checks from 1 to 12, including the first. The 20-minute delay above uses `confirmations: 3`.
 
 For **Meter total**, optionally turn on **Require regular increases**. Choose an **Interval** within the analysis window. A two-hour window with a 30-minute interval requires a positive increase in each of four half-hours (`analysis.parts: 4`). A single large draw fails this check. Several separate draws can pass it even if water did not flow continuously. Turning this off uses `parts: 1`. This option works independently of **Add a fixed threshold** in unusual behavior rules. A five-minute window cannot be subdivided.
 

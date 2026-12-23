@@ -45,6 +45,51 @@ async def _change(manager, entity_id, value):
     await asyncio.sleep(0)
 
 
+def test_battery_hysteresis_does_not_extend_pending_delay(hass, entry):
+    """The level must stay at or below the threshold during the delay."""
+
+    async def scenario():
+        manager = await _start(hass, entry, delay=90)
+        await _change(manager, LEVEL, "15")
+        assert manager.records[LEVEL_KEY].status is AlertStatus.PENDING
+        await _change(manager, LEVEL, "16")
+        assert LEVEL_KEY not in manager.records and LEVEL_KEY not in manager._timers
+        assert not manager.history
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(
+    ("threshold", "margin", "override", "held", "recovery"),
+    [
+        (15, 3, {}, "17.9", "18"),
+        (15, 3, {"hysteresis": 0}, "15", "15.1"),
+        (98, 5, {}, "99.9", "100"),
+        (14.9, 0.3, {}, "15.1", "15.2"),
+    ],
+)
+def test_battery_hysteresis_recovery_boundary(
+    hass, entry, registry_entry, threshold, margin, override, held, recovery
+):
+    async def scenario():
+        device = "a" * 32
+        registry_entry(hass, LEVEL, device_id=device)
+        manager = await _start(
+            hass,
+            entry,
+            device_overrides={device: {"threshold": threshold, "hysteresis": margin}},
+            entity_overrides={LEVEL: override},
+        )
+        await _change(manager, LEVEL, str(threshold))
+        record = manager.records[LEVEL_KEY]
+        await _change(manager, LEVEL, held)
+        assert manager.records[LEVEL_KEY] is record
+        await _change(manager, LEVEL, recovery)
+        assert LEVEL_KEY not in manager.records
+
+    asyncio.run(scenario())
+
+
 def test_binary_on_and_off_ignore_numeric_threshold_and_survive_gaps(hass, entry):
     async def scenario():
         hass.states.set(BINARY, "off", ATTRIBUTES)
