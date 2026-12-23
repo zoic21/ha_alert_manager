@@ -41,6 +41,7 @@ from .const import (
 )
 from .models import AlertHistoryEntry, AlertRecord, AlertStatus, normalize_rule_source
 from .pack_migration import (
+    migrate_battery_hysteresis,
     migrate_exclusions,
     migrate_flapping_precedence,
     migrate_pack_config,
@@ -296,8 +297,8 @@ class AlertManagerStorage:
             self.persisted_alert_ids = set()
             self._staged_durable_alert_ids = None
             self._force_next_save = False
-            config, migrated = self._migrate_config({})
-            return _merge_dict(deepcopy(DEFAULT_CONFIG), config), {}, migrated
+            # A new installation uses current defaults, not legacy migrations.
+            return deepcopy(DEFAULT_CONFIG), {}, True
 
         self.has_stored_snapshot = True
         if not isinstance(raw, dict):
@@ -780,6 +781,7 @@ def _migrate_config_shape(stored: Any) -> tuple[dict[str, Any], bool]:
         config = migrate_flapping_precedence(migrate_pack_config(config))
         config["pack_config_version"] = 2
         changed = True
+    changed |= migrate_battery_hysteresis(config.setdefault("automatic", {}))
     if removed := remove_unknown_stored_config_fields(config):
         _LOGGER.warning(
             "Removed unknown stored configuration fields: %s", ", ".join(removed)

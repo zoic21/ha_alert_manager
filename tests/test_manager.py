@@ -3714,6 +3714,49 @@ def test_battery_global_threshold(hass, entry):
     assert manager.records["battery:sensor.battery"].details.value == 15.0
 
 
+def test_battery_hysteresis_keeps_one_acknowledged_alert_across_restart(hass, entry):
+    """Oscillations neither start another occurrence nor lose acknowledgement."""
+
+    async def scenario():
+        entity_id = "sensor.battery"
+        alert_id = f"battery:{entity_id}"
+        attributes = {"device_class": "battery"}
+        first = AlertManager(hass, entry)
+        await first.async_setup()
+        assert first.config["automatic"]["battery"]["hysteresis"] == 5
+        await first.async_update_config({"automatic": {"battery": {"delay": 0}}})
+        hass.states.set(entity_id, "15", attributes)
+        await first.async_evaluate_entity(entity_id)
+        original = first.records[alert_id]
+        assert original.status is AlertStatus.ACTIVE
+        for value in ("17", "14", "19"):
+            hass.states.set(entity_id, value, attributes)
+            await first.async_evaluate_entity(entity_id)
+            assert first.records[alert_id] is original
+        await first.async_acknowledge(alert_id, "Admin")
+        await first.async_unload()
+
+        restarted = AlertManager(hass, entry)
+        await restarted.async_setup()
+        fire_startup_reconciliation(hass)
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        assert restarted.records[alert_id].active_since == original.active_since
+        assert restarted.records[alert_id].acknowledged_by == "Admin"
+        assert not restarted.history
+        for value in ("20", "18"):
+            hass.states.set(entity_id, value, attributes)
+            await restarted.async_evaluate_entity(entity_id)
+            assert alert_id not in restarted.records
+        assert [item.id for item in restarted.history] == [alert_id]
+        events = [event for event, _ in hass.bus.fired]
+        assert events.count(EVENT_ALERT_STARTED) == 1
+        assert events.count(EVENT_ALERT_RESOLVED) == 1
+        await restarted.async_unload()
+
+    run(scenario())
+
+
 def test_automatic_pack_messages_follow_home_assistant_language(hass, entry):
     """Sensors and events receive localized pack messages, including English."""
     hass.config.language = "en"

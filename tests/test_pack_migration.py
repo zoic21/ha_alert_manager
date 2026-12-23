@@ -19,6 +19,7 @@ from custom_components.alert_manager.yaml_io import (
     dump_config_yaml,
     import_summary,
     parse_config_yaml,
+    parse_configuration_field_yaml,
 )
 
 
@@ -216,11 +217,35 @@ def test_old_yaml_uses_the_same_boundary_conversion(hass):
     )
     assert "excluded_entities" not in imported
     assert "excluded_devices" not in imported
+    assert imported["automatic"]["battery"]["hysteresis"] == 0
     assert import_summary(imported)["pack_exceptions"] == 10
     loaded, _ = _migrate_config_shape(raw)
     assert validate_config(migrate_exclusions(imported)) == validate_config(
         migrate_exclusions(loaded)
     )
+
+
+def test_battery_hysteresis_migrates_storage_and_yaml_only_when_absent():
+    current = deepcopy(DEFAULT_CONFIG)
+    current["automatic"]["battery"]["hysteresis"] = 2.5
+    exported = yaml.safe_load(dump_config_yaml(current))
+    assert parse_config_yaml(yaml.safe_dump(exported)) == current
+    del exported["config"]["automatic"]["battery"]["hysteresis"]
+    old = deepcopy(current)
+    del old["automatic"]["battery"]["hysteresis"]
+    migrated, changed = _migrate_config_shape(old)
+    assert changed and "hysteresis" not in old["automatic"]["battery"]
+    assert migrated["automatic"]["battery"]["hysteresis"] == 0
+    assert _migrate_config_shape(migrated) == (migrated, False)
+    assert parse_config_yaml(yaml.safe_dump(exported)) == migrated
+    pack = parse_configuration_field_yaml("pack: {threshold: 15}", "pack", "battery")
+    assert pack["hysteresis"] == 0
+
+
+@pytest.mark.parametrize("value", [-1, 101, float("nan"), True])
+def test_invalid_battery_hysteresis_is_rejected(value):
+    with pytest.raises(ValueError, match="hysteresis"):
+        validate_config({"automatic": {"battery": {"hysteresis": value}}})
 
 
 def test_canonical_ui_rejects_legacy_fields_and_duplicate_yaml_targets():

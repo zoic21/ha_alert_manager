@@ -106,16 +106,16 @@ function targetWarning(pack, row, kind, config, hass, sourceId) {
 function renderSetting(field, value, id, attributes, t, sparse = false, disabled = false) {
   if (disabled) attributes = { ...attributes, disabled: "" };
   const label = t(`automatic.fields.${field.translation_key}.label`);
+  const help = !sparse && ["backup_check_offsite", "monitor_stopped_apps", "hysteresis"].includes(field.translation_key)
+    ? `<small>${esc(t(`automatic.fields.${field.translation_key}.help`))}</small>` : "";
   const attrs = Object.entries(attributes).map(([key, value]) => `${key}="${esc(value)}"`).join(" ");
   if (usesPackSwitch(field, sparse)) {
     if (field.id === "enabled" && attributes["data-pack-setting"]) {
       const target = esc(t("automatic.monitor_target"));
       return `<ha-switch id="${id}" ${attrs} aria-label="${target}" title="${target}" ${value !== false ? "checked" : ""}></ha-switch>`;
     }
-    const help = ["backup_check_offsite", "monitor_stopped_apps"].includes(field.translation_key)
-      ? t(`automatic.fields.${field.translation_key}.help`) : "";
     return `<ha-switch id="${id}" ${attrs} ${(value ?? field.default) ? "checked" : ""}>
-      <span class="field"><span class="field-label">${esc(label)}</span>${help ? `<small>${esc(help)}</small>` : ""}</span>
+      <span class="field"><span class="field-label">${esc(label)}</span>${help}</span>
     </ha-switch>`;
   }
   const control = ["boolean", "select", "config_entries"].includes(field.type)
@@ -125,7 +125,7 @@ function renderSetting(field, value, id, attributes, t, sparse = false, disabled
     : field.unit === "s"
       ? renderDurationControl(id, label, value ?? "", field.minimum ?? 0, field.maximum ?? MAX_DURATION_SECONDS, { attributes, required: !sparse })
       : `<ha-input id="${id}" type="number" value="${esc(value ?? "")}" min="${field.minimum ?? -1000000000}" max="${field.maximum ?? 1000000000}" step="${field.step ?? "any"}" ${attrs} ${!sparse ? "required" : ""} aria-label="${esc(label)}">${field.unit ? `<span slot="end">${esc(field.unit)}</span>` : ""}</ha-input>`;
-  return `<div class="field pack-setting-field"><span class="field-label">${esc(label)}</span>${control}</div>`;
+  return `<div class="field pack-setting-field"><span class="field-label">${esc(label)}</span>${control}${help}</div>`;
 }
 
 function exceptionSettings(field, row) {

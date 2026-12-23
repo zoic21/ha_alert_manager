@@ -2593,17 +2593,25 @@ class _RuntimeMixin:
                 pack.reset_entity_handler(self.hass, state.entity_id)
             return False
 
-        evaluation = pack.evaluate(self.hass, state, config)
         alert_id = f"{pack_id}:{state.entity_id}"
-        if (
-            pack_id == CATEGORY_BATTERY
-            and evaluation is not None
-            and (not isinstance(evaluation, PackNeutral) or alert_id in self.records)
-            and battery.excluded(
-                self.hass, state.entity_id, config, self._battery_level_monitored
+        if pack_id == CATEGORY_BATTERY:
+            record = self.records.get(alert_id)
+            evaluation = battery.evaluate(
+                self.hass,
+                state,
+                config,
+                active=record is not None and record.status is AlertStatus.ACTIVE,
             )
-        ):
-            return False
+            if (
+                evaluation is not None
+                and (not isinstance(evaluation, PackNeutral) or record is not None)
+                and battery.excluded(
+                    self.hass, state.entity_id, config, self._battery_level_monitored
+                )
+            ):
+                return False
+        else:
+            evaluation = pack.evaluate(self.hass, state, config)
         if isinstance(evaluation, PackRecheck):
             self._schedule_pack_recheck(pack_id, state.entity_id, evaluation.delay)
         elif not isinstance(evaluation, PackNeutral):

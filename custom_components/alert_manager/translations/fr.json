@@ -115,7 +115,11 @@
           "label": "Fenêtre de détection"
         },
         "threshold": {
-          "label": "Seuil global"
+          "label": "Seuil de batterie faible"
+        },
+        "hysteresis": {
+          "label": "Hystérésis de résolution (points)",
+          "help": "Avec un seuil de 15 % et une marge de 5 points, l’alerte se résout à 20 %. Avec 0, elle se résout dès que le niveau dépasse le seuil."
         },
         "monitoring": {
           "label": "Surveillance"

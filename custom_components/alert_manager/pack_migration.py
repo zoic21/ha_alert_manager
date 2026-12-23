@@ -1,4 +1,4 @@
-"""Boundary-only conversion of pre-2.4 automatic monitoring settings."""
+"""Boundary-only conversion of legacy automatic monitoring settings."""
 
 from __future__ import annotations
 
@@ -7,6 +7,17 @@ from typing import Any
 
 from .config_defaults import DEFAULT_CONFIG
 from .const import DEFAULT_DELAY
+
+
+def migrate_battery_hysteresis(automatic: Any) -> bool:
+    """Keep the original recovery threshold for stored packs and older exports."""
+    if not isinstance(automatic, dict):
+        return False
+    battery = automatic.setdefault("battery", {})
+    if not isinstance(battery, dict) or "hysteresis" in battery:
+        return False
+    battery["hysteresis"] = 0
+    return True
 
 
 def migrate_pack_config(raw: dict[str, Any]) -> dict[str, Any]:

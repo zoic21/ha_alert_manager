@@ -115,7 +115,11 @@
           "label": "Detection window"
         },
         "threshold": {
-          "label": "Global threshold"
+          "label": "Low battery threshold"
+        },
+        "hysteresis": {
+          "label": "Recovery hysteresis (points)",
+          "help": "With a 15% threshold and a 5-point margin, the alert resolves at 20%. Set to 0 to resolve as soon as the level rises above the threshold."
         },
         "monitoring": {
           "label": "Monitoring"

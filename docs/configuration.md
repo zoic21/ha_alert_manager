@@ -33,6 +33,10 @@ One alert follows each automation or script. Shared alerts, history, events and 
 
 The **Low batteries** pack monitors entities with `device_class: battery`. A monitored percentage sensor takes priority over a binary warning on the same Home Assistant device. The threshold applies only to percentages. For a binary sensor, `on` means low and `off` means normal.
 
+**Recovery hysteresis** (`hysteresis`) adds a margin in percentage points to the threshold. With a 15% threshold and a 5-point margin, a battery at 15% or below must still meet the trigger delay. A rise to 16% during that delay cancels the pending alert. Once active, the same alert stays open and keeps any acknowledgement until the level reaches 20%. The recovery level is capped at 100%.
+
+New installations use 5 points. Existing configurations and older YAML exports without this setting keep 0, so alerts resolve as soon as the level exceeds the threshold. Set a margin from 0 to 100 for the pack, a device or an individual percentage sensor. Binary warnings ignore it.
+
 If no usable percentage is available, the pack uses the binary warning. An existing low percentage alert stays open while the level is `unknown` or `unavailable`, so a second warning does not appear. Sensors without a shared device cannot be paired.
 
 Both exclusions are off by default. They affect only this pack.
