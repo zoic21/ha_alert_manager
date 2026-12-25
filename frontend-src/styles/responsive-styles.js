@@ -168,8 +168,8 @@ export const responsiveStyles = `
 
   /* The companion app already provides the panel toolbar. Its native tabs
    * subpage still reserves another one in narrow mode, so only cancel that
-   * duplicate in the app. A narrow desktop browser still needs its toolbar. */
-  :host([companion-app][narrow]) #panel-shell {
+   * duplicate for admins. Readers need the native back button. */
+  :host([companion-app][narrow]) #panel-shell[main-page] {
     margin-block-start: calc(0px - var(--header-height, 56px));
   }
 

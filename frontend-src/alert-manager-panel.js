@@ -418,7 +418,7 @@ class AlertManagerPanel extends HTMLElement {
     const page = nativeTablePage ? content : `<main>${this._renderPageMessages()}${content}</main>`;
     this.shadowRoot.innerHTML = `
       <style>${this._styles()}</style>
-      ${this._hass && !nativeTablePage ? `<hass-tabs-subpage id="panel-shell" main-page>${page}</hass-tabs-subpage>` : page}
+      ${this._hass && !nativeTablePage ? `<hass-tabs-subpage id="panel-shell"${this._readOnly ? "" : " main-page"}>${page}</hass-tabs-subpage>` : page}
       ${this._renderBackupRestoreDialog()}`;
     mountConfigurationDrawer(this.shadowRoot);
     this._refreshActiveNotice();
@@ -573,7 +573,7 @@ class AlertManagerPanel extends HTMLElement {
       shell.hass = this._hass;
       shell.tabs = this._tabs();
       shell.route = { prefix: "", path: activePage.path };
-      shell.mainPage = true;
+      shell.mainPage = !this._readOnly;
       shell.backPath = undefined;
       shell.backCallback = undefined;
     }

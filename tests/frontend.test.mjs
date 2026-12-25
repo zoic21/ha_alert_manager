@@ -2768,7 +2768,7 @@ test("table navigation delegates tabs and controls to hass-tabs-subpage-data-tab
   assert.doesNotMatch(compactCss(panel._styles()), /ha-top-app-bar-fixed|ha-tab-group|\.native-tabs|\.tab-label/);
 });
 
-test("all native panel pages use the Home Assistant menu without back navigation", () => {
+test("admin pages keep the Home Assistant menu without back navigation", () => {
   const Panel = customElements.get("alert-manager-panel");
   const panel = new Panel();
   panel._config = completeConfig();
@@ -2787,6 +2787,26 @@ test("all native panel pages use the Home Assistant menu without back navigation
   panel._render();
   assert.match(panel.shadowRoot.innerHTML, /<hass-tabs-subpage id="panel-shell" main-page>/);
   assert.doesNotMatch(panel.shadowRoot.innerHTML, /back-path=/);
+});
+
+test("read-only pages delegate back navigation to Home Assistant", () => {
+  const panel = tablePanel();
+  panel._hass.user = { is_admin: false };
+  panel._loading = false;
+  for (const [tab, statistics] of [["overview", false], ["history", false], ["history", true]]) {
+    panel._activeTab = tab;
+    panel._historyStatisticsOpen = statistics;
+    const shell = { addEventListener() {}, querySelectorAll: () => [], querySelector: () => null };
+    panel.shadowRoot.querySelector = (selector) => (
+      selector === "#panel-shell" || (!statistics && selector === `[data-alert-table-page="${tab}"]`) ? shell : null
+    );
+    panel._render();
+    assert.doesNotMatch(panel.shadowRoot.innerHTML, /<hass-tabs-subpage[^>]*(main-page|back-path=)/);
+    assert.equal(shell.mainPage, false);
+    assert.equal(shell.backPath, undefined);
+    assert.equal(shell.backCallback, undefined);
+    assert.deepEqual(shell.tabs.map(({ path }) => path), ["/alert-manager/overview", "/alert-manager/history"]);
+  }
 });
 
 test("native panel routes select the matching tab", () => {

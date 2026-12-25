@@ -85,13 +85,13 @@ test("overview keeps summary spacing inside the gray header at every width", () 
   );
 });
 
-test("only the narrow companion app cancels the duplicated Home Assistant toolbar", () => {
+test("only admin pages hide the duplicate toolbar in the narrow companion app", () => {
   const panel = new AlertManagerPanel();
   const styles = compactCss(panel._styles());
 
   assert.match(
     styles,
-    /:host\(\[companion-app\]\[narrow\]\) #panel-shell\{margin-block-start:calc\(0px - var\(--header-height,56px\)\)\}/,
+    /:host\(\[companion-app\]\[narrow\]\) #panel-shell\[main-page\]\{margin-block-start:calc\(0px - var\(--header-height,56px\)\)\}/,
   );
   assert.doesNotMatch(styles, /@media\(max-width:870px\),\(max-height:500px\)/);
   assert.match(styles, /--ha-bottom-sheet-border-color:var\(--primary-color\)/);

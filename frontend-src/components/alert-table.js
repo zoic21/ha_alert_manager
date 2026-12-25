@@ -149,7 +149,7 @@ export function hydrateDataTables() {
       tablePage.narrow = Boolean(this._narrow);
       tablePage.tabs = this._tabs();
       tablePage.route = { prefix: "", path: TABS.find((tab) => tab.id === kind)?.path ?? TABS[0].path };
-      tablePage.mainPage = true;
+      tablePage.mainPage = !this._readOnly;
       tablePage.backPath = undefined;
       tablePage.backCallback = undefined;
       tablePage.id = "id";
@@ -643,7 +643,7 @@ export function renderAlertTable(kind, sourceRows, topHeader = "") {
       has-filters
       ${this._readOnly ? "" : "selectable"}
       clickable
-      main-page
+      ${this._readOnly ? "" : "main-page"}
     >
       ${topHeader ? `<div slot="top-header" class="table-page-top">${topHeader}</div>` : ""}
       <div slot="filter-pane" class="filter-pane-content">${this._renderFilterPane(kind, sourceRows)}</div>

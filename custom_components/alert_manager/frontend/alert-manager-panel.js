@@ -1675,7 +1675,7 @@ function hydrateDataTables() {
       tablePage.narrow = Boolean(this._narrow);
       tablePage.tabs = this._tabs();
       tablePage.route = { prefix: "", path: TABS.find((tab) => tab.id === kind)?.path ?? TABS[0].path };
-      tablePage.mainPage = true;
+      tablePage.mainPage = !this._readOnly;
       tablePage.backPath = undefined;
       tablePage.backCallback = undefined;
       tablePage.id = "id";
@@ -2169,7 +2169,7 @@ function renderAlertTable(kind, sourceRows, topHeader = "") {
       has-filters
       ${this._readOnly ? "" : "selectable"}
       clickable
-      main-page
+      ${this._readOnly ? "" : "main-page"}
     >
       ${topHeader ? `<div slot="top-header" class="table-page-top">${topHeader}</div>` : ""}
       <div slot="filter-pane" class="filter-pane-content">${this._renderFilterPane(kind, sourceRows)}</div>
@@ -12185,8 +12185,8 @@ const responsiveStyles = `
 
   /* The companion app already provides the panel toolbar. Its native tabs
    * subpage still reserves another one in narrow mode, so only cancel that
-   * duplicate in the app. A narrow desktop browser still needs its toolbar. */
-  :host([companion-app][narrow]) #panel-shell {
+   * duplicate for admins. Readers need the native back button. */
+  :host([companion-app][narrow]) #panel-shell[main-page] {
     margin-block-start: calc(0px - var(--header-height, 56px));
   }
 
@@ -12959,7 +12959,7 @@ class AlertManagerPanel extends HTMLElement {
     const page = nativeTablePage ? content : `<main>${this._renderPageMessages()}${content}</main>`;
     this.shadowRoot.innerHTML = `
       <style>${this._styles()}</style>
-      ${this._hass && !nativeTablePage ? `<hass-tabs-subpage id="panel-shell" main-page>${page}</hass-tabs-subpage>` : page}
+      ${this._hass && !nativeTablePage ? `<hass-tabs-subpage id="panel-shell"${this._readOnly ? "" : " main-page"}>${page}</hass-tabs-subpage>` : page}
       ${this._renderBackupRestoreDialog()}`;
     mountConfigurationDrawer(this.shadowRoot);
     this._refreshActiveNotice();
@@ -13114,7 +13114,7 @@ class AlertManagerPanel extends HTMLElement {
       shell.hass = this._hass;
       shell.tabs = this._tabs();
       shell.route = { prefix: "", path: activePage.path };
-      shell.mainPage = true;
+      shell.mainPage = !this._readOnly;
       shell.backPath = undefined;
       shell.backCallback = undefined;
     }
