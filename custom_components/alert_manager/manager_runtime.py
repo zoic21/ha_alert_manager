@@ -66,6 +66,7 @@ from .packs.base import AutomaticPack
 from .packs.execution_errors import LOAD_ERROR
 from .packs.execution_errors import PACK_ID as EXECUTION_ERRORS_PACK_ID
 from .packs.flapping import _settings as flapping_settings
+from .packs.unavailable import DeviceThreshold
 from .registry_metadata import device_area_id, device_parent_id, entity_display_name
 from .rule_evaluation import RuleEvaluation, evaluate_rule, rule_current_value
 from .runtime_phase import RuntimePhase
@@ -699,6 +700,15 @@ class _RuntimeMixin:
         ):
             affected_entities.update(self._related_batteries(entity_id))
         state = event.data.get("new_state")
+        if self._unavailable_threshold is not None:
+            old = event.data.get("old_state")
+            if lifecycle or (
+                isinstance(old, State)
+                and isinstance(state, State)
+                and (old.state == STATE_UNAVAILABLE)
+                != (state.state == STATE_UNAVAILABLE)
+            ):
+                affected_entities.update(self._unavailable_changes(entity_id, state))
         if source := self._track_app_sensor(entity_id, state):
             affected_entities.add(source)
             # A brief recovery can interrupt a pending delay within one batch.
@@ -998,6 +1008,12 @@ class _RuntimeMixin:
                 targets.add(source)
             if self.config["automatic"][CATEGORY_BATTERY]["enabled"]:
                 targets.update(self._related_batteries(new_entity_id))
+            if self._unavailable_threshold is not None:
+                targets.update(
+                    self._unavailable_changes(
+                        new_entity_id, self.hass.states.get(new_entity_id)
+                    )
+                )
         if not self._registry_evaluation_dirty:
             self._registry_evaluation_entities = targets
         elif self._registry_evaluation_entities is not None:
@@ -2548,6 +2564,47 @@ class _RuntimeMixin:
             )
         return result, indeterminate_ids
 
+    def _track_unavailable(
+        self, entity_id: str, state: State | None, targets: set[str] | None = None
+    ) -> None:
+        """Count only entities monitored by this pack on their own HA device."""
+        threshold = self._unavailable_threshold
+        if threshold is None:
+            return
+        entry = self._entity_registry.async_get(entity_id)
+        device_id = entry.device_id if entry and state is not None else None
+        if device_id and (
+            not self._is_eligible_automatic_source(entity_id)
+            or not self._pack_settings(CATEGORY_UNAVAILABLE, entity_id)["enabled"]
+        ):
+            device_id = None
+        threshold.update(
+            entity_id,
+            device_id,
+            state is not None and state.state == STATE_UNAVAILABLE,
+            targets,
+        )
+
+    def _unavailable_changes(self, entity_id: str, state: State | None) -> set[str]:
+        """Only new or pending alerts depend on the device percentage."""
+        peers = {entity_id}
+        self._track_unavailable(entity_id, state, peers)
+        targets = set()
+        recovered = state is None or state.state != STATE_UNAVAILABLE
+        for target in peers:
+            key = f"{CATEGORY_UNAVAILABLE}:{target}"
+            record = self.records.get(key)
+            if record and record.status is AlertStatus.ACTIVE:
+                continue
+            allowed = self._unavailable_threshold.allows(target)
+            # A brief recovery can interrupt a delay even within one event batch.
+            if record and (not allowed or (target == entity_id and recovered)):
+                self._interrupted_pending.add(key)
+            # The normal event path already handles the changed entity.
+            if target != entity_id and (record or allowed):
+                targets.add(target)
+        return targets
+
     def _related_batteries(self, entity_id: str) -> set[str]:
         """Retarget sibling checks on a device move, removal or source change."""
         previous = self._battery_devices.get(entity_id)
@@ -2623,6 +2680,14 @@ class _RuntimeMixin:
             return True
         if evaluation is None:
             return False
+        if (
+            pack_id == CATEGORY_UNAVAILABLE
+            and self._unavailable_threshold is not None
+            and not self._unavailable_threshold.allows(state.entity_id)
+        ):
+            record = self.records.get(alert_id)
+            if record is None or record.status is not AlertStatus.ACTIVE:
+                return False
 
         condition = self._localized_pack_condition(
             evaluation.condition_key, evaluation.condition_params
@@ -3017,6 +3082,12 @@ class _RuntimeMixin:
         self._refresh_custom_tracking()
         self._automatic_tracked_entities.clear()
         self._battery_devices.clear()
+        settings = self.config["automatic"][CATEGORY_UNAVAILABLE]
+        self._unavailable_threshold = (
+            DeviceThreshold(settings["device_threshold"])
+            if settings["enabled"] and settings["device_threshold"]
+            else None
+        )
         self._health.clear_app_sensors()
 
     def _index_state(self, entity_id: str, state: State | None) -> None:
@@ -3041,6 +3112,8 @@ class _RuntimeMixin:
         self, entity_id: str, state: State | None
     ) -> None:
         """Update one automatic tracked-source membership in constant time."""
+        if self._unavailable_threshold is not None:
+            self._track_unavailable(entity_id, state)
         battery_config = self.config["automatic"][CATEGORY_BATTERY]
         if battery_config["enabled"] and battery.device_signal(entity_id, state):
             entry = self._entity_registry.async_get(entity_id)

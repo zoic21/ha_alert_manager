@@ -34,6 +34,7 @@ from .models import AlertHistoryEntry, AlertRecord, Rule
 from .notification_runtime import NotificationRuntime
 from .notifications import NotificationManager
 from .packs import OCCURRENCE_PACKS, reset_pack_runtimes
+from .packs.unavailable import DeviceThreshold
 from .runtime_phase import RuntimePhase
 from .sequences import SequenceProgress
 from .statistics import RuntimeStatistics
@@ -155,6 +156,7 @@ class AlertManager(
         ) = None
         self._automatic_tracked_entities: set[str] = set()
         self._battery_devices: dict[str, str] = {}
+        self._unavailable_threshold: DeviceThreshold | None = None
         self._custom_tracked_count = 0
         self._unloading = False
         self._periodic_check_running = False

@@ -549,3 +549,16 @@ test("battery thresholds and recovery margins apply only to percentage sensors",
   assert.doesNotMatch(html, /auto-battery-entity_overrides-0-hysteresis/);
   assert.match(html, /auto-battery-entity_overrides-1-hysteresis"[^>]*value="0"/);
 });
+
+test("the unavailable device percentage is a pack setting only", async () => {
+  const { renderAutomaticConfigurationDrawer } = await import("../frontend-src/views/automatic.js");
+  const pack = automaticPacks().find((item) => item.id === "unavailable");
+  const draft = { unavailable: { enabled: true, delay: 60, device_threshold: 50,
+    device_overrides: [{ target_id: "dev" }], entity_overrides: [{ target_id: "sensor.room" }] } };
+  const html = renderAutomaticConfigurationDrawer({
+    availablePacks: [pack], draft, configurationDrawer: { kind: "automatic", id: pack.id }, t: (key) => key,
+  });
+  assert.match(html, /auto-unavailable-device_threshold"[^>]*value="50" min="0" max="100" step="1"/);
+  assert.match(html, /automatic\.fields\.device_threshold\.help/);
+  assert.doesNotMatch(html, /overrides-0-device_threshold/);
+});

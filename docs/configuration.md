@@ -23,6 +23,14 @@ Open **Configuration → Automatic monitoring** to enable and configure the pack
 | Automation and script errors | Home Assistant rejects the configuration or an execution finishes with an error. |
 | Flapping / instability | The same anomaly recurs within a detection window. |
 
+### Unavailable entities
+
+**Unavailable entities threshold per device** (`device_threshold`) sets one percentage for the whole pack, from 0 to 100. The default of 0% keeps individual monitoring. Entities without a device are always monitored individually.
+
+At 50%, if 2 of 4 monitored entities on a device become `unavailable`, both start their own trigger delays when the second goes offline. Only monitored entities with a current Home Assistant state count. Disabled and excluded entities are ignored. An `unknown` state counts towards the total only.
+
+If the percentage drops below the threshold, pending alerts on the device are cancelled. **Active and acknowledged alerts stay open** until their own entity leaves `unavailable`. Each entity keeps its own history and acknowledgement.
+
 ### Automation and script errors
 
 A validation issue in **Settings → System → Repairs** can trigger an alert even before the first run. The same entity exclusions and delay apply. When Home Assistant also marks that entity unavailable, only the load error is shown if this check is enabled for the entity. Correct the configuration and reload it to clear the issue. The consecutive failure threshold applies only to actual executions. A successful run clears an execution error.

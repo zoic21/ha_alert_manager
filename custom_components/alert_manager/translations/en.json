@@ -114,6 +114,10 @@
         "flapping_window": {
           "label": "Detection window"
         },
+        "device_threshold": {
+          "label": "Unavailable entities threshold per device",
+          "help": "The delay starts when this percentage of the device’s monitored entities is unavailable. Each active alert stays open while its entity is unavailable. Set to 0% to disable the threshold."
+        },
         "threshold": {
           "label": "Low battery threshold"
         },
@@ -731,7 +735,7 @@
         "name": "Connectivity"
       },
       "unavailable": {
-        "description": "Monitors the unavailable state for every entity.",
+        "description": "Monitors unavailable entities with an optional threshold per device.",
         "name": "Unavailable entities"
       },
       "unifi": {

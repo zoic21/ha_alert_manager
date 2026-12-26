@@ -106,7 +106,7 @@ function targetWarning(pack, row, kind, config, hass, sourceId) {
 function renderSetting(field, value, id, attributes, t, sparse = false, disabled = false) {
   if (disabled) attributes = { ...attributes, disabled: "" };
   const label = t(`automatic.fields.${field.translation_key}.label`);
-  const help = !sparse && ["backup_check_offsite", "monitor_stopped_apps", "hysteresis"].includes(field.translation_key)
+  const help = !sparse && ["backup_check_offsite", "monitor_stopped_apps", "hysteresis", "device_threshold"].includes(field.translation_key)
     ? `<small>${esc(t(`automatic.fields.${field.translation_key}.help`))}</small>` : "";
   const attrs = Object.entries(attributes).map(([key, value]) => `${key}="${esc(value)}"`).join(" ");
   if (usesPackSwitch(field, sparse)) {

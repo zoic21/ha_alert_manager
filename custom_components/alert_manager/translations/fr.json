@@ -114,6 +114,10 @@
         "flapping_window": {
           "label": "Fenêtre de détection"
         },
+        "device_threshold": {
+          "label": "Seuil d’entités indisponibles par appareil",
+          "help": "Le délai démarre quand ce pourcentage des entités surveillées de l’appareil est atteint. Chaque alerte active reste ouverte tant que son entité est indisponible. À 0 %, le seuil est désactivé."
+        },
         "threshold": {
           "label": "Seuil de batterie faible"
         },
@@ -731,7 +735,7 @@
         "name": "Connectivité"
       },
       "unavailable": {
-        "description": "Surveille l’état unavailable sur toutes les entités.",
+        "description": "Surveille les entités indisponibles avec un seuil facultatif par appareil.",
         "name": "Entités indisponibles"
       },
       "unifi": {
