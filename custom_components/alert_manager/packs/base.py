@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from copy import deepcopy
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any
 
@@ -12,7 +12,7 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant, State
 
 from ..const import DEFAULT_DELAY, MAX_DELAY
-from ..models import AlertDetails
+from ..models import AlertDetails, AlertHistoryEntry
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,14 +52,19 @@ class PackConfigField:
     fields: tuple[PackConfigField, ...] = ()
     sparse: bool = False
     options: tuple[str | bool, ...] = ()
+    options_provider: Callable[[HomeAssistant], list[dict[str, str]]] | None = None
 
-    def as_public_dict(self) -> dict[str, Any]:
-        """Expose a serializable description without frontend pack special cases."""
+    def as_public_dict(self, hass: HomeAssistant | None = None) -> dict[str, Any]:
+        """Resolve dynamic choices only for a live editor request."""
+        if self.options_provider is not None and hass is not None:
+            options = self.options_provider(hass)
+        else:
+            options = list(self.options) if self.options else None
         return {
             key: value
             for key, value in {
                 "sparse": self.sparse,
-                "options": list(self.options) if self.options else None,
+                "options": options,
                 "id": self.id,
                 "type": self.type,
                 "translation_key": self.translation_key,
@@ -71,7 +76,7 @@ class PackConfigField:
                 "entity_domains": list(self.entity_domains)
                 if self.entity_domains is not None
                 else None,
-                "fields": [field.as_public_dict() for field in self.fields]
+                "fields": [field.as_public_dict(hass) for field in self.fields]
                 if self.fields
                 else None,
             }.items()
@@ -166,6 +171,59 @@ PackOccurrenceBatchHandler = Callable[
 
 
 @dataclass(frozen=True, slots=True)
+class PackRedaction:
+    """Define which parts of an internal condition may be shared publicly."""
+
+    public_key: str
+    private_params: tuple[str, ...]
+    preserved_keys: tuple[str, ...] = ()
+
+    def apply[T: (AlertDetails, AlertHistoryEntry)](
+        self,
+        details: T,
+        localize: Callable[[str, dict[str, Any]], str],
+        *,
+        derived_key: str | None = None,
+    ) -> T:
+        """Mask the original condition wherever the alert copied it."""
+        key = self.public_key
+        if (
+            derived_key is None
+            and details.condition_key is not None
+            and details.condition_key in self.preserved_keys
+        ):
+            key = details.condition_key
+        generic = localize(key, {})
+        params = dict(details.condition_params or {})
+        for param in self.private_params:
+            params.pop(param, None)
+        if derived_key is not None:
+            # Derived alerts keep their count and duration, but copy the original
+            # condition into both the source parameter and the display name.
+            params["source"] = generic
+            message = localize(derived_key, params)
+            return replace(
+                details,
+                rule_name=generic,
+                message=message,
+                condition=message,
+                condition_key=derived_key,
+                condition_params=params,
+            )
+        field_name = (
+            "trigger_value" if isinstance(details, AlertHistoryEntry) else "value"
+        )
+        return replace(
+            details,
+            message=generic,
+            condition=generic,
+            condition_key=key,
+            condition_params=params,
+            **{field_name: generic},
+        )
+
+
+@dataclass(frozen=True, slots=True)
 class AutomaticPack:
     """Stable metadata and isolated evaluation function for an automatic pack.
 
@@ -194,6 +252,7 @@ class AutomaticPack:
     exception_targets: tuple[str, ...] = ("device", "entity")
     occurrence_batch_handler: PackOccurrenceBatchHandler | None = None
     state_based: bool = True
+    redaction: PackRedaction | None = None
 
     @property
     def target_domains(self) -> tuple[str, ...]:
@@ -257,6 +316,6 @@ class AutomaticPack:
             result["uses_delay"] = False
         if self.config_fields:
             result["config_fields"] = [
-                field.as_public_dict() for field in self.config_fields
+                field.as_public_dict(hass) for field in self.config_fields
             ]
         return result

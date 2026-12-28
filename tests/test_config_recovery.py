@@ -15,11 +15,14 @@ from test_history import _resolve_unavailable
 from custom_components.alert_manager import manager_api as manager_api_module
 from custom_components.alert_manager import storage as storage_module
 from custom_components.alert_manager.const import (
+    CONFIG_BACKUP_INTERVAL_SECONDS,
+    CONFIG_BACKUP_RETRY_SECONDS,
     CONFIG_BACKUP_STORAGE_KEY,
     HISTORY_STORAGE_KEY,
     RECOVERY_NOTIFICATION_ID,
 )
 from custom_components.alert_manager.manager import AlertManager
+from custom_components.alert_manager.manager_recovery import ConfigRecovery
 from custom_components.alert_manager.storage import AlertManagerConfigBackupStorage
 from custom_components.alert_manager.validation import validate_config
 from custom_components.alert_manager.yaml_io import dump_config_yaml, parse_config_yaml
@@ -62,6 +65,107 @@ def test_valid_export_creates_daily_backup_with_manual_export_representation(
     assert downloaded["content"] == run(manager.async_export_config_yaml())
     assert parse_config_yaml(downloaded["content"])["rules"] == []
     assert backup["rules"] == 0
+
+
+@pytest.fixture
+def backup_controller(hass, entry):
+    """Exercise recovery independently from manager startup and runtime timers."""
+    lock = asyncio.Lock()
+    export = AsyncMock(return_value=dump_config_yaml(validate_config({})))
+    recovery = ConfigRecovery(
+        hass,
+        entry,
+        AlertManagerConfigBackupStorage(hass),
+        mutation_lock=lock,
+        stopping=lambda: False,
+        export_backup=export,
+    )
+    return recovery, lock, export
+
+
+def test_cancelled_recovery_import_blocks_waiting_backup(hass, backup_controller):
+    """A queued backup rechecks the guard when a restore is cancelled."""
+    recovery, lock, export = backup_controller
+    recovery.enter()
+
+    async def scenario():
+        async with lock:
+            with (
+                pytest.raises(asyncio.CancelledError),
+                recovery.importing() as previous,
+            ):
+                assert previous and not recovery.active
+                backup = asyncio.create_task(recovery.async_create_if_due())
+                await asyncio.sleep(0)
+                assert not backup.done()
+                raise asyncio.CancelledError
+            assert recovery.active
+        assert await backup is None
+
+    run(scenario())
+    export.assert_not_awaited()
+    assert CONFIG_BACKUP_STORAGE_KEY not in hass.stores
+
+
+def test_replaced_backup_retry_cannot_disarm_daily_timer(
+    hass, entry, set_now, backup_controller
+):
+    """Late callbacks must leave the current deadline cancellable."""
+    start = datetime(2026, 8, 24, 12, 0, tzinfo=UTC)
+    set_now(start)
+    recovery, _, export = backup_controller
+    export.side_effect = [OSError("disk"), export.return_value]
+    run(recovery.async_initialize())
+    (retry,) = hass.timers
+    assert retry["point"] == start + timedelta(seconds=CONFIG_BACKUP_RETRY_SECONDS)
+    assert CONFIG_BACKUP_STORAGE_KEY not in hass.stores
+
+    set_now(retry["point"])
+    run(recovery.async_initialize())
+    assert retry["cancelled"]
+    _, daily = hass.timers
+    assert daily["point"] == retry["point"] + timedelta(
+        seconds=CONFIG_BACKUP_INTERVAL_SECONDS
+    )
+    assert len(run(recovery.async_status())["backups"]) == 1
+
+    retry["action"](retry["point"])
+    assert not daily["cancelled"]
+    recovery.enter()
+    assert daily["cancelled"]
+    daily["action"](daily["point"])
+    assert entry.created_task_names == []
+    assert export.await_count == 2
+
+
+def test_scheduled_backup_retries_failed_export_and_resumes_daily_interval(
+    hass, set_now, backup_controller
+):
+    """A failed timer retains the previous export and retries before the next day."""
+    recovery, _, export = backup_controller
+    export.side_effect = [export.return_value, OSError("disk"), export.return_value]
+
+    async def fire(timer):
+        set_now(timer["point"])
+        before = asyncio.all_tasks()
+        timer["action"](timer["point"])
+        await asyncio.gather(*(asyncio.all_tasks() - before))
+
+    run(recovery.async_initialize())
+    (daily,) = hass.timers
+    previous = run(recovery.async_status())
+    run(fire(daily))
+    assert run(recovery.async_status()) == previous
+    _, retry = hass.timers
+    assert retry["point"] == daily["point"] + timedelta(
+        seconds=CONFIG_BACKUP_RETRY_SECONDS
+    )
+    run(fire(retry))
+    assert len(run(recovery.async_status())["backups"]) == 2
+    _, _, resumed = hass.timers
+    assert resumed["point"] == retry["point"] + timedelta(
+        seconds=CONFIG_BACKUP_INTERVAL_SECONDS
+    )
 
 
 def test_backup_listing_reuses_metadata_without_parsing(hass, monkeypatch):

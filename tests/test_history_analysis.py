@@ -2,6 +2,7 @@
 
 import asyncio
 from datetime import UTC, datetime, timedelta
+from unittest.mock import AsyncMock
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -454,7 +455,7 @@ def test_ws_preview_batches_targets_and_is_read_only(
     assert before == (len(hass.bus.fired), len(hass.timers), hass.store_save_count)
     assert (
         not manager.records
-        and not manager._analysis_due
+        and not manager._analysis._due
         and not manager.config["rules"]
     )
     for invalid_days in (0, True, 31):
@@ -497,7 +498,7 @@ def test_preview_uses_draft_repetitions_and_reports_only_confirming_checks(
 
 
 async def tick(manager, hass):
-    due = min(manager._analysis_due.values())
+    due = min(manager._analysis._due.values())
     timer = next(
         t for t in reversed(hass.timers) if t.get("point") == due and not t["cancelled"]
     )
@@ -525,7 +526,7 @@ def test_mean_rebuilds_consecutive_intervals_after_restart(
     run(tick(manager, hass))
     assert alert not in manager.records
     due = NOW.replace(minute=25)
-    assert manager._analysis_due[rule["id"]] == due
+    assert manager._analysis._due[rule["id"]] == due
     run(manager.async_unload())
     values.extend([12] * 4)
     set_now(due)
@@ -555,7 +556,7 @@ def test_live_lifecycle_manual_checks_and_recorder_outage(
     alert = f"rule:{rule['id']}:{ID}"
     run(tick(manager, hass))
     assert manager.records[alert].details.value == 30
-    assert manager._analysis_due[rule["id"]] == NOW + timedelta(minutes=5)
+    assert manager._analysis._due[rule["id"]] == NOW + timedelta(minutes=5)
     hass.states.set(ID, "0")
     run(manager.async_evaluate_entity(ID))
     assert alert in manager.records and len(calls) == 1
@@ -578,11 +579,11 @@ def test_live_lifecycle_manual_checks_and_recorder_outage(
     assert not run(manager.async_reevaluate_alert(alert))
     assert alert not in manager.records
     run(manager.async_set_monitoring(False))
-    assert not manager._analysis_due
+    assert not manager._analysis._due
     run(manager.async_set_monitoring(True))
-    assert manager._analysis_due
+    assert manager._analysis._due
     run(manager.async_unload())
-    assert manager._analysis_cancel is None
+    assert manager._analysis._cancel is None
 
 
 def test_manual_history_check_is_targeted_and_does_not_block_edits(
@@ -613,15 +614,92 @@ def test_manual_history_check_is_targeted_and_does_not_block_edits(
 
         values.append(30)
         monkeypatch.setattr(hass.services, "async_call", delete_while_reading)
+        apply = AsyncMock(wraps=manager._analysis._apply_single)
+        monkeypatch.setattr(manager._analysis, "_apply_single", apply)
         assert not await asyncio.wait_for(
             manager.async_reevaluate_alert(other), timeout=2
         )
         assert calls[-1]["statistic_ids"] == ["sensor.other"]
-        assert (
-            not manager.records
-            and not manager._analysis_ready
-            and not manager._analysis_due
+        apply.assert_not_awaited()
+        assert not manager.records and not manager._analysis._due
+
+    asyncio.run(scenario())
+
+
+def test_scheduled_history_merges_state_events_but_manual_check_keeps_them_queued(
+    hass, entry, recorder, monkeypatch
+):
+    """A pending state change must win over a scheduled targeted recheck."""
+    calls, values = recorder
+    hass.states.set(ID, "0")
+    manager = AlertManager(hass, entry)
+
+    async def scenario():
+        await manager.async_setup()
+        history = await manager.async_create_rule(payload(window=300))
+        live = await manager.async_create_rule(
+            {
+                "name": "Live",
+                "duration": 0,
+                "source": "value",
+                "entity_ids": [ID],
+                "operator": "above",
+                "value": 10,
+            }
         )
+        historical_key = f"rule:{history['id']}:{ID}"
+        live_key = f"rule:{live['id']}:{ID}"
+
+        # Hold the worker so the timer meets a pending state change for this entity.
+        monkeypatch.setattr(manager, "_schedule_evaluation_flush", lambda: None)
+        hass.states.set(ID, "42")
+        manager._queue_entity_evaluations((ID,))
+        await tick(manager, hass)
+        assert manager.records[historical_key].details.value == 30
+        assert manager.records[live_key].details.value == "42"
+        assert not manager._queued_evaluation_entities
+
+        hass.states.set(ID, "0")
+        manager._queue_entity_evaluations((ID,))
+        values.append(1)
+        assert not await manager.async_reevaluate_alert(historical_key)
+        assert historical_key not in manager.records and live_key in manager.records
+        assert manager._queued_evaluation_entities == {ID}
+        await manager._async_flush_queued_evaluations()
+        assert live_key not in manager.records and len(calls) == 2
+
+    asyncio.run(scenario())
+
+
+def test_history_sample_is_local_to_one_evaluation_even_on_failure(
+    hass, entry, recorder, set_now, monkeypatch
+):
+    """A nested ordinary evaluation must never see the in-flight measurement."""
+    manager = AlertManager(hass, entry)
+
+    async def scenario():
+        await manager.async_setup()
+        rule = await manager.async_create_rule(payload(window=300))
+        key = f"rule:{rule['id']}:{ID}"
+        evaluate = manager.async_evaluate_entity
+        nested = []
+
+        async def fail_after_nested_evaluation(entity_id, **kwargs):
+            await evaluate(entity_id)
+            nested.append(key in manager.records)
+            raise RuntimeError("evaluation interrupted")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                manager, "async_evaluate_entity", fail_after_nested_evaluation
+            )
+            await tick(manager, hass)
+        assert nested == [False]
+        await evaluate(ID)
+        assert key not in manager.records
+        set_now(NOW + timedelta(minutes=5))
+        await tick(manager, hass)
+        assert manager.records[key].details.value == 30
 
     asyncio.run(scenario())
 
@@ -663,6 +741,34 @@ def test_raw_history_shares_matching_windows_across_metrics(hass, monkeypatch):
     assert results[f"rule:{delta.id}:{ID}"]["value"] == 2
 
 
+def test_edit_during_recorder_read_invalidates_match_for_the_same_rule_id(
+    hass, entry, recorder, monkeypatch
+):
+    """The old threshold matched, but a response after the edit must be discarded."""
+    manager = AlertManager(hass, entry)
+    original = hass.services.async_call
+    calls, _ = recorder
+
+    async def scenario():
+        await manager.async_setup()
+        rule = await manager.async_create_rule(payload(window=300))
+
+        async def edit_while_reading(*args, **kwargs):
+            await manager.async_update_rule(rule["id"], {"value": 50})
+            return await original(*args, **kwargs)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(hass.services, "async_call", edit_while_reading)
+            await asyncio.wait_for(tick(manager, hass), timeout=2)
+        assert not manager.records and len(calls) == 1
+        assert manager._analysis._due[rule["id"]] == NOW
+        await tick(manager, hass)
+        assert not manager.records and len(calls) == 2
+        assert manager._analysis._due[rule["id"]] == NOW + timedelta(minutes=5)
+
+    asyncio.run(scenario())
+
+
 def test_stale_query_cannot_activate_a_deleted_rule(hass, entry, recorder, monkeypatch):
     manager = AlertManager(hass, entry)
     original = hass.services.async_call
@@ -677,7 +783,7 @@ def test_stale_query_cannot_activate_a_deleted_rule(hass, entry, recorder, monke
 
         monkeypatch.setattr(hass.services, "async_call", delete_while_reading)
         await asyncio.wait_for(tick(manager, hass), timeout=2)
-        assert not manager.records and not manager._analysis_due
+        assert not manager.records and not manager._analysis._due
 
     asyncio.run(scenario())
 
@@ -751,7 +857,7 @@ def test_restart_freezes_band_until_recovery_then_edit_discards_it(
             rule["id"], {"source": "value", "operator": "above", "value": 10}
         )
     )
-    assert "analysis" not in updated and not restored._analysis_due
+    assert "analysis" not in updated and not restored._analysis._due
     assert restored.records[key].details.source == "value"
 
 
@@ -851,7 +957,7 @@ def test_preview_never_delays_live_checks_or_updates_alerts(
         await tick(manager, hass)
         key = f"rule:{rule['id']}:{ID}"
         assert key in manager.records and not preview.done()
-        due = manager._analysis_due.copy()
+        due = manager._analysis._due.copy()
         await manager.async_create_rule(
             {
                 **payload(window=300),
@@ -861,12 +967,12 @@ def test_preview_never_delays_live_checks_or_updates_alerts(
                 "value": 20000,
             }
         )
-        assert due == manager._analysis_due
+        assert due == manager._analysis._due
         saved = hass.store_save_count
         release.set()
         result = await preview
         assert result["results"][0]["count"] == 2
-        assert hass.store_save_count == saved and manager._analysis_due == due
+        assert hass.store_save_count == saved and manager._analysis._due == due
 
     monkeypatch.setattr(hass.services, "async_call", waiting_preview)
     asyncio.run(asyncio.wait_for(scenario(), timeout=3))
@@ -899,10 +1005,10 @@ def test_slot_reference_restored_and_preview_cannot_change_active_rule(
     run(restored._async_finish_startup_reconciliation())
     run(tick(restored, hass))
     assert restored.records[key].details.condition_params["slot_cutoff"] == cutoff
-    due = restored._analysis_due.copy()
+    due = restored._analysis._due.copy()
     run(restored.async_test_rule(data, history_days=7))
     assert restored.records[key].details.condition_params["slot_cutoff"] == cutoff
-    assert restored._analysis_due == due
+    assert restored._analysis._due == due
     assert len(calls) == 3
 
 
@@ -1037,8 +1143,8 @@ def test_recorder_io_failure_isolated_per_batch_and_retried(
     assert calls == 2
     assert f"rule:{second['id']}:{ID}" in manager.records
     assert f"rule:{first['id']}:{ID}" not in manager.records
-    assert manager._analysis_due[first["id"]] == NOW + timedelta(minutes=5)
-    assert manager._analysis_cancel is not None
+    assert manager._analysis._due[first["id"]] == NOW + timedelta(minutes=5)
+    assert manager._analysis._cancel is not None
     set_now(NOW + timedelta(minutes=5))
     asyncio.run(tick(manager, hass))
     assert f"rule:{first['id']}:{ID}" in manager.records
@@ -1055,7 +1161,7 @@ def test_failed_automatic_analysis_respects_generation_and_future_deadlines(
         rule = await manager.async_create_rule(payload(window=300))
         late = await manager.async_create_rule({**payload(window=600), "name": "Later"})
         future = NOW + timedelta(hours=2)
-        manager._analysis_due[late["id"]] = future
+        manager._analysis._due[late["id"]] = future
 
         async def unexpected(*args, **kwargs):
             if change == "pause":
@@ -1070,14 +1176,14 @@ def test_failed_automatic_analysis_respects_generation_and_future_deadlines(
             patch.setattr(hass.services, "async_call", unexpected)
             await asyncio.wait_for(tick(manager, hass), timeout=2)
         if change in ("pause", "stop"):
-            assert manager._analysis_cancel is None
+            assert manager._analysis._cancel is None
             return
-        assert manager._analysis_due[late["id"]] == future
-        assert manager._analysis_cancel is not None
+        assert manager._analysis._due[late["id"]] == future
+        assert manager._analysis._cancel is not None
         if change == "edit":
-            assert rule["id"] not in manager._analysis_due
+            assert rule["id"] not in manager._analysis._due
             return
-        assert manager._analysis_due[rule["id"]] == NOW + timedelta(minutes=5)
+        assert manager._analysis._due[rule["id"]] == NOW + timedelta(minutes=5)
         set_now(NOW + timedelta(minutes=5))
         await tick(manager, hass)
         assert f"rule:{rule['id']}:{ID}" in manager.records

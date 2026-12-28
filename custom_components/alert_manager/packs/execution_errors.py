@@ -18,6 +18,7 @@ from .base import (
     PackMatch,
     PackNeutral,
     PackRecheck,
+    PackRedaction,
     configuration_fields,
 )
 
@@ -87,9 +88,14 @@ def _get_entity_run_traces(
     return tuple(values()) if callable(values) else ()
 
 
+def supports_entity(entity_id: str) -> bool:
+    """Include automations and scripts even if loading failed before state creation."""
+    return entity_id.partition(".")[0] in _SUPPORTED_DOMAINS
+
+
 def _applies(_hass: HomeAssistant, state: State) -> bool:
     """Select real automation and script entities."""
-    return state.entity_id.partition(".")[0] in _SUPPORTED_DOMAINS
+    return supports_entity(state.entity_id)
 
 
 def _current(state: State) -> int | None:
@@ -338,7 +344,7 @@ def _reset_runtime(hass: HomeAssistant) -> None:
 PACK = AutomaticPack(
     default_delay=0,
     exception_targets=("entity",),
-    target_filter={"domain": ["automation", "script"]},
+    target_filter={"domain": list(_SUPPORTED_DOMAINS)},
     order=4,
     id=PACK_ID,
     translation_key="execution_errors",
@@ -350,6 +356,11 @@ PACK = AutomaticPack(
     snapshot_handler=snapshot_runtime,
     restore_handler=restore_runtime,
     reset_entity_handler=_reset_entity,
+    redaction=PackRedaction(
+        public_key="automatic.execution_errors",
+        private_params=("error",),
+        preserved_keys=(LOAD_ERROR,),
+    ),
     config_fields=configuration_fields(
         PackConfigField(
             id="failure_threshold",

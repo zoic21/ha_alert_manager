@@ -926,6 +926,68 @@ def test_dynamic_jinja_rate_limit_queues_one_trailing_refresh(
     )
 
 
+@pytest.mark.parametrize("stopping", [False, True])
+def test_failed_rule_edit_preserves_deferred_jinja_refresh_until_shutdown(
+    hass, entry, monkeypatch, set_now, stopping
+):
+    """Undo an edit without losing a delayed render or reviving cancelled timers."""
+    start = datetime(2026, 8, 27, 12, 34, 17, tzinfo=UTC)
+    set_now(start)
+    hass.states.set("sensor.source", "on")
+    manager = make_manager(hass, entry)
+    rule = run(manager.async_create_rule(_rule(condition_template="{{ true }}")))
+    pair = (rule["id"], "sensor.source")
+    key = ("condition", *pair)
+    info = _render_info(
+        all_states=True,
+        has_time=True,
+        rate_limit=60,
+        filter=lambda _entity_id: True,
+    )
+    manager._rule_template_render_info[pair] = info
+    manager._index_render_info("condition", pair, info)
+    tick = hass.timers[-1]
+    assert not manager._template_targets("binary_sensor.changed", lifecycle=False)
+    deferred = hass.timers[-1]
+    assert deferred["point"] == start + timedelta(seconds=60)
+
+    async def fail():
+        if stopping:
+            manager._begin_shutdown()
+        raise OSError("storage unavailable")
+
+    set_now(start + timedelta(seconds=20))
+    monkeypatch.setattr(manager, "_async_save_state", fail)
+    with pytest.raises(OSError):
+        run(manager.async_update_rule(rule["id"], {"enabled": False}))
+
+    assert tick["cancelled"] and deferred["cancelled"]
+    queued = []
+    manager._queue_entity_evaluations = lambda entity_ids, **_kwargs: queued.extend(
+        entity_ids
+    )
+    set_now(deferred["point"])
+    tick["action"](tick["point"])
+    deferred["action"](deferred["point"])
+    assert not queued
+    if stopping:
+        assert manager._template_time_timer is None
+        assert not manager._template_rate_limit_timers
+        return
+
+    assert manager._template_time_timer is not None
+    assert manager._template_rate_limit_until[key] == deferred["point"]
+    assert set(manager._template_rate_limit_timers) == {key}
+    (restored,) = (
+        item
+        for item in hass.timers
+        if item["point"] == deferred["point"] and not item["cancelled"]
+    )
+    restored["action"](restored["point"])
+    assert queued == ["sensor.source"]
+    assert not manager._template_rate_limit_timers
+
+
 @pytest.mark.parametrize(
     "entity_id", ["sensor.alert_manager_coherence_issue", "sensor.renamed_coherence"]
 )

@@ -229,7 +229,7 @@ def test_lifecycle_guards(hass, entry, guard):
             "stopping": RuntimePhase.STOPPING,
         }[guard]
     elif guard == "recovery":
-        manager._recovery_active = True
+        manager._recovery.enter()
     elif guard == "disabled":
         manager.config["monitoring_enabled"] = False
     elif guard == "unloading":

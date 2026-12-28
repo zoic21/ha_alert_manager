@@ -6,15 +6,12 @@ new schema; do not silently replace them with the new precedence rules.
 """
 
 from copy import deepcopy
-from datetime import UTC, datetime
 
 import pytest
 
 from custom_components.alert_manager.config_defaults import DEFAULT_CONFIG
 from custom_components.alert_manager.manager import AlertManager
-from custom_components.alert_manager.models import AlertDetails
-from custom_components.alert_manager.packs.base import PackOccurrence
-from custom_components.alert_manager.packs.flapping import _settings
+from custom_components.alert_manager.packs.flapping import source_settings
 from custom_components.alert_manager.storage import _migrate_config_shape
 from custom_components.alert_manager.validation import validate_config
 
@@ -90,29 +87,24 @@ def test_legacy_flapping_source_fields_beat_entity_fields(custom_rule):
             "unavailable": {"occurrences": 8, "window": None, "recovery": 600}
         },
     )
-    source = AlertDetails(
-        id="rule:test:sensor.example" if custom_rule else "unavailable:sensor.example",
-        type="rule" if custom_rule else "unavailable",
-        entity_id="sensor.example",
-        name="Example",
-        value="unavailable",
-        condition="Example condition",
-        rule_id="test" if custom_rule else None,
-    )
-    occurrence = PackOccurrence(
-        source=source, occurred_at=datetime(2026, 9, 12, tzinfo=UTC)
-    )
-    rules = {
-        "test": {
+    source_type = "rule" if custom_rule else "unavailable"
+    rule = (
+        {
             "flapping_enabled": True,
             "flapping_occurrences": 8,
             "flapping_recovery": 600,
         }
-    }
+        if custom_rule
+        else None
+    )
     config.pop("pack_config_version")
     config = validate_config(_migrate_config_shape(config)[0])
-    assert _settings(occurrence, config, rules) == (8, 1800, 600)
+    assert source_settings(config, source_type, "sensor.example", rule=rule) == (
+        8,
+        1800,
+        600,
+    )
     config["automatic"]["flapping"]["entity_overrides"]["sensor.example"]["enabled"] = (
         False
     )
-    assert _settings(occurrence, config, rules) is None
+    assert source_settings(config, source_type, "sensor.example", rule=rule) is None

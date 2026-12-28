@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from copy import deepcopy
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from homeassistant.const import ATTR_UNIT_OF_MEASUREMENT
-from homeassistant.core import CoreState, State, callback
+from homeassistant.core import State, callback
 from homeassistant.exceptions import TemplateError
 from homeassistant.helpers.event import async_track_point_in_utc_time
 from homeassistant.helpers.template import Template
@@ -62,8 +63,78 @@ _ENTITY_ID_PATTERN = re.compile(
 type DependencyKey = tuple[str, str, str]
 
 
+@dataclass(slots=True)
+class TemplateSnapshot:
+    """Render metadata used to reconstruct both dependency indexes."""
+
+    conditions: dict[tuple[str, str], Any]
+    messages: dict[tuple[str, str], Any]
+    rate_limit_until: dict[DependencyKey, datetime]
+    pending_refreshes: set[DependencyKey]
+
+
 class _TemplatesMixin:
     """Maintain custom rules, Jinja templates and their dependencies."""
+
+    def _init_template_tracking(self) -> None:
+        self._rule_templates: dict[str, Template] = {}
+        self._has_nonstatic_templates = False
+        self._rule_template_render_info: dict[tuple[str, str], Any] = {}
+        self._rule_message_templates: dict[str, Template] = {}
+        self._rule_message_render_info: dict[tuple[str, str], Any] = {}
+        self._live_message_rule_ids: set[str] = set()
+        self._template_dependents: dict[str, set[DependencyKey]] = {}
+        self._template_dynamic_infos: dict[DependencyKey, Any] = {}
+        self._template_domain_dependents: dict[
+            tuple[bool, str | None], set[DependencyKey]
+        ] = {}
+        self._template_entities_by_key: dict[DependencyKey, frozenset[str]] = {}
+        self._template_time_dependencies: set[DependencyKey] = set()
+        self._template_time_timer: Callable[[], None] | None = None
+        self._template_rate_limit_until: dict[DependencyKey, datetime] = {}
+        self._template_rate_limit_timers: dict[DependencyKey, Callable[[], None]] = {}
+
+    def _snapshot_templates(self) -> TemplateSnapshot:
+        return TemplateSnapshot(
+            conditions=self._rule_template_render_info.copy(),
+            messages=self._rule_message_render_info.copy(),
+            rate_limit_until=self._template_rate_limit_until.copy(),
+            pending_refreshes=set(self._template_rate_limit_timers),
+        )
+
+    def _restore_templates(self, snapshot: TemplateSnapshot) -> None:
+        """Restore render metadata before rebuilding the rule index."""
+        self._rule_template_render_info = snapshot.conditions.copy()
+        self._rule_message_render_info = snapshot.messages.copy()
+
+    def _resume_template_dependencies(self, snapshot: TemplateSnapshot) -> None:
+        """Restore original throttling windows and any deferred state changes."""
+        for key, until in snapshot.rate_limit_until.items():
+            if key not in self._template_dynamic_infos:
+                continue
+            self._template_rate_limit_until[key] = until
+            if key in snapshot.pending_refreshes:
+                self._schedule_rate_limited_dependency(key, until)
+
+    def _template_targets(self, entity_id: str, *, lifecycle: bool) -> set[str]:
+        """Collect direct dependencies and matching dynamic subscriptions."""
+        affected_entities = {
+            dependency_key[2]
+            for dependency_key in self._template_dependents.get(entity_id, ())
+        }
+        if self._template_domain_dependents:
+            for domain in (None, entity_id.partition(".")[0]):
+                for key in self._template_domain_dependents.get(
+                    (lifecycle, domain), ()
+                ):
+                    if self._dynamic_dependency_matches(
+                        key,
+                        self._template_dynamic_infos[key],
+                        entity_id,
+                        lifecycle=lifecycle,
+                    ):
+                        affected_entities.add(key[2])
+        return affected_entities
 
     def _rule_condition_params(self, rule: Rule, state: State) -> dict[str, Any]:
         """Return stable structured parameters for a generated rule condition."""
@@ -116,10 +187,9 @@ class _TemplatesMixin:
 
     def _replace_rule_presentation(self, index: int, rule: Rule) -> None:
         """Replace a visually edited rule without invalidating template timers."""
-        self._public_snapshot_dirty = True
+        self._invalidate_public_snapshot()
         self._rules[index] = rule
-        if rule.id in self._transition_rules_by_id:
-            self._transition_rules_by_id[rule.id] = rule
+        self._replace_transition_presentation(rule)
         for entity_id in rule.entity_ids:
             if rule.enabled:
                 self._rules_by_entity[entity_id] = [
@@ -129,29 +199,14 @@ class _TemplatesMixin:
             alert_id = f"rule:{rule.id}:{entity_id}"
             if record := self.records.get(alert_id):
                 record.details.labels = list(rule.label_ids)
-            if progress := self._sequence_progress.get(alert_id):
-                progress.rule = rule
 
     def _rebuild_rule_index(self) -> None:
         """Cache enabled rules and rebuild template dependency indexes."""
-        self._public_snapshot_dirty = True
+        self._invalidate_public_snapshot()
         self._refresh_config_caches()
         previous_rules = self._rules
         self._rules = [Rule.from_dict(rule) for rule in self.config.get("rules", [])]
-        if self._rule_next_evaluation:
-            previous = {
-                rule.id: rule
-                for rule in previous_rules
-                if rule.evaluation_interval and rule.source not in HISTORY_SOURCES
-            }
-            unchanged = {
-                f"rule:{rule.id}:{entity_id}"
-                for rule in self._rules
-                if rule.enabled and rule == previous.get(rule.id)
-                for entity_id in rule.entity_ids
-            }
-            for alert_id in self._rule_next_evaluation.keys() - unchanged:
-                self._cancel_rule_interval(alert_id)
+        self._prune_rule_runtime(previous_rules)
         self._live_message_rule_ids = {
             rule.id
             for rule in self._rules
@@ -160,17 +215,6 @@ class _TemplatesMixin:
             and rule.update_message_when_active
         }
         self._prune_transition_observations()
-        valid_variation_keys = {
-            f"{rule.id}:{entity_id}"
-            for rule in self._rules
-            if rule.enabled and rule.source in VARIATION_SOURCES
-            for entity_id in rule.entity_ids
-        }
-        stale_variation_keys = self._variation_baselines.keys() - valid_variation_keys
-        if stale_variation_keys:
-            for key in stale_variation_keys:
-                self._variation_baselines.pop(key, None)
-            self._variation_baselines_dirty = True
         self._rule_templates = {}
         self._rule_message_templates = {}
         for rule in self._rules:
@@ -225,7 +269,7 @@ class _TemplatesMixin:
                     record.details.labels = list(rule.label_ids)
         self._refresh_custom_tracking()
         self._rebuild_template_dependency_index()
-        self._reset_analysis_schedule(previous_rules)
+        self._analysis.reset(previous_rules)
 
     def _rebuild_template_dependency_index(self) -> None:
         """Build reverse indexes so state events avoid scanning every template."""
@@ -331,29 +375,27 @@ class _TemplatesMixin:
             cancel()
         self._template_rate_limit_timers.clear()
 
+    def _next_template_tick(self, observed_at: datetime) -> datetime | None:
+        """Return the next minute boundary for clock-dependent templates."""
+        if not self._template_time_dependencies:
+            return None
+        now = observed_at.astimezone(UTC)
+        return now.replace(second=0, microsecond=0) + timedelta(minutes=1)
+
     def _schedule_template_time_tick(self) -> None:
         """Refresh now()/utcnow() templates at the next minute boundary."""
-        if (
-            self._template_time_timer is not None
-            or not self._template_time_dependencies
-            or not self.monitoring_enabled
-            or self._unloading
-            or not self._runtime_phase.can_evaluate
-            or self.hass.state is not CoreState.running
-        ):
+        if self._template_time_timer is not None or not self._evaluation_allowed:
             return
-        now = dt_util.now().astimezone(UTC)
-        when = now.replace(second=0, microsecond=0) + timedelta(minutes=1)
+        when = self._next_template_tick(dt_util.now())
+        if when is None:
+            return
 
         @callback
         def timer_due(_now: datetime) -> None:
+            if self._template_time_timer is not cancel:
+                return
             self._template_time_timer = None
-            if (
-                not self.monitoring_enabled
-                or self._unloading
-                or not self._runtime_phase.can_evaluate
-                or self.hass.state is not CoreState.running
-            ):
+            if not self._evaluation_allowed:
                 return
             self._queue_entity_evaluations(
                 {key[2] for key in self._template_time_dependencies},
@@ -362,9 +404,8 @@ class _TemplatesMixin:
             if self._template_time_dependencies:
                 self._schedule_template_time_tick()
 
-        self._template_time_timer = async_track_point_in_utc_time(
-            self.hass, timer_due, when
-        )
+        cancel = async_track_point_in_utc_time(self.hass, timer_due, when)
+        self._template_time_timer = cancel
 
     def _schedule_rate_limited_dependency(
         self, dependency_key: DependencyKey, when: datetime
@@ -372,30 +413,22 @@ class _TemplatesMixin:
         """Queue one trailing render when a broad Jinja rate limit expires."""
         if (
             dependency_key in self._template_rate_limit_timers
-            or not self.monitoring_enabled
-            or self._unloading
-            or self._runtime_phase is not RuntimePhase.RUNNING
-            or self.hass.state is not CoreState.running
+            or not self._monitoring_live
         ):
             return
 
         @callback
         def timer_due(_now: datetime) -> None:
-            self._template_rate_limit_timers.pop(dependency_key, None)
-            if (
-                dependency_key in self._template_dynamic_infos
-                and self.monitoring_enabled
-                and not self._unloading
-                and self._runtime_phase is RuntimePhase.RUNNING
-                and self.hass.state is CoreState.running
-            ):
+            if self._template_rate_limit_timers.get(dependency_key) is not cancel:
+                return
+            self._template_rate_limit_timers.pop(dependency_key)
+            if dependency_key in self._template_dynamic_infos and self._monitoring_live:
                 self._queue_entity_evaluations(
                     (dependency_key[2],), collect_occurrences=True
                 )
 
-        self._template_rate_limit_timers[dependency_key] = (
-            async_track_point_in_utc_time(self.hass, timer_due, when)
-        )
+        cancel = async_track_point_in_utc_time(self.hass, timer_due, when)
+        self._template_rate_limit_timers[dependency_key] = cancel
 
     def _dynamic_dependency_matches(
         self,
@@ -524,6 +557,11 @@ class _TemplatesMixin:
             return None, ", ".join(sorted(own_entities))
         return rendered or None, None
 
+    def _freeze_rule_message(self, rule_id: str | None, entity_id: str) -> None:
+        """Keep tracking the rendered message only for live updates."""
+        if rule_id and rule_id not in self._live_message_rule_ids:
+            self._clear_rule_message_dependencies(rule_id, entity_id)
+
     def _clear_rule_message_dependencies(self, rule_id: str, entity_id: str) -> None:
         """Drop one resolved, frozen or invalid message's tracked dependencies."""
         self._rule_message_render_info.pop((rule_id, entity_id), None)
@@ -608,7 +646,8 @@ class _TemplatesMixin:
         if rule.source in (*TRANSITION_SOURCES, *HISTORY_SOURCES):
             changed = record.details.message != rendered_message
             record.details.message = rendered_message
-            self._public_snapshot_dirty |= changed
+            if changed:
+                self._invalidate_public_snapshot()
             return changed
         condition = self._rule_condition(rule, state)
         condition_key = (
@@ -631,12 +670,9 @@ class _TemplatesMixin:
         record.details.condition = condition
         record.details.condition_key = condition_key
         record.details.condition_params = condition_params
-        self._public_snapshot_dirty |= changed
+        if changed:
+            self._invalidate_public_snapshot()
         return changed
-
-    def _refresh_config_caches(self) -> None:
-        """Cache exclusion membership used for every state change."""
-        self._excluded_labels = frozenset(self.config.get("excluded_labels", ()))
 
     def _enrich_rule_metadata(self) -> bool:
         """Add V1.5.5 rule identity fields to persisted runtime records."""

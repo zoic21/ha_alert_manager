@@ -20,6 +20,21 @@ from custom_components.alert_manager.runtime_phase import RuntimePhase
 PACK = flapping.PACK
 
 
+@pytest.mark.parametrize(
+    "last",
+    [None, 42, "not a timestamp", "2026-01-02T03:04:05", "9999-12-31T23:59:59Z"],
+)
+def test_invalid_persisted_evidence_cannot_move_a_quiet_deadline(last):
+    assert flapping.recovery_deadline({"last_occurrence": last}, 60) is None
+
+
+def test_recovery_uses_the_original_occurrence_instant():
+    params = {"last_occurrence": "2026-07-14T01:02:03+02:00"}
+    assert flapping.recovery_deadline(params, 120) == datetime(
+        2026, 7, 13, 23, 4, 3, tzinfo=UTC
+    )
+
+
 def run(coroutine):
     return asyncio.run(coroutine)
 

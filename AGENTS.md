@@ -43,13 +43,14 @@ Paths in this table are relative to `custom_components/alert_manager/`.
 | Area | Responsibility |
 | --- | --- |
 | `__init__.py`, `config_flow.py` | Single-entry integration setup, platform/service/WebSocket registration, panel registration, and unload delegation. |
-| `manager.py` | `AlertManager` composition root: owns configuration, records, indexes, locks, listeners, stores, and notification components; coordinates setup and shutdown. |
-| `manager_api.py` | Public queries, rule testing, YAML entry points, acknowledgement and reevaluation actions, and serialized configuration/runtime mutations with rollback. |
-| `manager_runtime.py` | Startup reconciliation, event and registry routing, coalesced entity evaluation, variation/inactivity tracking, automatic pack selection, candidate construction, and occurrence-batch dispatch. |
-| `manager_transitions.py` | Indexed custom state/attribute edges, unpersisted hold observations and confirmed repetitions; reuses alert records and lifecycle timers for automatic expiration. |
-| `manager_state.py` | Alert transitions, acknowledgement/expiry timers, pending visibility, persistence scheduling, history archiving, notification delivery facts, lifecycle events, and public snapshots. |
-| `manager_templates.py` | Jinja conditions/messages and dependency tracking, rule/configuration indexes and metadata, and source validation preventing self-monitoring. |
-| `manager_recovery.py` | Invalid-configuration recovery mode, backup scheduling/listing/downloads, and explicit restoration through the manager's import path. |
+| `manager.py` | `AlertManager` wires the components, owns the shared configuration and mutation lock, and coordinates setup, runtime admission and shutdown. |
+| `manager_api.py` | Public commands, rule testing, YAML import/export and serialized mutations. It coordinates rollback using snapshots supplied by each state owner. |
+| `manager_analysis.py` | `HistoryAnalysis` owns Recorder deadlines, read serialization and stale-result checks. Measurements live only for the current batch or manual recheck. |
+| `manager_runtime.py` | Startup reconciliation, event queues, registry routing, evaluation intervals, variation and inactivity tracking, automatic pack selection and occurrence dispatch. |
+| `manager_transitions.py` | Transition observations, confirmed edges, sequence progress and timers. Rollback restores progress before rebuilding the rule index and rearming surviving sequences. |
+| `manager_state.py` | Records, persistence, history retention and archiving, notification delivery facts, lifecycle events, alert timers and public snapshots. |
+| `manager_templates.py` | Rule indexes, source validation and Jinja dependency tracking, including deferred renders and their original deadlines after rollback. |
+| `manager_recovery.py` | `ConfigRecovery` owns the invalid-configuration guard, recovery notification and backup schedule. Restoration uses the same transaction as a full YAML import. |
 | `runtime_phase.py` | Explicit startup, grace, reconciliation, running, and stopping phases that gate runtime evaluation and mutations. |
 | `transactions.py` | Cancellation-safe admitted operations, startup reconciliation snapshots, and deterministic identity/collision handling during entity renames. |
 | `models.py` | Rule, alert and history models; pure comparison and lifecycle helpers; serialization of model data. |

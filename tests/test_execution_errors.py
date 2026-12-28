@@ -21,7 +21,7 @@ from custom_components.alert_manager.const import (
     HISTORY_STORAGE_KEY,
 )
 from custom_components.alert_manager.manager import AlertManager
-from custom_components.alert_manager.models import AlertHistoryEntry
+from custom_components.alert_manager.models import AlertDetails, AlertHistoryEntry
 from custom_components.alert_manager.notification_runtime import (
     _NotificationItem,
     _RuntimeEntry,
@@ -34,6 +34,25 @@ from custom_components.alert_manager.websocket import (
 )
 
 _NO_ERROR = object()
+
+
+def test_shared_load_error_keeps_its_label_without_mutating_the_record(hass, entry):
+    manager = AlertManager(hass, entry)
+    details = AlertDetails(
+        id="execution_errors:script.test",
+        type="execution_errors",
+        entity_id="script.test",
+        name="Test",
+        value="Private detail",
+        condition="Private detail",
+        condition_key=execution_errors.LOAD_ERROR,
+        condition_params={"error": "Private detail", "resolution_reason": "disabled"},
+    )
+    shared = manager._shared_details(details)
+    assert shared.condition_key == execution_errors.LOAD_ERROR
+    assert shared.condition_params == {"resolution_reason": "disabled"}
+    assert "Private detail" not in str(shared)
+    assert details.condition_params["error"] == details.value == "Private detail"
 
 
 class _Trace:

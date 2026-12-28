@@ -89,6 +89,12 @@ PACK = AutomaticPack(
             PackConfigField(field, "number", field, seconds, 0, MAX_DELAY, 1, "s")
             for field, seconds in _FAILURES.values()
         ),
-        PackConfigField("excluded_entries", "config_entries", "excluded_entries", []),
+        PackConfigField(
+            "excluded_entries",
+            "config_entries",
+            "excluded_entries",
+            [],
+            options_provider=entry_options,
+        ),
     ),
 )

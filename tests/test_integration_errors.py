@@ -191,3 +191,26 @@ def test_restore_and_administrative_removal(hass, entry, config_entry):
         assert not any(name == EVENT_ALERT_RESOLVED for name, _ in hass.bus.fired)
 
     asyncio.run(scenario())
+
+
+def test_pack_editor_refreshes_entry_choices_without_mutating_the_schema(
+    hass, entry, config_entry
+):
+    """Offer live, eligible entries each time the administrator opens the editor."""
+    manager = AlertManager(hass, entry)
+
+    def options():
+        pack = next(p for p in manager.get_packs() if p["id"] == "integration_errors")
+        field = next(f for f in pack["config_fields"] if f["id"] == "excluded_entries")
+        return field["options"]
+
+    config_entry(hass, "ignored", source="ignore")
+    config_entry(hass, "disabled", disabled_by="user")
+    config_entry(hass, "alert_manager")
+    assert options() == []
+    target = config_entry(hass, "mqtt")
+    previous = options()
+    assert [item["value"] for item in previous] == [target.entry_id]
+    target.disabled_by = "user"
+    assert options() == []
+    assert len(previous) == 1

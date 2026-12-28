@@ -33,6 +33,13 @@ class DeviceThreshold:
         self._membership: dict[str, str] = {}
         self._devices: dict[str, _Device] = {}
 
+    @classmethod
+    def from_settings(cls, settings: dict[str, Any]) -> DeviceThreshold | None:
+        """Allocate an index only while device-level filtering is active."""
+        if settings["enabled"] and settings["device_threshold"]:
+            return cls(settings["device_threshold"])
+        return None
+
     def allows(self, entity_id: str) -> bool:
         """Entities without a device keep their individual trigger."""
         device_id = self._membership.get(entity_id)

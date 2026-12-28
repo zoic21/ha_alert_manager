@@ -6,12 +6,22 @@ import asyncio
 from collections.abc import Awaitable, Iterable
 from copy import deepcopy
 from dataclasses import dataclass, field
-from datetime import UTC
+from datetime import UTC, datetime
 from typing import Any
 
 from homeassistant.util.async_ import create_eager_task
 
 from .models import AlertRecord, AlertStatus
+
+
+@dataclass(slots=True)
+class RuleRuntimeSnapshot:
+    """Evaluation state to roll back without retaining live callbacks."""
+
+    baselines: dict[str, float]
+    baselines_dirty: bool
+    next_evaluation: dict[str, datetime]
+    rechecks: set[str]
 
 
 async def async_finish_non_interruptible(operation: Awaitable[Any]) -> Any:

@@ -6,7 +6,7 @@ import asyncio
 import logging
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from time import perf_counter_ns
 from typing import TYPE_CHECKING, Any
 
@@ -53,25 +53,25 @@ from .packs import (
     OCCURRENCE_PACKS,
     PACKS,
     PACKS_BY_ID,
+    AutomaticPack,
     PackNeutral,
     PackOccurrence,
     PackRecheck,
     backups,
     battery,
+    execution_errors,
+    flapping,
     integration_errors,
     state_packs,
     system_health,
 )
-from .packs.base import AutomaticPack
-from .packs.execution_errors import LOAD_ERROR
-from .packs.execution_errors import PACK_ID as EXECUTION_ERRORS_PACK_ID
-from .packs.flapping import _settings as flapping_settings
 from .packs.unavailable import DeviceThreshold
 from .registry_metadata import device_area_id, device_parent_id, entity_display_name
 from .rule_evaluation import RuleEvaluation, evaluate_rule, rule_current_value
 from .runtime_phase import RuntimePhase
 from .storage import StorageWriteError
 from .transactions import (
+    RuleRuntimeSnapshot,
     StartupReconciliationTransaction,
     async_finish_non_interruptible,
     select_alert_collision,
@@ -188,8 +188,7 @@ class _RuntimeMixin:
                 name=f"{DOMAIN} startup reconciliation",
                 eager_start=False,
             )
-            if self._last_public_snapshot is not None:
-                self._publish_if_changed()
+            self._refresh_startup_status()
 
         self._startup_reconciliation_deadline = calculate_due_at(
             dt_util.now(), STARTUP_RECONCILIATION_DELAY_SECONDS
@@ -199,8 +198,7 @@ class _RuntimeMixin:
             timer_due,
             self._startup_reconciliation_deadline,
         )
-        if self._last_public_snapshot is not None:
-            self._publish_if_changed()
+        self._refresh_startup_status()
 
     def _cancel_startup_reconciliation(self) -> None:
         """Cancel the one-shot post-start reconciliation timer."""
@@ -375,10 +373,7 @@ class _RuntimeMixin:
         self._startup_reconciliation_transaction = None
         self._runtime_phase = RuntimePhase.RUNNING
         self._reschedule_record_timers()
-        if (
-            self._runtime_phase is not RuntimePhase.RUNNING
-            or self.hass.state is not CoreState.running
-        ):
+        if not self._runtime_running or self.hass.state is not CoreState.running:
             return None
         self._refresh_pending_persistence_timer()
         attempt.committed = True
@@ -394,7 +389,7 @@ class _RuntimeMixin:
         self._commit_reconciliation_lifecycle(previous_records)
         self._publish_if_changed(force=True)
         self._schedule_deferred_runtime_work()
-        self._reset_analysis_schedule()
+        self._analysis.reset()
         # Restored reminders must use the committed records, even when no
         # registry event was received during startup.
         await self._async_refresh_notification_runtime()
@@ -503,11 +498,8 @@ class _RuntimeMixin:
             for record in self.records.values()
             if record.status is AlertStatus.ACTIVE and record.expires_at is not None
         )
-        if self._template_time_dependencies:
-            observed_utc = observed_at.astimezone(UTC)
-            boundaries.append(
-                observed_utc.replace(second=0, microsecond=0) + timedelta(minutes=1)
-            )
+        if next_tick := self._next_template_tick(observed_at):
+            boundaries.append(next_tick)
         return min(boundaries) if boundaries else None
 
     @staticmethod
@@ -518,10 +510,7 @@ class _RuntimeMixin:
     @callback
     def _schedule_deferred_runtime_work(self) -> None:
         """Resume side work that arrived during the committed Store write."""
-        if (
-            self._runtime_phase is not RuntimePhase.RUNNING
-            or self.hass.state is not CoreState.running
-        ):
+        if not self._runtime_running or self.hass.state is not CoreState.running:
             return
         if (
             self._queued_evaluation_entities
@@ -559,19 +548,11 @@ class _RuntimeMixin:
                         **(previous.details.condition_params or {}),
                         "resolution_reason": "automatic",
                     }
-                enabled = self._record_monitoring_enabled(previous)
-                if not enabled:
-                    previous.details.condition_params = {
-                        **(previous.details.condition_params or {}),
-                        "resolution_reason": "monitoring_disabled",
-                    }
-                self._pending_history.append(
-                    self._resolved_history_entry(previous, now)
+                self._record_resolution(
+                    previous,
+                    now,
+                    monitoring_enabled=self._record_monitoring_enabled(previous),
                 )
-                if enabled:
-                    self._fire_resolved(previous, now)
-                else:
-                    self._administratively_removed.add(alert_id)
             elif (
                 previous.status is AlertStatus.PENDING
                 and current.status is AlertStatus.ACTIVE
@@ -629,7 +610,7 @@ class _RuntimeMixin:
             self.notification_runtime.begin_shutdown()
             return
         self._runtime_phase = RuntimePhase.STOPPING
-        self._reset_analysis_schedule()
+        self._analysis.reset()
         self.notification_runtime.begin_shutdown()
         if self._periodic_check_unsubscribe is not None:
             self._periodic_check_unsubscribe()
@@ -641,7 +622,7 @@ class _RuntimeMixin:
         self._cancel_template_dependency_timers()
         self._cancel_pending_persistence_timer()
         self._cancel_live_message_flush()
-        self._cancel_config_backup_schedule()
+        self._recovery.cancel()
         if self._coherence_schedule_unsubscribe is not None:
             self._coherence_schedule_unsubscribe()
             self._coherence_schedule_unsubscribe = None
@@ -670,25 +651,10 @@ class _RuntimeMixin:
             entity_id, event.data.get("old_state"), event.data.get("new_state")
         )
 
-        affected_entities = {
-            dependency_key[2]
-            for dependency_key in self._template_dependents.get(entity_id, ())
-        }
         lifecycle = (
             event.data.get("old_state") is None or event.data.get("new_state") is None
         ) and ("old_state" in event.data or "new_state" in event.data)
-        if self._template_domain_dependents:
-            for domain in (None, entity_id.partition(".")[0]):
-                for key in self._template_domain_dependents.get(
-                    (lifecycle, domain), ()
-                ):
-                    if self._dynamic_dependency_matches(
-                        key,
-                        self._template_dynamic_infos[key],
-                        entity_id,
-                        lifecycle=lifecycle,
-                    ):
-                        affected_entities.add(key[2])
+        affected_entities = self._template_targets(entity_id, lifecycle=lifecycle)
         if (
             entity_id.startswith(
                 ("sensor.", "binary_sensor.", "vacuum.", "lawn_mower.")
@@ -724,7 +690,7 @@ class _RuntimeMixin:
 
     def _observe_pending_values(self, entity_id: str, state: State | None) -> None:
         """Remember broken comparisons even if the batch ends on a matching value."""
-        if self._runtime_phase is not RuntimePhase.RUNNING:
+        if not self._runtime_running:
             return
         if entity_id.startswith(("sensor.", "binary_sensor.")):
             key = f"{CATEGORY_BATTERY}:{entity_id}"
@@ -809,6 +775,30 @@ class _RuntimeMixin:
             self._queued_public_refresh = True
         return has_rule_or_record or (relevant and eligible is True)
 
+    def _queue_expiration(self, record: AlertRecord) -> None:
+        """Process expiry after same-batch transitions have been evaluated."""
+        self._queued_expired_alert_ids.add(record.details.id)
+        self._queue_entity_evaluations(
+            (record.details.entity_id,)
+            if record.details.source in TRANSITION_SOURCES
+            else ()
+        )
+
+    def _take_expired_alerts(self, alert_ids: Iterable[str] | None) -> set[str]:
+        """Drain all expirations, or only those covered by a targeted scan."""
+        if alert_ids is None:
+            selected_ids = set(self._queued_expired_alert_ids)
+            self._queued_expired_alert_ids.clear()
+        else:
+            selected_ids = set(alert_ids)
+            self._queued_expired_alert_ids.difference_update(selected_ids)
+        return selected_ids
+
+    def _queue_public_refresh(self) -> None:
+        """Refresh visible progress with the next batch of entity evaluations."""
+        self._invalidate_public_snapshot()
+        self._queued_public_refresh = True
+
     @callback
     def _queue_entity_evaluations(
         self,
@@ -818,12 +808,7 @@ class _RuntimeMixin:
         rule_recheck: str | None = None,
     ) -> None:
         """Coalesce state bursts into one evaluation task and one Store write."""
-        if (
-            self._unloading
-            or not self.monitoring_enabled
-            or not self._runtime_phase.can_evaluate
-            or self.hass.state is not CoreState.running
-        ):
+        if not self._evaluation_allowed:
             return
         for entity_id in entity_ids:
             if not entity_id or not self._is_allowed_rule_source(entity_id):
@@ -853,11 +838,7 @@ class _RuntimeMixin:
     @callback
     def _schedule_evaluation_flush(self) -> None:
         """Schedule exactly one worker for the current state-change burst."""
-        if (
-            self._evaluation_flush_scheduled
-            or self._unloading
-            or self._runtime_phase is not RuntimePhase.RUNNING
-        ):
+        if self._evaluation_flush_scheduled or not self._runtime_running:
             return
         self._evaluation_flush_scheduled = True
         self.entry.async_create_task(
@@ -875,26 +856,39 @@ class _RuntimeMixin:
         finally:
             self._evaluation_flush_scheduled = False
             if (
-                (
-                    self._queued_evaluation_entities
-                    or self._queued_public_refresh
-                    or self._queued_expired_alert_ids
-                )
-                and not self._unloading
-                and self.monitoring_enabled
-                and self._runtime_phase is RuntimePhase.RUNNING
-                and self.hass.state is CoreState.running
-            ):
+                self._queued_evaluation_entities
+                or self._queued_public_refresh
+                or self._queued_expired_alert_ids
+            ) and self._monitoring_live:
                 self._schedule_evaluation_flush()
 
-    async def _async_process_queued_evaluations(self) -> None:
+    async def _async_apply_history_batch(
+        self, batch: list[tuple[str, str, dict[str, Any]]]
+    ) -> None:
+        """Merge scheduled measurements into the batch under the mutation lock."""
+        samples = {}
+        for entity_id, key, observation in batch:
+            samples[key] = observation
+            self._queue_entity_evaluations(
+                (entity_id,), collect_occurrences=True, rule_recheck=key
+            )
+        await self._async_process_queued_evaluations(samples)
+
+    async def _async_apply_history_single(
+        self, entity_id: str, key: str, sample: dict[str, Any]
+    ) -> None:
+        """Apply a manual recheck without draining queued state events."""
+        await async_finish_non_interruptible(
+            self.async_evaluate_entity(
+                entity_id, _rule_rechecks={key}, _history_samples={key: sample}
+            )
+        )
+
+    async def _async_process_queued_evaluations(
+        self, history_samples: dict[str, dict[str, Any]] | None = None
+    ) -> None:
         """Apply one queued batch while holding the mutation lock."""
-        if (
-            self._unloading
-            or not self.monitoring_enabled
-            or self._runtime_phase is not RuntimePhase.RUNNING
-            or self.hass.state is not CoreState.running
-        ):
+        if not self._monitoring_live:
             self._clear_queued_evaluations()
             return
         entity_ids = sorted(self._queued_evaluation_entities)
@@ -922,6 +916,7 @@ class _RuntimeMixin:
                     entity_id,
                     _new_occurrences=new_occurrences,
                     _rule_rechecks=rechecks.get(entity_id),
+                    _history_samples=history_samples,
                     save=False,
                     publish=False,
                 )
@@ -930,8 +925,7 @@ class _RuntimeMixin:
             if index % _EVALUATION_BATCH_SIZE == 0:
                 await asyncio.sleep(0)
                 if (
-                    self._unloading
-                    or self._runtime_phase is not RuntimePhase.RUNNING
+                    not self._runtime_running
                     or self.hass.state is not CoreState.running
                 ):
                     return
@@ -968,10 +962,10 @@ class _RuntimeMixin:
     @callback
     def _registry_changed(self, event: Event) -> None:
         """Coalesce registry changes and preserve references across entity renames."""
-        if self._unloading or self._runtime_phase is RuntimePhase.STOPPING:
+        if self._stopping:
             return
         # Effective labels also come from registries, outside stored details.
-        self._public_snapshot_dirty = True
+        self._invalidate_public_snapshot()
         self.notification_runtime.registry_changed()
         old_entity_id = event.data.get("old_entity_id")
         new_entity_id = event.data.get("entity_id")
@@ -998,7 +992,7 @@ class _RuntimeMixin:
         if (
             not is_rename
             and isinstance(new_entity_id, str)
-            and self._runtime_phase is RuntimePhase.RUNNING
+            and self._runtime_running
             and not self._has_nonstatic_templates
         ):
             targets = {new_entity_id}
@@ -1029,7 +1023,7 @@ class _RuntimeMixin:
         """Schedule the registry worker once the runtime is authoritative."""
         if (
             not self._registry_evaluation_dirty
-            or self._runtime_phase is not RuntimePhase.RUNNING
+            or not self._runtime_running
             or self.hass.state is not CoreState.running
             or self._unloading
         ):
@@ -1229,22 +1223,13 @@ class _RuntimeMixin:
 
     def _rename_flapping_sources(self, old_entity_id: str, new_entity_id: str) -> bool:
         """Move indexed source evidence without combining different entity windows."""
-        data = self._pack_runtime.get(CATEGORY_FLAPPING, {})
-        source_ids = (
-            *(f"{pack.id}:{old_entity_id}" for pack in PACKS),
-            *(
-                f"rule:{rule.id}:{old_entity_id}"
-                for rule in self._rules_by_entity.get(old_entity_id, ())
-            ),
+        return flapping.rename_sources(
+            self._pack_runtime.get(CATEGORY_FLAPPING, {}),
+            old_entity_id,
+            new_entity_id,
+            PACKS_BY_ID,
+            (rule.id for rule in self._rules_by_entity.get(old_entity_id, ())),
         )
-        changed = False
-        for source_id in source_ids:
-            if source_id not in data:
-                continue
-            target_id = f"{source_id[: -len(old_entity_id)]}{new_entity_id}"
-            data.setdefault(target_id, data.pop(source_id))
-            changed = True
-        return changed
 
     async def _async_flush_registry_evaluation(self) -> None:
         """Apply renames and run one durable scan for each registry burst."""
@@ -1253,8 +1238,7 @@ class _RuntimeMixin:
             try:
                 while (
                     self._registry_evaluation_dirty
-                    and not self._unloading
-                    and self._runtime_phase is RuntimePhase.RUNNING
+                    and self._runtime_running
                     and self.hass.state is CoreState.running
                 ):
                     targets = self._registry_evaluation_entities
@@ -1281,14 +1265,11 @@ class _RuntimeMixin:
                                     await asyncio.sleep(0)
                     if renamed or evaluated:
                         await self._async_save_state()
-                    if (
-                        self.monitoring_enabled
-                        and self._runtime_phase is RuntimePhase.RUNNING
-                    ):
+                    if self.monitoring_enabled and self._runtime_running:
                         self._publish_if_changed()
                 if (
                     processed_registry_change
-                    and self._runtime_phase is RuntimePhase.RUNNING
+                    and self._runtime_running
                     and self.hass.state is CoreState.running
                 ):
                     await self._async_refresh_notification_runtime()
@@ -1296,8 +1277,7 @@ class _RuntimeMixin:
                 self._registry_evaluation_scheduled = False
                 if (
                     self._registry_evaluation_dirty
-                    and not self._unloading
-                    and self._runtime_phase is RuntimePhase.RUNNING
+                    and self._runtime_running
                     and self.hass.state is CoreState.running
                 ):
                     self._schedule_registry_evaluation()
@@ -1314,7 +1294,7 @@ class _RuntimeMixin:
         pack_id = (
             source.partition(":")[0]
             if source.startswith(VIRTUAL_PREFIXES)
-            else EXECUTION_ERRORS_PACK_ID
+            else execution_errors.PACK_ID
         )
         return self.config["automatic"][pack_id]["enabled"]
 
@@ -1335,11 +1315,11 @@ class _RuntimeMixin:
             ):
                 self._interrupted_pending.add(source)
         elif not source.startswith(VIRTUAL_PREFIXES):
-            key = f"{EXECUTION_ERRORS_PACK_ID}:{source}"
+            key = f"{execution_errors.PACK_ID}:{source}"
             if (
                 (record := self.records.get(key))
                 and record.status is AlertStatus.PENDING
-                and record.details.condition_key == LOAD_ERROR
+                and record.details.condition_key == execution_errors.LOAD_ERROR
                 and not self._health.issue(source)
             ):
                 self._interrupted_pending.add(key)
@@ -1389,13 +1369,10 @@ class _RuntimeMixin:
     @callback
     def _schedule_pack_availability_refresh(self) -> None:
         """Coalesce repeated config-entry state transitions."""
-        if self._unloading or self._runtime_phase is RuntimePhase.STOPPING:
+        if self._stopping:
             return
         self._pack_refresh_dirty = True
-        if (
-            self._runtime_phase is not RuntimePhase.RUNNING
-            or self.hass.state is not CoreState.running
-        ):
+        if not self._runtime_running or self.hass.state is not CoreState.running:
             return
         if self._pack_refresh_scheduled:
             return
@@ -1411,8 +1388,7 @@ class _RuntimeMixin:
         try:
             while (
                 self._pack_refresh_dirty
-                and not self._unloading
-                and self._runtime_phase is RuntimePhase.RUNNING
+                and self._runtime_running
                 and self.hass.state is CoreState.running
             ):
                 self._pack_refresh_dirty = False
@@ -1421,8 +1397,7 @@ class _RuntimeMixin:
             self._pack_refresh_scheduled = False
             if (
                 self._pack_refresh_dirty
-                and not self._unloading
-                and self._runtime_phase is RuntimePhase.RUNNING
+                and self._runtime_running
                 and self.hass.state is CoreState.running
             ):
                 self._schedule_pack_availability_refresh()
@@ -1430,11 +1405,7 @@ class _RuntimeMixin:
     async def async_refresh_pack_availability(self) -> bool:
         """Apply a changed availability snapshot and clean affected records."""
         async with self._config_mutation_lock:
-            if (
-                self._unloading
-                or self._runtime_phase is not RuntimePhase.RUNNING
-                or self.hass.state is not CoreState.running
-            ):
+            if not self._runtime_running or self.hass.state is not CoreState.running:
                 return False
             if not self._replace_pack_availability_snapshot():
                 return False
@@ -1479,13 +1450,7 @@ class _RuntimeMixin:
         return self._pack_availability.get(pack_id, False)
 
     def _periodic_check_ready(self) -> bool:
-        return (
-            not self._unloading
-            and not self.recovery_active
-            and self.monitoring_enabled
-            and self._runtime_phase is RuntimePhase.RUNNING
-            and self.hass.state is CoreState.running
-        )
+        return self._monitoring_live and not self.recovery_active
 
     def _entity_lifecycle_snapshot(self, entity_id: str) -> dict[str, tuple]:
         """Compare episodes without counting message/metadata refreshes as repairs."""
@@ -1556,11 +1521,8 @@ class _RuntimeMixin:
                             ),
                         )
                         for record in records:
-                            if (
-                                record.details.id in self.records
-                                and record.details.id not in self._timers
-                            ):
-                                self._schedule_timer(record)
+                            if record.details.id in self.records:
+                                self._ensure_record_timer(record)
                         if changed or before != self._entity_lifecycle_snapshot(
                             entity_id
                         ):
@@ -1589,12 +1551,7 @@ class _RuntimeMixin:
         archive_resolutions: bool = True,
     ) -> bool:
         """Evaluate all current and persisted relevant entities."""
-        if (
-            self._unloading
-            or not self.monitoring_enabled
-            or not self._runtime_phase.can_evaluate
-            or self.hass.state is not CoreState.running
-        ):
+        if not self._evaluation_allowed:
             return False
         self._reset_tracking()
         for index, state in enumerate(self.hass.states.async_all(), 1):
@@ -1630,16 +1587,58 @@ class _RuntimeMixin:
                 if self._unloading or not self._runtime_phase.can_evaluate:
                     return persisted_changed
         for record in self.records.values():
-            if record.details.id not in self._timers and (
-                record.expires_at is not None or record.acknowledged_until is not None
-            ):
-                self._schedule_timer(record)
+            if record.expires_at is not None or record.acknowledged_until is not None:
+                self._ensure_record_timer(record)
         immediate_save_required = self._immediate_state_save_required
         if save and immediate_save_required:
             await self._async_save_state()
         if publish and (not persisted_changed or immediate_save_required):
             self._publish_if_changed()
         return persisted_changed
+
+    def _apply_analysis_candidates(
+        self,
+        entity_id: str,
+        state: State | None,
+        existing_ids: set[str],
+        candidates: dict[str, tuple[AlertDetails, int]],
+        samples: dict[str, dict[str, Any]] | None,
+    ) -> None:
+        """Only a successful new measurement may resolve a historical alert."""
+        for rule in self._rules_by_entity.get(entity_id, ()):
+            if rule.source not in HISTORY_SOURCES:
+                continue
+            key = f"rule:{rule.id}:{entity_id}"
+            sample = samples.get(key) if samples else None
+            if sample is None or state is None or not self._is_base_eligible(entity_id):
+                existing_ids.discard(key)
+            elif sample["match"]:
+                candidates[key] = (self._analysis_details(rule, state, sample), 0)
+
+    def _analysis_details(
+        self, rule: Rule, state: State, sample: dict[str, Any]
+    ) -> AlertDetails:
+        key, params = self._analysis.condition(rule, state, sample)
+        value = sample["value"]
+        text = self._localized_pack_condition(key, params)
+        details = self._details(
+            state,
+            f"rule:{rule.id}:{state.entity_id}",
+            "rule",
+            text,
+            value=value,
+            condition_key=key,
+            condition_params=params,
+            rule_id=rule.id,
+            rule_name=rule.name,
+            labels=rule.label_ids,
+            message=self._render_rule_message(rule, state, value),
+            source=rule.source,
+            operator=rule.operator if rule.has_comparison else None,
+            comparison_value=rule.value if rule.has_comparison else None,
+        )
+        details.unit = params["unit"] or None
+        return details
 
     async def async_evaluate_entity(
         self,
@@ -1651,15 +1650,11 @@ class _RuntimeMixin:
         archive_resolutions: bool = True,
         _new_occurrences: list[PackOccurrence] | None = None,
         _rule_rechecks: set[str] | None = None,
+        _history_samples: dict[str, dict[str, Any]] | None = None,
         reconciliation: bool = False,
     ) -> bool:
         """Evaluate every automatic category and rule for one entity."""
-        if (
-            self._unloading
-            or not self.monitoring_enabled
-            or not self._runtime_phase.can_evaluate
-            or self.hass.state is not CoreState.running
-        ):
+        if not self._evaluation_allowed:
             return False
         restored_injected = self._inject_restored_entity_for_reconciliation(entity_id)
         now = dt_util.now()
@@ -1722,8 +1717,10 @@ class _RuntimeMixin:
             load_key = self._apply_load_error(entity_id, state, candidates)
             if load_key:
                 indeterminate_candidate_ids.discard(load_key)
-        if existing_ids or self._analysis_ready:
-            self._apply_analysis_candidates(entity_id, state, existing_ids, candidates)
+        if existing_ids or _history_samples:
+            self._apply_analysis_candidates(
+                entity_id, state, existing_ids, candidates, _history_samples
+            )
         coherence_preserved = self._add_coherence_candidate(entity_id, candidates)
         preserved_ids = self._preserved_record_ids_for_observation(
             entity_id,
@@ -1768,7 +1765,10 @@ class _RuntimeMixin:
                 self._set_record(record)
                 persisted_changed = True
                 immediate_changed = True
-                if collect_occurrences and details.condition_key != LOAD_ERROR:
+                if (
+                    collect_occurrences
+                    and details.condition_key != execution_errors.LOAD_ERROR
+                ):
                     _new_occurrences.append(
                         PackOccurrence(
                             source=details,
@@ -1826,11 +1826,11 @@ class _RuntimeMixin:
             self._cancel_timer(alert_id)
             if emit_events:
                 self._fire_started(record)
-        elif alert_id not in self._timers and (
+        elif (
             record.status is AlertStatus.PENDING
             or record.acknowledged_until is not None
         ):
-            self._schedule_timer(record)
+            self._ensure_record_timer(record)
 
     def _update_existing_record(
         self, record: AlertRecord, details: AlertDetails, delay: int, now: datetime
@@ -1848,7 +1848,7 @@ class _RuntimeMixin:
         if record.details != details:
             live_message_only = self._is_live_message_only_change(record, details)
             record.details = details
-            self._public_snapshot_dirty = True
+            self._invalidate_public_snapshot()
             persisted_changed = True
             if live_message_only:
                 self._schedule_live_message_flush()
@@ -1860,7 +1860,7 @@ class _RuntimeMixin:
         ):
             pending_was_visible = self._pending_is_visible(record, now)
             record.delay = delay
-            self._public_snapshot_dirty = True
+            self._invalidate_public_snapshot()
             record.due_at = calculate_due_at(
                 record.detected_at, delay + record.paused_seconds
             )
@@ -1914,28 +1914,21 @@ class _RuntimeMixin:
                 "coherence_alert_enabled"
             ):
                 continue
-            administrative = not self._record_monitoring_enabled(record)
-            if administrative:
-                record.details.condition_params = {
-                    **(record.details.condition_params or {}),
-                    "resolution_reason": "monitoring_disabled",
-                }
-                self._administratively_removed.add(alert_id)
-            if record.status is AlertStatus.ACTIVE:
-                if archive_resolutions:
-                    self._pending_history.append(
-                        self._resolved_history_entry(record, now)
-                    )
-                if emit_events and not administrative:
-                    self._fire_resolved(record, now)
+            self._record_resolution(
+                record,
+                now,
+                monitoring_enabled=self._record_monitoring_enabled(record),
+                archive=archive_resolutions,
+                emit_events=emit_events,
+            )
         return changed
 
     def _load_error_monitored(self, entity_id: str) -> bool:
         """Core marks invalid automations and scripts unavailable as well."""
         return (
             self._health.has_issue(entity_id)
-            and entity_id.startswith(("automation.", "script."))
-            and self._pack_settings(EXECUTION_ERRORS_PACK_ID, entity_id)["enabled"]
+            and execution_errors.supports_entity(entity_id)
+            and self._pack_settings(execution_errors.PACK_ID, entity_id)["enabled"]
             and self._is_eligible_automatic_source(entity_id)
         )
 
@@ -1946,45 +1939,51 @@ class _RuntimeMixin:
         candidates: dict[str, tuple[AlertDetails, int]],
     ) -> str | None:
         """An explicit validation issue takes precedence over past executions."""
-        key = f"{EXECUTION_ERRORS_PACK_ID}:{entity_id}"
+        key = f"{execution_errors.PACK_ID}:{entity_id}"
         issue = None
         if self._load_error_monitored(entity_id):
             candidates.pop(f"{CATEGORY_UNAVAILABLE}:{entity_id}", None)
             issue = self._health.issue(entity_id)
         if issue is None:
             previous = self.records.get(key)
-            if not previous or previous.details.condition_key != LOAD_ERROR:
+            if (
+                not previous
+                or previous.details.condition_key != execution_errors.LOAD_ERROR
+            ):
                 return None
             # A neutral trace observation may have copied the old load error.
-            if key in candidates and candidates[key][0].condition_key == LOAD_ERROR:
+            if (
+                key in candidates
+                and candidates[key][0].condition_key == execution_errors.LOAD_ERROR
+            ):
                 del candidates[key]
             return key
-        config = self._pack_settings(EXECUTION_ERRORS_PACK_ID, entity_id)
-        self._cancel_pack_recheck(EXECUTION_ERRORS_PACK_ID, entity_id)
+        config = self._pack_settings(execution_errors.PACK_ID, entity_id)
+        self._cancel_pack_recheck(execution_errors.PACK_ID, entity_id)
         # Discard incomplete runs from before the failed reload.
-        if reset := PACKS_BY_ID[EXECUTION_ERRORS_PACK_ID].reset_entity_handler:
+        if reset := PACKS_BY_ID[execution_errors.PACK_ID].reset_entity_handler:
             reset(self.hass, entity_id)
-        message = self._localized_pack_condition(LOAD_ERROR, {})
+        message = self._localized_pack_condition(execution_errors.LOAD_ERROR, {})
         if state is not None:
             details = self._details(
                 state,
                 key,
-                EXECUTION_ERRORS_PACK_ID,
+                execution_errors.PACK_ID,
                 message,
                 value=message,
-                condition_key=LOAD_ERROR,
+                condition_key=execution_errors.LOAD_ERROR,
                 message=message,
             )
         else:
             details = AlertDetails(
                 id=key,
-                type=EXECUTION_ERRORS_PACK_ID,
+                type=execution_errors.PACK_ID,
                 entity_id=entity_id,
                 name=(issue.translation_placeholders or {}).get("name") or entity_id,
                 integration=issue.domain,
                 value=message,
                 condition=message,
-                condition_key=LOAD_ERROR,
+                condition_key=execution_errors.LOAD_ERROR,
                 message=message,
             )
         candidates[key] = details, config["delay"]
@@ -2268,13 +2267,9 @@ class _RuntimeMixin:
             self._pop_record(alert_id)
             self._cancel_timer(alert_id)
             changed = True
-            if record.status is AlertStatus.ACTIVE:
-                if archive_resolutions:
-                    self._pending_history.append(
-                        self._resolved_history_entry(record, now)
-                    )
-                if emit_events:
-                    self._fire_resolved(record, now)
+            self._record_resolution(
+                record, now, archive=archive_resolutions, emit_events=emit_events
+            )
         return changed
 
     def _inactivity_detected_at(
@@ -2304,13 +2299,63 @@ class _RuntimeMixin:
         """Read one rule source, including dotted list-wildcard attributes."""
         return rule_current_value(rule, state)
 
+    def _prune_rule_runtime(self, previous_rules: list[Rule]) -> None:
+        """Drop obsolete deadlines and measurement windows after reindexing."""
+        if self._rule_next_evaluation:
+            previous = {
+                rule.id: rule
+                for rule in previous_rules
+                if rule.evaluation_interval and rule.source not in HISTORY_SOURCES
+            }
+            unchanged = {
+                f"rule:{rule.id}:{entity_id}"
+                for rule in self._rules
+                if rule.enabled and rule == previous.get(rule.id)
+                for entity_id in rule.entity_ids
+            }
+            for alert_id in self._rule_next_evaluation.keys() - unchanged:
+                self._cancel_rule_interval(alert_id)
+        valid_variation_keys = {
+            f"{rule.id}:{entity_id}"
+            for rule in self._rules
+            if rule.enabled and rule.source in VARIATION_SOURCES
+            for entity_id in rule.entity_ids
+        }
+        stale_variation_keys = self._variation_baselines.keys() - valid_variation_keys
+        if stale_variation_keys:
+            for key in stale_variation_keys:
+                self._variation_baselines.pop(key, None)
+            self._variation_baselines_dirty = True
+
+    def _snapshot_rule_runtime(self) -> RuleRuntimeSnapshot:
+        return RuleRuntimeSnapshot(
+            baselines=self._variation_baselines.copy(),
+            baselines_dirty=self._variation_baselines_dirty,
+            next_evaluation=self._rule_next_evaluation.copy(),
+            rechecks=set(self._rule_recheck_timers),
+        )
+
+    def _restore_variation_baselines(self, snapshot: RuleRuntimeSnapshot) -> None:
+        self._variation_baselines = snapshot.baselines
+        self._variation_baselines_dirty = snapshot.baselines_dirty
+        self.storage.variation_baselines = self._variation_baselines
+
+    def _restore_rule_intervals(self, snapshot: RuleRuntimeSnapshot) -> None:
+        """Restore original deadlines only once tracking is back in place."""
+        self._clear_rule_intervals()
+        if self._stopping:
+            return
+        self._rule_next_evaluation = snapshot.next_evaluation
+        for alert_id in snapshot.rechecks:
+            self._schedule_rule_recheck(alert_id)
+
     @staticmethod
     def _variation_key(rule: Rule, entity_id: str) -> str:
         """Return the stable per-rule, per-entity reference key."""
         return f"{rule.id}:{entity_id}"
 
     def _clear_variation_baseline(self, rule: Rule, entity_id: str) -> bool:
-        """End one variation window when its required Jinja gate is false."""
+        """End a variation window on a rule edit or a false Jinja gate."""
         key = self._variation_key(rule, entity_id)
         if key not in self._variation_baselines:
             return False
@@ -2418,7 +2463,7 @@ class _RuntimeMixin:
 
     def _schedule_rule_recheck(self, alert_id: str) -> None:
         """Coalesce changes at the original deadline, even if updates stop."""
-        if alert_id in self._rule_recheck_timers or self._unloading:
+        if alert_id in self._rule_recheck_timers or self._stopping:
             return
 
         @callback
@@ -2452,7 +2497,7 @@ class _RuntimeMixin:
             deadline is not None
             and now < deadline
             and not confirmation_due
-            and self._runtime_phase is RuntimePhase.RUNNING
+            and self._runtime_running
         ):
             if not reconciliation:
                 self._schedule_rule_recheck(alert_id)
@@ -2486,7 +2531,7 @@ class _RuntimeMixin:
 
             else:
                 for pack in state_packs(state):
-                    if reconciliation and pack.id == EXECUTION_ERRORS_PACK_ID:
+                    if reconciliation and pack.id == execution_errors.PACK_ID:
                         # Only events and pack rechecks carry execution evidence.
                         alert_id = f"{pack.id}:{entity_id}"
                         if (record := self.records.get(alert_id)) is not None:
@@ -2563,6 +2608,11 @@ class _RuntimeMixin:
                 rule.duration,
             )
         return result, indeterminate_ids
+
+    def _init_device_tracking(self) -> None:
+        """Create per-manager device indexes before the first configuration load."""
+        self._battery_devices: dict[str, str] = {}
+        self._unavailable_threshold: DeviceThreshold | None = None
 
     def _track_unavailable(
         self, entity_id: str, state: State | None, targets: set[str] | None = None
@@ -2707,11 +2757,17 @@ class _RuntimeMixin:
         )
         return False
 
+    def _refresh_backup_deadline(self) -> None:
+        """Recompute the health check using the restored automatic backup settings."""
+        self._cancel_pack_recheck(backups.PACK_ID, backups.AUTOMATIC)
+        if self._health_enabled(backups.AUTOMATIC):
+            self._queue_entity_evaluations((backups.AUTOMATIC,))
+
     def _schedule_pack_recheck(
         self, pack_id: str, entity_id: str, delay: float
     ) -> None:
         """Schedule one deduplicated pack-requested entity evaluation."""
-        if self._unloading or self._runtime_phase is RuntimePhase.STOPPING:
+        if self._stopping:
             return
         key = (pack_id, entity_id)
         if key in self._pack_recheck_timers:
@@ -2790,6 +2846,10 @@ class _RuntimeMixin:
                 return False
         return True
 
+    def _refresh_config_caches(self) -> None:
+        """Cache exclusion membership used for every state change."""
+        self._excluded_labels = frozenset(self.config.get("excluded_labels", ()))
+
     def _is_automatic_eligible(self, entity_id: str) -> bool:
         """Apply explicit and selected-label exclusions to automatic packs only."""
         if self._is_own_entity(entity_id):
@@ -2851,45 +2911,35 @@ class _RuntimeMixin:
         self, source_id: str, entity_id: str
     ) -> tuple[int, int, int] | None:
         """Reuse the occurrence detector's settings without inventing an occurrence."""
-        source_type = source_id.partition(":")[0]
-        rule_id = (
-            source_id[len("rule:") :].rsplit(":", 1)[0]
-            if source_type == "rule"
-            else None
-        )
         if not self._is_base_eligible(entity_id):
             return None
-        if rule_id is None and (
+        source_type, _, suffix = source_id.partition(":")
+        rule = None
+        if source_type == "rule":
+            rule_id = suffix.rsplit(":", 1)[0]
+            rule = next(
+                (
+                    item
+                    for item in self._rules_by_entity.get(entity_id, ())
+                    if item.id == rule_id
+                ),
+                None,
+            )
+        elif (
             source_type not in PACKS_BY_ID
             or not self._is_automatic_eligible(entity_id)
             or not self._pack_settings(source_type, entity_id)["enabled"]
             or not self._pack_is_available(source_type)
         ):
             return None
-        rule = next(
-            (
-                rule
-                for rule in self._rules_by_entity.get(entity_id, ())
-                if rule.id == rule_id
-            ),
-            None,
-        )
-        source = AlertDetails(
-            id=source_id,
-            type=source_type,
-            entity_id=entity_id,
-            name=entity_id,
-            value=None,
-            condition="",
-            rule_id=rule_id,
-        )
         entry = self._entity_registry.async_get(entity_id)
         device_id = entry.device_id if entry else None
-        return flapping_settings(
-            PackOccurrence(source, dt_util.now()),
+        return flapping.source_settings(
             self.config,
-            {rule.id: rule.as_dict()} if rule else {},
+            source_type,
+            entity_id,
             device_id,
+            rule=rule.as_dict() if rule else None,
             parent_device_id=device_parent_id(self._device_registry, device_id),
         )
 
@@ -2938,8 +2988,8 @@ class _RuntimeMixin:
                 and not self._health.ignored(details.id)
             )
         if (
-            details.type == EXECUTION_ERRORS_PACK_ID
-            and details.condition_key == LOAD_ERROR
+            details.type == execution_errors.PACK_ID
+            and details.condition_key == execution_errors.LOAD_ERROR
             and self._health.ignored(details.entity_id)
         ):
             return False
@@ -2956,18 +3006,12 @@ class _RuntimeMixin:
 
     def _reconcile_flapping_settings(self) -> None:
         """Prune disabled sources and adjust quiet deadlines from their evidence."""
-        data = self._pack_runtime.get(CATEGORY_FLAPPING, {})
-        if not self.config["automatic"][CATEGORY_FLAPPING]["enabled"]:
-            from .packs.flapping import _LAST_CLEANUP
-
-            self.hass.data.pop(_LAST_CLEANUP, None)
-        for source_id in tuple(data):
-            entity_id = source_id.rsplit(":", 1)[-1]
-            if (
-                not self.config["automatic"][CATEGORY_FLAPPING]["enabled"]
-                or self._source_flapping_settings(source_id, entity_id) is None
-            ):
-                data.pop(source_id, None)
+        flapping.prune_sources(
+            self.hass,
+            self.config,
+            self._pack_runtime.get(CATEGORY_FLAPPING, {}),
+            self._source_flapping_settings,
+        )
         for record in self.records.values():
             if record.details.type != CATEGORY_FLAPPING:
                 continue
@@ -2979,20 +3023,12 @@ class _RuntimeMixin:
             )
             if settings is None:
                 continue
-            params = record.details.condition_params or {}
-            last = params.get("last_occurrence")
-            if not isinstance(last, str):
-                continue
-            try:
-                occurred = datetime.fromisoformat(last)
-            except ValueError:
-                continue
-            if occurred.tzinfo is None:
-                continue
-            deadline = occurred + timedelta(seconds=settings[2])
-            if record.expires_at != deadline:
+            deadline = flapping.recovery_deadline(
+                record.details.condition_params, settings[2]
+            )
+            if deadline is not None and record.expires_at != deadline:
                 record.expires_at = deadline
-                self._public_snapshot_dirty = True
+                self._invalidate_public_snapshot()
                 self._cancel_timer(record.details.id)
                 self._schedule_timer(record)
 
@@ -3082,11 +3118,8 @@ class _RuntimeMixin:
         self._refresh_custom_tracking()
         self._automatic_tracked_entities.clear()
         self._battery_devices.clear()
-        settings = self.config["automatic"][CATEGORY_UNAVAILABLE]
-        self._unavailable_threshold = (
-            DeviceThreshold(settings["device_threshold"])
-            if settings["enabled"] and settings["device_threshold"]
-            else None
+        self._unavailable_threshold = DeviceThreshold.from_settings(
+            self.config["automatic"][CATEGORY_UNAVAILABLE]
         )
         self._health.clear_app_sensors()
 

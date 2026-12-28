@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from math import isfinite
@@ -51,64 +52,83 @@ def _reset(hass: HomeAssistant) -> None:
     hass.data.pop(_LAST_CLEANUP, None)
 
 
-def _source_overrides(
-    occurrence: PackOccurrence,
+def source_settings(
     config: dict[str, Any],
-    rules_by_id: dict[str, dict[str, Any]],
-) -> dict[str, int | None] | None:
-    """Return enabled source overrides, or None when this source is not watched."""
-    if occurrence.source.rule_id is not None:
-        rule = rules_by_id.get(occurrence.source.rule_id)
-        if rule is None or not rule.get("flapping_enabled", False):
-            return None
-        return {
-            "occurrences": rule.get("flapping_occurrences"),
-            "window": rule.get("flapping_window"),
-            "recovery": rule.get("flapping_recovery"),
-        }
-    settings = config["automatic"][PACK_ID]["source_packs"].get(occurrence.source.type)
-    return (
-        None if settings is not None and settings.get("enabled") is False else settings
-    )
-
-
-def _settings(
-    occurrence: PackOccurrence,
-    config: dict[str, Any],
-    rules_by_id: dict[str, dict[str, Any]],
+    source_type: str,
+    entity_id: str,
     device_id: str | None = None,
     *,
+    rule: dict[str, Any] | None = None,
     parent_device_id: str | None = None,
 ) -> tuple[int, int, int] | None:
-    """Resolve source, entity and global settings in descending priority."""
-    source_settings = _source_overrides(occurrence, config, rules_by_id)
-    if source_settings is None:
+    """Resolve the same limits for live occurrences and stored evidence."""
+    if source_type == "rule" and (not rule or not rule.get("flapping_enabled")):
         return None
-    pack_config = config["automatic"][PACK_ID]
-    if occurrence.source.rule_id is not None:
-        # Explicit custom rule settings retain their own opt-in and priority.
-        defaults, _ = resolve_settings(
-            pack_config,
-            occurrence.source.entity_id,
-            device_id,
-            parent_device_id=parent_device_id,
-        )
-        if not defaults["enabled"]:
-            return None
-        return tuple(
-            source_settings.get(key) or defaults[key]
-            for key in ("occurrences", "window", "recovery")
-        )
     defaults, _ = resolve_settings(
-        pack_config,
-        occurrence.source.entity_id,
+        config["automatic"][PACK_ID],
+        entity_id,
         device_id,
         parent_device_id=parent_device_id,
-        source_id=occurrence.source.type,
+        source_id=None if source_type == "rule" else source_type,
     )
     if not defaults["enabled"]:
         return None
+    if source_type == "rule" and rule is not None:
+        # Explicit custom rules keep their own opt-in and priority.
+        return tuple(
+            rule.get(f"flapping_{key}") or defaults[key]
+            for key in ("occurrences", "window", "recovery")
+        )
     return tuple(defaults[key] for key in ("occurrences", "window", "recovery"))
+
+
+def rename_sources(
+    data: dict[str, Any],
+    old_entity_id: str,
+    new_entity_id: str,
+    pack_ids: Iterable[str],
+    rule_ids: Iterable[str],
+) -> bool:
+    """Move indexed evidence without combining two entities' windows."""
+    if not data:
+        return False
+    changed = False
+    for prefix in (*pack_ids, *(f"rule:{rule_id}" for rule_id in rule_ids)):
+        source_id = f"{prefix}:{old_entity_id}"
+        if source_id in data:
+            data.setdefault(f"{prefix}:{new_entity_id}", data.pop(source_id))
+            changed = True
+    return changed
+
+
+def prune_sources(
+    hass: HomeAssistant,
+    config: dict[str, Any],
+    data: dict[str, Any],
+    settings_for: Callable[[str, str], tuple[int, int, int] | None],
+) -> None:
+    """Forget evidence and cleanup state for sources no longer monitored."""
+    if not config["automatic"][PACK_ID]["enabled"]:
+        _reset(hass)
+        data.clear()
+        return
+    for source_id in tuple(data):
+        if settings_for(source_id, source_id.rsplit(":", 1)[-1]) is None:
+            del data[source_id]
+
+
+def recovery_deadline(params: dict[str, Any] | None, recovery: int) -> datetime | None:
+    """Start the quiet period at the last persisted, timezone-aware occurrence."""
+    last = (params or {}).get("last_occurrence")
+    if not isinstance(last, str):
+        return None
+    try:
+        occurred = datetime.fromisoformat(last)
+        if occurred.tzinfo is None:
+            return None
+        return occurred + timedelta(seconds=recovery)
+    except ValueError, OverflowError:
+        return None
 
 
 def _timestamps(raw: Any) -> list[float]:
@@ -227,11 +247,14 @@ def _process_occurrences(
         source_id = occurrence.source.id
         entry = er.async_get(hass).async_get(occurrence.source.entity_id)
         device_id = entry.device_id if entry else None
-        settings = _settings(
-            occurrence,
+        settings = source_settings(
             config,
-            rules_by_id,
+            occurrence.source.type,
+            occurrence.source.entity_id,
             device_id,
+            rule=rules_by_id.get(occurrence.source.rule_id)
+            if occurrence.source.rule_id is not None
+            else None,
             parent_device_id=device_parent_id(dr.async_get(hass), device_id),
         )
         if settings is None:

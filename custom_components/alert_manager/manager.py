@@ -18,26 +18,23 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import label_registry as lr
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.event import async_track_time_interval
-from homeassistant.helpers.template import Template
 from homeassistant.util import dt as dt_util
 
 from .coherence import schedule_coherence_scans
 from .entity_replacement import EntityReplacement
 from .health import HealthSources
-from .manager_analysis import _AnalysisMixin
+from .manager_analysis import HistoryAnalysis
 from .manager_api import _ApiMixin
-from .manager_recovery import _RecoveryMixin
+from .manager_recovery import ConfigRecovery
 from .manager_runtime import _RuntimeMixin
 from .manager_state import _StateMixin
-from .manager_templates import DependencyKey, _TemplatesMixin
-from .manager_transitions import TransitionObservation, _TransitionsMixin
+from .manager_templates import _TemplatesMixin
+from .manager_transitions import _TransitionsMixin
 from .models import AlertHistoryEntry, AlertRecord, Rule
 from .notification_runtime import NotificationRuntime
 from .notifications import NotificationManager
 from .packs import OCCURRENCE_PACKS, reset_pack_runtimes
-from .packs.unavailable import DeviceThreshold
 from .runtime_phase import RuntimePhase
-from .sequences import SequenceProgress
 from .statistics import RuntimeStatistics
 from .storage import (
     AlertManagerConfigBackupStorage,
@@ -62,9 +59,7 @@ _STOPPING_CORE_STATES = frozenset(
 class AlertManager(
     _RuntimeMixin,
     _TemplatesMixin,
-    _AnalysisMixin,
     _ApiMixin,
-    _RecoveryMixin,
     _StateMixin,
     _TransitionsMixin,
 ):
@@ -93,7 +88,7 @@ class AlertManager(
                 else self.config
             ),
             lambda: (
-                self._startup_reconciliation_snapshot.records
+                self._startup_reconciliation_snapshot.state.records
                 if self._startup_reconciliation_snapshot is not None
                 else self.records
             ),
@@ -110,12 +105,20 @@ class AlertManager(
         self._device_registry = dr.async_get(hass)
         self._area_registry = ar.async_get(hass)
         self._config_mutation_lock = asyncio.Lock()
-        self._analysis_lock = asyncio.Lock()
-        self._analysis_preview_lock = asyncio.Lock()
-        self._analysis_cancel: Callable[[], None] | None = None
-        self._analysis_generation = 0
-        self._analysis_due: dict[str, datetime] = {}
-        self._analysis_ready: dict[str, dict[str, Any]] = {}
+        self._analysis = HistoryAnalysis(
+            hass,
+            entry,
+            mutation_lock=self._config_mutation_lock,
+            ready=self._periodic_check_ready,
+            rules=lambda entity_id: (
+                self._rules
+                if entity_id is None
+                else self._rules_by_entity.get(entity_id, ())
+            ),
+            record=lambda key: self.records.get(key),
+            apply_batch=self._async_apply_history_batch,
+            apply_single=self._async_apply_history_single,
+        )
         self._deferred_bus_events: list[tuple[str, dict[str, Any]]] | None = None
         self._history_archive_lock = asyncio.Lock()
         self.config: dict[str, Any] = {}
@@ -126,12 +129,7 @@ class AlertManager(
         self._administratively_removed: set[str] = set()
         self._rules: list[Rule] = []
         self._rules_by_entity: dict[str, list[Rule]] = {}
-        self._sequence_progress: dict[str, SequenceProgress] = {}
-        self._sequence_timers: dict[
-            str, tuple[object, Callable[[], None], datetime]
-        ] = {}
-        self._transition_observations: dict[str, TransitionObservation] = {}
-        self._transition_confirmed: dict[str, TransitionObservation] = {}
+        self._init_transitions()
         self._variation_baselines: dict[str, float] = {}
         self._variation_baselines_dirty = False
         self._pack_runtime: dict[str, dict[str, Any]] = {}
@@ -156,8 +154,7 @@ class AlertManager(
             StartupReconciliationTransaction | None
         ) = None
         self._automatic_tracked_entities: set[str] = set()
-        self._battery_devices: dict[str, str] = {}
-        self._unavailable_threshold: DeviceThreshold | None = None
+        self._init_device_tracking()
         self._custom_tracked_count = 0
         self._unloading = False
         self._periodic_check_running = False
@@ -167,23 +164,8 @@ class AlertManager(
         self._public_snapshot_valid_until: datetime | None = None
         self._pack_availability: dict[str, bool] = {}
         self._excluded_labels: frozenset[str] = frozenset()
-        self._rule_templates: dict[str, Template] = {}
-        self._has_nonstatic_templates = False
-        self._rule_template_render_info: dict[tuple[str, str], Any] = {}
-        self._rule_message_templates: dict[str, Template] = {}
-        self._rule_message_render_info: dict[tuple[str, str], Any] = {}
-        self._live_message_rule_ids: set[str] = set()
         self._condition_translations: dict[str, str] = {}
-        self._template_dependents: dict[str, set[DependencyKey]] = {}
-        self._template_dynamic_infos: dict[DependencyKey, Any] = {}
-        self._template_domain_dependents: dict[
-            tuple[bool, str | None], set[DependencyKey]
-        ] = {}
-        self._template_entities_by_key: dict[DependencyKey, frozenset[str]] = {}
-        self._template_time_dependencies: set[DependencyKey] = set()
-        self._template_time_timer: Callable[[], None] | None = None
-        self._template_rate_limit_until: dict[DependencyKey, datetime] = {}
-        self._template_rate_limit_timers: dict[DependencyKey, Callable[[], None]] = {}
+        self._init_template_tracking()
         self._queued_evaluation_entities: set[str] = set()
         self._interrupted_pending: set[str] = set()
         self._queued_evaluation_collect_occurrences = False
@@ -202,10 +184,70 @@ class AlertManager(
         self._pending_persistence_timer: Callable[[], None] | None = None
         self._pending_persistence_deadline: datetime | None = None
         self._immediate_state_save_required = False
-        self._recovery_active = False
-        self._config_backup_schedule_unsubscribe: Callable[[], None] | None = None
+        self._recovery = ConfigRecovery(
+            hass,
+            entry,
+            self.config_backup_storage,
+            mutation_lock=self._config_mutation_lock,
+            stopping=lambda: self._stopping,
+            export_backup=self._async_export_config_backup,
+        )
         self._unverified_restored_alert_ids: set[str] = set()
         self._persistence_ready = False
+
+    @property
+    def _stopping(self) -> bool:
+        """Reject new mutations and timers as soon as shutdown or unload starts."""
+        return self._unloading or self._runtime_phase is RuntimePhase.STOPPING
+
+    @property
+    def _runtime_running(self) -> bool:
+        """The runtime accepts live work after startup, until shutdown or unload."""
+        return not self._unloading and self._runtime_phase is RuntimePhase.RUNNING
+
+    @property
+    def _monitoring_live(self) -> bool:
+        """Allow live timers only when both the manager and HA are running."""
+        return (
+            self.monitoring_enabled
+            and self._runtime_running
+            and self.hass.state is CoreState.running
+        )
+
+    @property
+    def _evaluation_allowed(self) -> bool:
+        """State events may also be collected during startup reconciliation."""
+        return (
+            not self._unloading
+            and self.monitoring_enabled
+            and self._runtime_phase.can_evaluate
+            and self.hass.state is CoreState.running
+        )
+
+    @property
+    def recovery_active(self) -> bool:
+        """Return whether startup rejected the persisted configuration."""
+        return self._recovery.active
+
+    async def async_get_recovery_status(self) -> dict[str, Any]:
+        """Return the guard state and available backup metadata."""
+        return await self._recovery.async_status()
+
+    async def async_get_config_backup_download(self, backup_id: str) -> dict[str, str]:
+        """Return a validated YAML export for the admin transport."""
+        return await self._recovery.async_download(backup_id)
+
+    async def async_restore_config_backup(self, backup_id: str) -> dict[str, Any]:
+        """Restore through the same transaction as a complete YAML import."""
+        return await self._recovery.async_restore(backup_id, self.async_import_config)
+
+    async def async_create_config_backup_if_due(self) -> dict[str, Any] | None:
+        """Create a validated backup if a daily export is due."""
+        return await self._recovery.async_create_if_due()
+
+    async def _async_initialize_config_backups(self) -> None:
+        """Reconcile the backup deadline at startup."""
+        await self._recovery.async_initialize()
 
     @property
     def monitoring_enabled(self) -> bool:
@@ -319,7 +361,7 @@ class AlertManager(
                 _LOGGER.exception("Unable to persist migrated alert history")
         if self._runtime_phase is RuntimePhase.STOPPING:
             return False
-        await self._async_sync_recovery_notification()
+        await self._recovery.async_sync_notification()
         if self._runtime_phase is RuntimePhase.STOPPING:
             return False
         await self._async_sync_monitoring_notification()
@@ -347,7 +389,7 @@ class AlertManager(
                 "Stored configuration is unusable; starting with defaults without "
                 "writing them"
             )
-            self._enter_config_recovery()
+            self._recovery.enter()
             self.config = validate_config({})
             if self.storage.loaded_history_limit is not None:
                 self.config["history_limit"] = self.storage.loaded_history_limit
@@ -446,7 +488,7 @@ class AlertManager(
                 self._cancel_template_dependency_timers()
                 self._cancel_all_pack_rechecks()
                 self._cancel_pending_persistence_timer()
-                self._cancel_config_backup_schedule()
+                self._recovery.cancel()
                 if self._coherence_schedule_unsubscribe is not None:
                     self._coherence_schedule_unsubscribe()
                     self._coherence_schedule_unsubscribe = None
@@ -456,10 +498,6 @@ class AlertManager(
                 for unsubscribe in self._pack_entry_unsubscribers.values():
                     unsubscribe()
                 self._pack_entry_unsubscribers.clear()
-                for cancel in self._timers.values():
-                    cancel()
-                self._timers.clear()
-                self._clear_sequences()
-                self._transition_observations.clear()
-                self._transition_confirmed.clear()
+                self._cancel_all_timers()
+                self._reset_transitions()
                 reset_pack_runtimes(self.hass)

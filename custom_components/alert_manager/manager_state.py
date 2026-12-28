@@ -5,7 +5,8 @@ from __future__ import annotations
 import logging
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
-from dataclasses import replace
+from copy import deepcopy
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -30,6 +31,7 @@ from .const import (
     SIGNAL_NOTIFICATION_LIFECYCLE,
     TRANSITION_SOURCES,
 )
+from .history_statistics import aggregate_history
 from .models import (
     AlertDetails,
     AlertHistoryEntry,
@@ -38,13 +40,23 @@ from .models import (
     advance_record,
     calculate_due_at,
 )
-from .packs.base import PackGeneratedAlert
-from .packs.execution_errors import LOAD_ERROR
-from .packs.execution_errors import PACK_ID as EXECUTION_ERRORS_PACK_ID
+from .packs import PACKS_BY_ID, PackGeneratedAlert
 from .runtime_phase import RuntimePhase
-from .storage import sort_history
+from .storage import StorageDurabilitySnapshot, sort_history
 
 _LOGGER = logging.getLogger(__name__)
+
+
+@dataclass(slots=True)
+class AlertStateSnapshot:
+    """One rollback point for live episodes and pending persistence."""
+
+    records: dict[str, AlertRecord]
+    pending_history: list[AlertHistoryEntry]
+    administratively_removed: set[str]
+    unverified_restored_alert_ids: set[str]
+    storage_durability: StorageDurabilitySnapshot
+    history: list[AlertHistoryEntry] | None
 
 
 class _StateMixin:
@@ -124,6 +136,29 @@ class _StateMixin:
         if live_changed or history_changed:
             self._schedule_live_message_flush()
 
+    def _snapshot_alert_state(self, *, include_history: bool) -> AlertStateSnapshot:
+        """Only full imports can also replace the retained history."""
+        return AlertStateSnapshot(
+            records=deepcopy(self.records),
+            pending_history=self._pending_history.copy(),
+            administratively_removed=self._administratively_removed.copy(),
+            unverified_restored_alert_ids=self._unverified_restored_alert_ids.copy(),
+            storage_durability=self.storage.durability_snapshot(),
+            history=self.history.copy() if include_history else None,
+        )
+
+    def _restore_alert_state(self, snapshot: AlertStateSnapshot) -> None:
+        """Restore the record index and its durable identities as one unit."""
+        self._pending_history = snapshot.pending_history
+        self._administratively_removed = snapshot.administratively_removed
+        self._unverified_restored_alert_ids = (
+            snapshot.unverified_restored_alert_ids.copy()
+        )
+        self._replace_records(snapshot.records)
+        self.storage.restore_durability_snapshot(snapshot.storage_durability)
+        if snapshot.history is not None:
+            self.history = snapshot.history
+
     def _rebuild_record_index(self) -> None:
         """Rebuild the entity lookup cache from authoritative runtime records."""
         index: dict[str, set[str]] = {}
@@ -192,43 +227,20 @@ class _StateMixin:
 
     def _shared_details[T: (AlertDetails, AlertHistoryEntry)](self, details: T) -> T:
         """Keep admin-only trace text out of every shared representation."""
-        direct = details.type == EXECUTION_ERRORS_PACK_ID
-        derived = details.type == CATEGORY_FLAPPING and details.id.startswith(
-            f"{CATEGORY_FLAPPING}:{EXECUTION_ERRORS_PACK_ID}:"
-        )
-        if not direct and not derived:
+        source_type = details.type
+        derived_key = None
+        if source_type == CATEGORY_FLAPPING:
+            # Persisted alerts encode their source in the id, including old
+            # history entries with no source field.
+            source_type = details.id.removeprefix(f"{CATEGORY_FLAPPING}:").partition(
+                ":"
+            )[0]
+            derived_key = "automatic.flapping"
+        pack = PACKS_BY_ID.get(source_type)
+        if pack is None or pack.redaction is None:
             return details
-
-        key = (
-            LOAD_ERROR
-            if direct and details.condition_key == LOAD_ERROR
-            else "automatic.execution_errors"
-        )
-        generic = self._localized_pack_condition(key, {})
-        params = dict(details.condition_params or {})
-        params.pop("error", None)
-        if derived:
-            # Flapping copies the original condition into its source and rule name.
-            params["source"] = generic
-            key = "automatic.flapping"
-            message = self._localized_pack_condition(key, params)
-            return replace(
-                details,
-                rule_name=generic,
-                message=message,
-                condition=message,
-                condition_key=key,
-                condition_params=params,
-            )
-
-        field = "trigger_value" if isinstance(details, AlertHistoryEntry) else "value"
-        return replace(
-            details,
-            message=generic,
-            condition=generic,
-            condition_key=key,
-            condition_params=params,
-            **{field: generic},
+        return pack.redaction.apply(
+            details, self._localized_pack_condition, derived_key=derived_key
         )
 
     def _event_data(self, record: AlertRecord) -> dict[str, Any]:
@@ -271,9 +283,7 @@ class _StateMixin:
         if not advance_record(record, now):
             return False
         self._public_snapshot_dirty = True
-        rule_id = record.details.rule_id
-        if rule_id and rule_id not in self._live_message_rule_ids:
-            self._clear_rule_message_dependencies(rule_id, record.details.entity_id)
+        self._freeze_rule_message(record.details.rule_id, record.details.entity_id)
         return True
 
     def _public_startup_status(self) -> dict[str, Any]:
@@ -286,6 +296,20 @@ class _StateMixin:
                 else None
             ),
         }
+
+    def public_snapshot(self) -> dict[str, Any]:
+        """Return active and pending lists without resolved history."""
+        if (
+            self._startup_reconciliation_snapshot is not None
+            and self._last_public_snapshot is not None
+        ):
+            return deepcopy(self._last_public_snapshot)
+        return self._build_public_snapshot()
+
+    def _refresh_startup_status(self) -> None:
+        """Publish deadline changes only after the first snapshot is available."""
+        if self._last_public_snapshot is not None:
+            self._publish_if_changed()
 
     def _build_public_snapshot(self) -> dict[str, Any]:
         """Build the public alert partitions and runtime status."""
@@ -361,6 +385,13 @@ class _StateMixin:
             cancel()
         self._timers.clear()
 
+    async def _async_commit_import(self) -> None:
+        """Enable normal persistence only after the imported state is durable."""
+        await self._async_save_state()
+        self._persistence_ready = True
+        self._immediate_state_save_required = False
+        self._variation_baselines_dirty = False
+
     async def _async_save_state(self) -> None:
         """Persist runtime first, then archive without coupling business success."""
         live_message_flush_pending = self._live_message_flush_pending
@@ -382,11 +413,7 @@ class _StateMixin:
             if not saved:
                 self._immediate_state_save_required |= immediate_save_required
                 self._variation_baselines_dirty |= variation_baselines_dirty
-                if (
-                    live_message_flush_pending
-                    and not self._unloading
-                    and self._runtime_phase is not RuntimePhase.STOPPING
-                ):
+                if live_message_flush_pending and not self._stopping:
                     self._schedule_live_message_flush()
         if self._administratively_removed:
             removed = set(self._administratively_removed)
@@ -412,7 +439,7 @@ class _StateMixin:
         snapshot = self._startup_reconciliation_snapshot
         if snapshot is None:
             return
-        original_ids = snapshot.storage_durability.effective_alert_ids
+        original_ids = snapshot.state.storage_durability.effective_alert_ids
         transaction = self._startup_reconciliation_transaction
         if self._runtime_phase is RuntimePhase.RECONCILING and transaction is not None:
             alert_ids = transaction.current_alert_ids_for_originals(
@@ -426,10 +453,9 @@ class _StateMixin:
     def _refresh_pending_persistence_timer(self) -> None:
         """Schedule one write for the earliest fresh, long-lived pending record."""
         if (
-            self._unloading
-            or self.recovery_active
+            self.recovery_active
             or not self.monitoring_enabled
-            or self._runtime_phase is not RuntimePhase.RUNNING
+            or not self._runtime_running
         ):
             self._cancel_pending_persistence_timer()
             return
@@ -465,11 +491,7 @@ class _StateMixin:
         def timer_due(_now: datetime) -> None:
             self._pending_persistence_timer = None
             self._pending_persistence_deadline = None
-            if (
-                self._unloading
-                or self.recovery_active
-                or self._runtime_phase is not RuntimePhase.RUNNING
-            ):
+            if self.recovery_active or not self._runtime_running:
                 return
             self.entry.async_create_task(
                 self.hass,
@@ -488,11 +510,7 @@ class _StateMixin:
         """Persist still-pending long occurrences and retry transient failures."""
         try:
             async with self._config_mutation_lock:
-                if (
-                    self._unloading
-                    or self.recovery_active
-                    or self._runtime_phase is RuntimePhase.STOPPING
-                ):
+                if self._stopping or self.recovery_active:
                     return
                 await self._async_save_state()
         except Exception:
@@ -501,11 +519,7 @@ class _StateMixin:
 
     def _schedule_persistence_retry(self) -> None:
         """Share the existing write timer without postponing an earlier deadline."""
-        if (
-            self._unloading
-            or self.recovery_active
-            or self._runtime_phase is not RuntimePhase.RUNNING
-        ):
+        if self.recovery_active or not self._runtime_running:
             return
         retry_at = dt_util.now().astimezone(UTC) + timedelta(
             seconds=PENDING_PERSISTENCE_RETRY_SECONDS
@@ -525,11 +539,7 @@ class _StateMixin:
 
     def _schedule_live_message_flush(self) -> None:
         """Persist and publish the latest live messages at a bounded frequency."""
-        if (
-            self._unloading
-            or self._runtime_phase is not RuntimePhase.RUNNING
-            or self.hass.state is not CoreState.running
-        ):
+        if not self._runtime_running or self.hass.state is not CoreState.running:
             return
         self._live_message_flush_pending = True
         if self._live_message_flush_timer is not None:
@@ -539,9 +549,8 @@ class _StateMixin:
         def timer_due(_now: datetime) -> None:
             self._live_message_flush_timer = None
             if (
-                self._unloading
-                or not self._live_message_flush_pending
-                or self._runtime_phase is not RuntimePhase.RUNNING
+                not self._live_message_flush_pending
+                or not self._runtime_running
                 or self.hass.state is not CoreState.running
             ):
                 return
@@ -563,8 +572,7 @@ class _StateMixin:
         """Write and publish the most recent values for every live message."""
         async with self._config_mutation_lock:
             if (
-                self._unloading
-                or self._runtime_phase is not RuntimePhase.RUNNING
+                not self._runtime_running
                 or self.hass.state is not CoreState.running
                 or not self._live_message_flush_pending
             ):
@@ -613,6 +621,69 @@ class _StateMixin:
                 if entry.event_id not in processed_event_ids
             ]
             async_dispatcher_send(self.hass, SIGNAL_HISTORY_UPDATED)
+
+    async def async_history_statistics_snapshot(self, days: int) -> dict[str, Any]:
+        """Aggregate an immutable history snapshot outside the event loop."""
+        return await self.hass.async_add_executor_job(
+            aggregate_history, tuple(self.history), days, dt_util.now().astimezone(UTC)
+        )
+
+    async def async_history_snapshot(
+        self, statistics_days: int | None = None
+    ) -> dict[str, Any]:
+        """Capture entries, retention and optional statistics before yielding."""
+        entries = tuple(self.history)
+        result: dict[str, Any] = self.get_history_config()
+        if statistics_days is not None:
+            result["statistics"] = await self.async_history_statistics_snapshot(
+                statistics_days
+            )
+        events = await self.history_storage.async_serialize(entries)
+        return {**result, "events": events, "count": len(events)}
+
+    async def _async_apply_history_limit(self, limit: int) -> None:
+        """Commit retention and archive together or restore the original history."""
+        async with self._history_archive_lock:
+            previous_config = deepcopy(self.config)
+            previous_history = list(self.history)
+            self.config["history_limit"] = limit
+            history_changed = self._trim_history()
+            history_saved = False
+            try:
+                if history_changed:
+                    await self.history_storage.async_save(self.history)
+                    history_saved = True
+                await self._async_save_main_store()
+            except BaseException:
+                self.config = previous_config
+                self.history = previous_history
+                if history_saved:
+                    try:
+                        await self.history_storage.async_save(previous_history)
+                    except Exception:
+                        _LOGGER.exception(
+                            "Unable to restore alert history "
+                            "after retention update failure"
+                        )
+                raise
+            # Keep the complete queue, including concurrent arrivals, until commit.
+            self._trim_pending_history()
+        async_dispatcher_send(self.hass, SIGNAL_HISTORY_UPDATED)
+
+    async def _async_remove_history(self, selected: set[str] | None = None) -> None:
+        """Only a full clear also discards pending archive writes."""
+        async with self._history_archive_lock:
+            if selected is None:
+                remaining = []
+            else:
+                remaining = [e for e in self.history if e.event_id not in selected]
+                if len(remaining) == len(self.history):
+                    return
+            await self.history_storage.async_save(remaining)
+            self.history = remaining
+            if selected is None:
+                self._pending_history = []
+        async_dispatcher_send(self.hass, SIGNAL_HISTORY_UPDATED)
 
     def _trim_pending_history(self) -> None:
         """Bound retries after failures and retention changes, not on each append."""
@@ -705,6 +776,29 @@ class _StateMixin:
         self._cancel_timer(alert_id)
         self._schedule_timer(record)
 
+    def _record_resolution(
+        self,
+        record: AlertRecord,
+        now: datetime,
+        *,
+        monitoring_enabled: bool = True,
+        archive: bool = True,
+        emit_events: bool = True,
+    ) -> None:
+        """Archive active episodes and suppress events for administrative removals."""
+        if not monitoring_enabled:
+            record.details.condition_params = {
+                **(record.details.condition_params or {}),
+                "resolution_reason": "monitoring_disabled",
+            }
+            self._administratively_removed.add(record.details.id)
+        if record.status is not AlertStatus.ACTIVE:
+            return
+        if archive:
+            self._pending_history.append(self._resolved_history_entry(record, now))
+        if emit_events and monitoring_enabled:
+            self._fire_resolved(record, now)
+
     def _resolve_expired_alerts(
         self,
         now: datetime,
@@ -714,12 +808,7 @@ class _StateMixin:
         archive_resolutions: bool = True,
     ) -> bool:
         """Resolve selected active deadlines after any same-batch occurrences."""
-        if alert_ids is None:
-            selected_ids = set(self._queued_expired_alert_ids)
-            self._queued_expired_alert_ids.clear()
-        else:
-            selected_ids = set(alert_ids)
-            self._queued_expired_alert_ids.difference_update(selected_ids)
+        selected_ids = self._take_expired_alerts(alert_ids)
         changed = False
         for alert_id in selected_ids:
             record = self.records.get(alert_id)
@@ -736,17 +825,13 @@ class _StateMixin:
                     **(record.details.condition_params or {}),
                     "resolution_reason": "automatic",
                 }
-            enabled = self._record_monitoring_enabled(record)
-            if not enabled:
-                record.details.condition_params = {
-                    **(record.details.condition_params or {}),
-                    "resolution_reason": "monitoring_disabled",
-                }
-                self._administratively_removed.add(alert_id)
-            if archive_resolutions:
-                self._pending_history.append(self._resolved_history_entry(record, now))
-            if emit_events and enabled:
-                self._fire_resolved(record, now)
+            self._record_resolution(
+                record,
+                now,
+                monitoring_enabled=self._record_monitoring_enabled(record),
+                archive=archive_resolutions,
+                emit_events=emit_events,
+            )
             self._immediate_state_save_required = True
             changed = True
         return changed
@@ -767,15 +852,16 @@ class _StateMixin:
             self._cancel_timer(record.details.id)
             self._schedule_timer(record)
 
+    def _ensure_record_timer(self, record: AlertRecord) -> None:
+        """Repair a missing callback without moving an existing deadline."""
+        if record.details.id not in self._timers:
+            self._schedule_timer(record)
+
     def _schedule_timer(
         self, record: AlertRecord, *, acknowledgement_retry_at: datetime | None = None
     ) -> None:
         """Schedule exactly one lifecycle or presentation timer for an alert."""
-        if (
-            not self.monitoring_enabled
-            or self._runtime_phase is not RuntimePhase.RUNNING
-            or self.hass.state is not CoreState.running
-        ):
+        if not self._monitoring_live:
             return
         alert_id = record.details.id
         self._cancel_timer(alert_id)
@@ -802,9 +888,9 @@ class _StateMixin:
         else:
             return
 
-        observation = self._transition_observations.get(alert_id)
-        if observation is not None and observation.due_at.astimezone(UTC) < when:
-            when = observation.due_at.astimezone(UTC)
+        transition_due = self._transition_deadline(alert_id)
+        if transition_due is not None and transition_due < when:
+            when = transition_due
             acknowledgement_due = False
         deadline = record.acknowledged_until
 
@@ -814,12 +900,7 @@ class _StateMixin:
                 return
             if acknowledgement_due:
                 self._timers.pop(alert_id, None)
-                if (
-                    self._unloading
-                    or not self.monitoring_enabled
-                    or self._runtime_phase is not RuntimePhase.RUNNING
-                    or self.hass.state is not CoreState.running
-                ):
+                if not self._monitoring_live:
                     return
                 self.entry.async_create_task(
                     self.hass,
@@ -840,25 +921,15 @@ class _StateMixin:
     def _timer_due(self, alert_id: str) -> None:
         """Fold due timers into the same batched evaluation path."""
         self._timers.pop(alert_id, None)
-        if (
-            not self.monitoring_enabled
-            or self._runtime_phase is not RuntimePhase.RUNNING
-            or self.hass.state is not CoreState.running
-        ):
+        if not self._monitoring_live:
             return
         record = self.records.get(alert_id)
         if record is None:
             return
         if record.status is AlertStatus.ACTIVE and record.expires_at is not None:
-            self._queued_expired_alert_ids.add(alert_id)
-            self._queue_entity_evaluations(
-                (record.details.entity_id,)
-                if record.details.source in TRANSITION_SOURCES
-                else ()
-            )
+            self._queue_expiration(record)
             return
-        self._queued_public_refresh = True
-        self._public_snapshot_dirty = True
+        self._queue_public_refresh()
         self._queue_entity_evaluations((record.details.entity_id,))
 
     def _cancel_timer(self, alert_id: str) -> None:
@@ -944,9 +1015,13 @@ class _StateMixin:
             data["previous_acknowledged_by"] = previous_by
         self._emit_lifecycle_event(EVENT_ALERT_UNACKNOWLEDGED, data)
 
+    def _invalidate_public_snapshot(self) -> None:
+        """Require a rebuild even if counts and startup status stay unchanged."""
+        self._public_snapshot_dirty = True
+
     def _publish_if_changed(self, *, force: bool = False) -> None:
         """Rebuild only after invalidation; suppress unchanged public payloads."""
-        if self._unloading or self._runtime_phase is RuntimePhase.STOPPING:
+        if self._stopping:
             return
         previous = self._last_public_snapshot
         now = dt_util.now().astimezone(UTC)

@@ -493,6 +493,27 @@ def test_failed_edit_restores_progress_and_deadline(hass, entry, monkeypatch, se
     assert manager._sequence_progress[key].index == 1
 
 
+def test_shutdown_during_failed_edit_keeps_sequence_cancelled(hass, entry, monkeypatch):
+    """A rollback after shutdown cannot recreate an in-flight sequence timer."""
+    manager, key, rule = setup_sequence(hass, entry)
+    edge(manager, hass, "120")
+    timer = sequence_timer(manager, hass, key)
+
+    async def stop_and_fail():
+        manager._begin_shutdown()
+        raise OSError("storage unavailable")
+
+    monkeypatch.setattr(manager, "_async_save_state", stop_and_fail)
+    with pytest.raises(OSError):
+        run(manager.async_update_rule(rule["id"], {"enabled": False}))
+
+    assert manager.rules[0].enabled
+    assert timer["cancelled"]
+    assert key not in manager._sequence_timers
+    assert key not in manager._sequence_progress
+    assert all(item["cancelled"] for item in hass.timers)
+
+
 def test_registry_disabled_entity_cannot_progress(hass, entry, set_now):
     from types import SimpleNamespace
 

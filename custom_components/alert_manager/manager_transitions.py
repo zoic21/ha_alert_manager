@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -18,9 +19,8 @@ from .models import (
     calculate_due_at,
     normalize_scalar,
 )
-from .packs.base import PackOccurrence
+from .packs import PackOccurrence
 from .rule_evaluation import transition_value
-from .runtime_phase import RuntimePhase
 from .sequences import SequenceProgress, sequence_comparison, sequence_final_step
 
 
@@ -37,15 +37,97 @@ class TransitionObservation:
     evidence: list[dict[str, Any]] | None = None
 
 
+@dataclass(slots=True)
+class TransitionSnapshot:
+    """A rollback point for observed edges and partially completed sequences."""
+
+    sequences: dict[str, SequenceProgress]
+    confirmed: dict[str, TransitionObservation]
+    observations: dict[str, TransitionObservation]
+
+
 class _TransitionsMixin:
     """Reuse records, lifecycle timers and history without a second alert engine."""
+
+    def _init_transitions(self) -> None:
+        self._transition_rules_by_id: dict[str, Rule] = {}
+        self._sequence_progress: dict[str, SequenceProgress] = {}
+        self._sequence_timers: dict[
+            str, tuple[object, Callable[[], None], datetime]
+        ] = {}
+        self._transition_observations: dict[str, TransitionObservation] = {}
+        self._transition_confirmed: dict[str, TransitionObservation] = {}
+
+    def _snapshot_transitions(self) -> TransitionSnapshot:
+        """Copy mutable progress, leaving timer handles with the live runtime."""
+        return TransitionSnapshot(
+            sequences={
+                key: progress.copy()
+                for key, progress in self._sequence_progress.items()
+            },
+            confirmed=self._transition_confirmed.copy(),
+            observations=self._transition_observations.copy(),
+        )
+
+    def _restore_transitions(self, snapshot: TransitionSnapshot) -> None:
+        """Cancel speculative timers before restoring the previous observations."""
+        self._clear_sequences()
+        self._sequence_progress = snapshot.sequences
+        self._transition_confirmed = snapshot.confirmed
+        self._transition_observations = snapshot.observations
+
+    def _resume_sequences(self) -> None:
+        """Rearm only sequences that survived the restored rule index."""
+        if self._stopping:
+            self._clear_sequences()
+            return
+        for alert_id, progress in self._sequence_progress.items():
+            self._schedule_sequence(alert_id, alert_id.rsplit(":", 1)[1], progress)
+
+    def _reset_transitions(self) -> None:
+        self._clear_sequences()
+        self._transition_observations.clear()
+        self._transition_confirmed.clear()
+
+    def _replace_transition_presentation(self, rule: Rule) -> None:
+        """Keep in-flight sequences attached to the edited display metadata."""
+        if rule.id in self._transition_rules_by_id:
+            self._transition_rules_by_id[rule.id] = rule
+        for entity_id in rule.entity_ids:
+            if progress := self._sequence_progress.get(f"rule:{rule.id}:{entity_id}"):
+                progress.rule = rule
+
+    def _sequence_is_pending(self, alert_id: str) -> bool:
+        progress = self._sequence_progress.get(alert_id)
+        return progress is not None and progress.is_pending
+
+    def _transition_deadline(self, alert_id: str) -> datetime | None:
+        """Return the hold boundary on the same UTC clock as record timers."""
+        observation = self._transition_observations.get(alert_id)
+        return observation.due_at.astimezone(UTC) if observation else None
+
+    def _preview_sequence(self, rule: Rule, state: State) -> dict[str, Any]:
+        """Project the current step without starting or advancing a sequence."""
+        progress = self._sequence_progress.get(f"rule:{rule.id}:{state.entity_id}")
+        if progress is None or progress.rule != rule:
+            progress = SequenceProgress(rule)
+        snapshot = progress.snapshot(state, dt_util.now())
+        step = rule.steps[progress.index] if progress.index < len(rule.steps) else None
+        return {
+            "status": "indeterminate",
+            "reason": "sequence_required",
+            "operator": step["operator"] if step else None,
+            "comparison_value": step["value"] if step else None,
+            "raw_value": transition_value(rule, state),
+            "sequence": snapshot,
+        }
 
     def _observe_transitions(
         self, entity_id: str, old: State | None, new: State | None
     ) -> None:
         # Startup reconciliation must not arm an edge.
         if (
-            self._runtime_phase is not RuntimePhase.RUNNING
+            not self._runtime_running
             or entity_id not in self._rules_by_entity
             or not self._is_base_eligible(entity_id)
         ):
@@ -128,7 +210,8 @@ class _TransitionsMixin:
         self._queue_entity_evaluations(affected, collect_occurrences=True)
 
     def _clear_sequences(self) -> None:
-        self._public_snapshot_dirty |= bool(self._sequence_progress)
+        if self._sequence_progress:
+            self._invalidate_public_snapshot()
         for _token, cancel, _due in self._sequence_timers.values():
             cancel()
         self._sequence_timers.clear()
@@ -139,7 +222,7 @@ class _TransitionsMixin:
         if timer is not None:
             timer[1]()
         if self._sequence_progress.pop(alert_id, None) is not None:
-            self._public_snapshot_dirty = True
+            self._invalidate_public_snapshot()
 
     def _observe_sequence(
         self,
@@ -159,8 +242,7 @@ class _TransitionsMixin:
         was_pending = progress.is_pending
         evidence = progress.observe(state, now, previous=previous)
         if was_pending or progress.is_pending:
-            self._queued_public_refresh = True
-            self._public_snapshot_dirty = True
+            self._queue_public_refresh()
         if evidence is not None and state is not None:
             self._transition_confirmed[alert_id] = TransitionObservation(
                 rule, state, None, transition_value(rule, state), now, now, evidence
@@ -169,10 +251,7 @@ class _TransitionsMixin:
 
     def _pending_sequence_alerts(self) -> list[dict[str, Any]]:
         """Project proven progress into pending, without persisting an episode."""
-        if (
-            not self.monitoring_enabled
-            or self._runtime_phase is not RuntimePhase.RUNNING
-        ):
+        if not self.monitoring_enabled or not self._runtime_running:
             return []
         pending = []
         for alert_id, progress in self._sequence_progress.items():
@@ -236,7 +315,7 @@ class _TransitionsMixin:
             self._sequence_timers.pop(alert_id, None)
             if (
                 not self.monitoring_enabled
-                or self._runtime_phase is not RuntimePhase.RUNNING
+                or not self._runtime_running
                 or not self._is_base_eligible(entity_id)
                 or self._transition_rules_by_id.get(progress.rule.id) != progress.rule
             ):
@@ -511,5 +590,6 @@ class _TransitionsMixin:
                     self._fire_started(record)
                 changed = True
             self._schedule_timer(record)
-        self._public_snapshot_dirty |= changed
+        if changed:
+            self._invalidate_public_snapshot()
         return changed

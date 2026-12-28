@@ -9,7 +9,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import partial, wraps
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from homeassistant.components.persistent_notification import (
     async_create as async_create_persistent_notification,
@@ -23,7 +23,6 @@ from homeassistant.const import (
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
 )
-from homeassistant.core import CoreState
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.translation import async_get_translations
 from homeassistant.util import dt as dt_util
@@ -42,14 +41,9 @@ from .const import (
     TRANSITION_SOURCES,
     VARIATION_SOURCES,
 )
-from .history_statistics import aggregate_history
-from .models import AlertHistoryEntry, AlertRecord, AlertStatus, Rule, calculate_due_at
-from .packs import PACKS, PACKS_BY_ID, backups, integration_errors, reset_pack_runtimes
-from .rule_evaluation import transition_value
-from .runtime_phase import RuntimePhase
-from .sequences import SequenceProgress
-from .storage import StorageDurabilitySnapshot
-from .transactions import async_finish_non_interruptible
+from .models import AlertRecord, AlertStatus, Rule, calculate_due_at
+from .packs import PACKS, PACKS_BY_ID, reset_pack_runtimes
+from .transactions import RuleRuntimeSnapshot, async_finish_non_interruptible
 from .validation import (
     merge_rule_update,
     validate_config,
@@ -70,6 +64,11 @@ from .yaml_io import (
     rule_to_yaml_data,
 )
 
+if TYPE_CHECKING:
+    from .manager_state import AlertStateSnapshot
+    from .manager_templates import TemplateSnapshot
+    from .manager_transitions import TransitionSnapshot
+
 _LOGGER = logging.getLogger(__name__)
 
 _DELETED_ENTITIES_LIMIT = 50
@@ -80,22 +79,12 @@ class _ConfigurationSnapshot:
     """In-memory state required to roll back one configuration transaction."""
 
     config: dict[str, Any]
-    records: dict[str, AlertRecord]
-    pending_history: list[AlertHistoryEntry]
-    administratively_removed: set[str]
-    sequence_progress: dict[str, SequenceProgress]
-    transition_confirmed: dict[str, Any]
-    transition_observations: dict[str, Any]
-    variation_baselines: dict[str, float]
-    variation_baselines_dirty: bool
+    state: AlertStateSnapshot
+    transitions: TransitionSnapshot
+    rule_runtime: RuleRuntimeSnapshot
+    templates: TemplateSnapshot
     pack_runtime: dict[str, dict[str, Any]]
     pack_snapshots: dict[str, Any]
-    unverified_restored_alert_ids: set[str]
-    rule_template_render_info: dict[tuple[str, str], Any]
-    rule_message_render_info: dict[tuple[str, str], Any]
-    rule_next_evaluation: dict[str, datetime]
-    rule_rechecks: set[str]
-    storage_durability: StorageDurabilitySnapshot
 
 
 def _serialize_config_mutation(
@@ -141,7 +130,7 @@ def _serialize_runtime_mutation(
 
 def _ensure_runtime_mutable(manager: Any) -> None:
     """Reject mutations after the shutdown boundary."""
-    if manager._unloading or manager._runtime_phase is RuntimePhase.STOPPING:
+    if manager._stopping:
         raise RuntimeError("Alert Manager is stopping")
 
 
@@ -177,15 +166,6 @@ class _ApiMixin:
         )
         return deepcopy(source)
 
-    def public_snapshot(self) -> dict[str, Any]:
-        """Return active and pending lists without resolved history."""
-        if (
-            self._startup_reconciliation_snapshot is not None
-            and self._last_public_snapshot is not None
-        ):
-            return deepcopy(self._last_public_snapshot)
-        return self._build_public_snapshot()
-
     def frontend_snapshot(self) -> dict[str, Any]:
         """Include current registry identities without enlarging recorder attributes."""
         entity_ids = {}
@@ -196,25 +176,6 @@ class _ApiMixin:
                 or default_id
             )
         return {**self.public_snapshot(), "entity_ids": entity_ids}
-
-    async def async_history_statistics_snapshot(self, days: int) -> dict[str, Any]:
-        """Aggregate an immutable history snapshot outside the event loop."""
-        return await self.hass.async_add_executor_job(
-            aggregate_history, tuple(self.history), days, dt_util.now().astimezone(UTC)
-        )
-
-    async def async_history_snapshot(
-        self, statistics_days: int | None = None
-    ) -> dict[str, Any]:
-        """Capture entries, retention and optional statistics before yielding."""
-        entries = tuple(self.history)
-        result: dict[str, Any] = self.get_history_config()
-        if statistics_days is not None:
-            result["statistics"] = await self.async_history_statistics_snapshot(
-                statistics_days
-            )
-        events = await self.history_storage.async_serialize(entries)
-        return {**result, "events": events, "count": len(events)}
 
     async def async_test_notification_profile(self, profile_id: str) -> dict[str, Any]:
         """Send a test without creating or changing any alert state."""
@@ -262,7 +223,7 @@ class _ApiMixin:
         self._validate_rule_template(rule)
 
         if rule.source in HISTORY_SOURCES:
-            return await self._async_test_analysis(rule, history_days)
+            return await self._analysis.async_preview(rule, history_days)
         baseline_compatible = existing_rule is not None and (
             _variation_reference_signature(existing_rule)
             == _variation_reference_signature(rule)
@@ -342,22 +303,7 @@ class _ApiMixin:
                 return {**base, "status": "error", "reason": "entity_not_found"}
             if not self._is_base_eligible(entity_id):
                 return {**base, "status": "error", "reason": "entity_disabled"}
-            progress = self._sequence_progress.get(f"rule:{rule.id}:{entity_id}")
-            if progress is None or progress.rule != rule:
-                progress = SequenceProgress(rule)
-            snapshot = progress.snapshot(state, dt_util.now())
-            step = (
-                rule.steps[progress.index] if progress.index < len(rule.steps) else None
-            )
-            return {
-                **base,
-                "status": "indeterminate",
-                "reason": "sequence_required",
-                "operator": step["operator"] if step else None,
-                "comparison_value": step["value"] if step else None,
-                "raw_value": transition_value(rule, state),
-                "sequence": snapshot,
-            }
+            return {**base, **self._preview_sequence(rule, state)}
         if rule.source in TRANSITION_SOURCES:
             return {
                 **base,
@@ -529,56 +475,19 @@ class _ApiMixin:
         if limit == self.config["history_limit"]:
             return self.get_history_config()
 
-        async with self._history_archive_lock:
-            previous_config = deepcopy(self.config)
-            previous_history = list(self.history)
-            self.config["history_limit"] = limit
-            history_changed = self._trim_history()
-            history_saved = False
-            try:
-                if history_changed:
-                    await self.history_storage.async_save(self.history)
-                    history_saved = True
-                await self._async_save_main_store()
-            except BaseException:
-                self.config = previous_config
-                self.history = previous_history
-                if history_saved:
-                    try:
-                        await self.history_storage.async_save(previous_history)
-                    except Exception:
-                        _LOGGER.exception(
-                            "Unable to restore alert history "
-                            "after retention update failure"
-                        )
-                raise
-            # Keep the complete queue, including concurrent arrivals, until commit.
-            self._trim_pending_history()
-        async_dispatcher_send(self.hass, SIGNAL_HISTORY_UPDATED)
+        await self._async_apply_history_limit(limit)
         return self.get_history_config()
 
     @_serialize_runtime_mutation
     async def async_clear_history(self) -> dict[str, Any]:
         """Delete history only, preserving every current runtime record."""
-        async with self._history_archive_lock:
-            await self.history_storage.async_save([])
-            self.history = []
-            self._pending_history = []
-        async_dispatcher_send(self.hass, SIGNAL_HISTORY_UPDATED)
+        await self._async_remove_history()
         return await self.async_history_snapshot()
 
     @_serialize_runtime_mutation
     async def async_delete_history(self, event_ids: list[str]) -> dict[str, Any]:
         """Delete selected occurrences without changing live alerts or new archives."""
-        selected = set(event_ids)
-        async with self._history_archive_lock:
-            remaining = [e for e in self.history if e.event_id not in selected]
-            changed = len(remaining) != len(self.history)
-            if changed:
-                await self.history_storage.async_save(remaining)
-                self.history = remaining
-        if changed:
-            async_dispatcher_send(self.hass, SIGNAL_HISTORY_UPDATED)
+        await self._async_remove_history(set(event_ids))
         return await self.async_history_snapshot()
 
     @_serialize_config_mutation
@@ -598,7 +507,7 @@ class _ApiMixin:
             self.config["monitoring_enabled"] = enabled
             try:
                 self._apply_monitoring_change(enabled)
-                self._reset_analysis_schedule()
+                self._analysis.reset()
                 if enabled:
                     await self.async_evaluate_all(
                         save=False,
@@ -615,7 +524,7 @@ class _ApiMixin:
                 async_dismiss_persistent_notification(
                     self.hass, MONITORING_NOTIFICATION_ID
                 )
-                self._emit_resume_events(previous.records)
+                self._emit_resume_events(previous.state.records)
             else:
                 reset_pack_runtimes(self.hass)
                 self._cancel_all_pack_rechecks()
@@ -633,9 +542,7 @@ class _ApiMixin:
         else:
             self._freeze_pending_alerts(dt_util.now())
             self._clear_rule_intervals()
-            self._clear_sequences()
-            self._transition_observations.clear()
-            self._transition_confirmed.clear()
+            self._reset_transitions()
             self._clear_variation_baselines()
             self._pack_runtime.clear()
 
@@ -715,12 +622,7 @@ class _ApiMixin:
 
     def get_packs(self) -> list[dict[str, Any]]:
         """Return backend-owned pack metadata with current availability."""
-        packs = [pack.as_public_dict(self.hass) for pack in PACKS]
-        for pack in packs:
-            for field in pack.get("config_fields", ()):
-                if field["type"] == "config_entries":
-                    field["options"] = integration_errors.entry_options(self.hass)
-        return packs
+        return [pack.as_public_dict(self.hass) for pack in PACKS]
 
     async def async_validate_rule_yaml(
         self, raw_yaml: str, *, rule_id: str | None = None
@@ -753,6 +655,14 @@ class _ApiMixin:
             parse_notification_profile_yaml, raw_yaml, profile_id
         )
 
+    async def _async_export_config_backup(self) -> str:
+        """Validate live rule sources before exporting a locked backup snapshot."""
+        candidate = await self.hass.async_add_executor_job(
+            validate_config, self.get_config()
+        )
+        self._validate_config_rule_sources(candidate)
+        return await self.hass.async_add_executor_job(dump_config_yaml, candidate)
+
     async def async_export_config_yaml(self) -> str:
         """Return a deterministic, runtime-free YAML configuration export."""
         if self.recovery_active:
@@ -774,8 +684,7 @@ class _ApiMixin:
         async with self._config_mutation_lock:
             _ensure_runtime_mutable(self)
             record = self.records.get(alert_id)
-            progress = self._sequence_progress.get(alert_id)
-            if record is None and (progress is None or not progress.is_pending):
+            if record is None and not self._sequence_is_pending(alert_id):
                 raise ValueError(f"Unknown or resolved alert id: {alert_id}")
             if not self._periodic_check_ready():
                 raise ValueError("Alert reevaluation requires running monitoring")
@@ -787,12 +696,9 @@ class _ApiMixin:
                 await async_finish_non_interruptible(
                     self.async_evaluate_entity(entity_id)
                 )
-                return alert_id in self.records or bool(
-                    (progress := self._sequence_progress.get(alert_id))
-                    and progress.is_pending
-                )
+                return alert_id in self.records or self._sequence_is_pending(alert_id)
         # Never wait for the Recorder queue while holding the mutation lock.
-        return await self._async_recheck_analysis(alert_id, record)
+        return await self._analysis.async_recheck(alert_id, record)
 
     async def async_acknowledge(
         self,
@@ -898,7 +804,7 @@ class _ApiMixin:
             for record in changes
         ]
         for record in changes:
-            self._public_snapshot_dirty = True
+            self._invalidate_public_snapshot()
             record.record_acknowledgement(
                 acknowledged,
                 now,
@@ -963,9 +869,7 @@ class _ApiMixin:
             or not record.acknowledged
             or record.acknowledged_until is None
             or record.acknowledged_until.astimezone(UTC) != deadline.astimezone(UTC)
-            or not self.monitoring_enabled
-            or self._runtime_phase is not RuntimePhase.RUNNING
-            or self.hass.state is not CoreState.running
+            or not self._monitoring_live
         ):
             return
         now = dt_util.now()
@@ -1104,7 +1008,7 @@ class _ApiMixin:
                             COHERENCE_ENTITY_ID, save=False, publish=False
                         )
                 if labels_changed:
-                    self._public_snapshot_dirty = True
+                    self._invalidate_public_snapshot()
                     for record in self.records.values():
                         if record.details.type in labels_changed:
                             record.details.labels = list(
@@ -1181,48 +1085,40 @@ class _ApiMixin:
                 await self._async_finalize_rule_update(old_rule, rule, set())
             self._publish_if_changed()
             return {"config": self.get_config(), "summary": summary}
-        previous = self._configuration_snapshot()
-        previous_history = list(self.history)
-        previous_recovery_active = self.recovery_active
+        previous = self._configuration_snapshot(include_history=True)
         previous_monitoring_enabled = self.monitoring_enabled
 
         with self.notification_runtime.events_paused():
             self._cancel_all_timers()
             try:
-                self._recovery_active = False
-                self.config = candidate
-                if previous_monitoring_enabled != self.monitoring_enabled:
-                    self._apply_monitoring_change(self.monitoring_enabled)
-                self._refresh_config_caches()
-                self.storage.pack_runtime = self._pack_runtime
-                self._rebuild_rule_index()
-                imported_by_id = {rule.id: rule for rule in self._rules}
-                edited_messages: list[Rule] = []
-                for previous_rule in previous.config["rules"]:
-                    old_rule = Rule.from_dict(previous_rule)
-                    rule = imported_by_id.get(old_rule.id)
-                    self._prepare_rule_update(old_rule, rule)
-                    if rule is not None and old_rule.message != rule.message:
-                        edited_messages.append(rule)
-                self._reconcile_flapping_settings()
-                self._refresh_pack_entry_listeners()
-                self._pack_availability = self._current_pack_availability()
-                await self.async_evaluate_all(
-                    save=False,
-                    publish=False,
-                    emit_events=False,
-                )
-                for rule in edited_messages:
-                    self._refresh_edited_rule_messages(rule)
-                self._reschedule_hidden_pending_visibility(dt_util.now())
-                await self._async_save_state()
-                self._persistence_ready = True
-                self._immediate_state_save_required = False
-                self._variation_baselines_dirty = False
+                with self._recovery.importing() as previous_recovery_active:
+                    self.config = candidate
+                    if previous_monitoring_enabled != self.monitoring_enabled:
+                        self._apply_monitoring_change(self.monitoring_enabled)
+                    self._refresh_config_caches()
+                    self.storage.pack_runtime = self._pack_runtime
+                    self._rebuild_rule_index()
+                    imported_by_id = {rule.id: rule for rule in self._rules}
+                    edited_messages: list[Rule] = []
+                    for previous_rule in previous.config["rules"]:
+                        old_rule = Rule.from_dict(previous_rule)
+                        rule = imported_by_id.get(old_rule.id)
+                        self._prepare_rule_update(old_rule, rule)
+                        if rule is not None and old_rule.message != rule.message:
+                            edited_messages.append(rule)
+                    self._reconcile_flapping_settings()
+                    self._replace_pack_availability_snapshot()
+                    await self.async_evaluate_all(
+                        save=False,
+                        publish=False,
+                        emit_events=False,
+                    )
+                    for rule in edited_messages:
+                        self._refresh_edited_rule_messages(rule)
+                    self._reschedule_hidden_pending_visibility(dt_util.now())
+                    await self._async_commit_import()
             except BaseException:
-                self._recovery_active = previous_recovery_active
                 self._restore_configuration_snapshot(previous)
-                self.history = previous_history
                 raise
 
             self.notification_runtime.discard_batches()
@@ -1236,14 +1132,14 @@ class _ApiMixin:
                     async_dismiss_persistent_notification(
                         self.hass, MONITORING_NOTIFICATION_ID
                     )
-                    self._emit_resume_events(previous.records, emit_events=False)
+                    self._emit_resume_events(previous.state.records, emit_events=False)
                 else:
                     reset_pack_runtimes(self.hass)
                     self._cancel_all_pack_rechecks()
                     self._cancel_all_timers()
                 async_dispatcher_send(self.hass, SIGNAL_MONITORING_UPDATED)
             if self.monitoring_enabled and not monitoring_changed:
-                self._emit_resume_events(previous.records, emit_events=False)
+                self._emit_resume_events(previous.state.records, emit_events=False)
             await self._async_refresh_notification_runtime(reset_reminders=True)
         if coherence_schedule_changed or previous_recovery_active:
             self._refresh_coherence_schedule()
@@ -1251,7 +1147,7 @@ class _ApiMixin:
         async_dispatcher_send(self.hass, SIGNAL_HISTORY_UPDATED)
         await self._async_sync_monitoring_notification()
         if previous_recovery_active:
-            await self._async_resolve_config_recovery()
+            self._recovery.resolve()
         self._publish_if_changed(force=True)
         return {"config": self.get_config(), "summary": summary}
 
@@ -1356,9 +1252,7 @@ class _ApiMixin:
         )
         if variation_definition_changed:
             for entity_id in set(old_rule.entity_ids) | set(rule.entity_ids):
-                key = f"{rule_id}:{entity_id}"
-                if self._variation_baselines.pop(key, None) is not None:
-                    self._variation_baselines_dirty = True
+                self._clear_variation_baseline(old_rule, entity_id)
 
         removed_entities = set(old_rule.entity_ids) - set(rule.entity_ids)
         if not rule.enabled:
@@ -1478,33 +1372,22 @@ class _ApiMixin:
         )
         self._publish_if_changed()
 
-    def _configuration_snapshot(self) -> _ConfigurationSnapshot:
+    def _configuration_snapshot(
+        self, *, include_history: bool = False
+    ) -> _ConfigurationSnapshot:
         """Copy the state needed to roll back a failed configuration write."""
         return _ConfigurationSnapshot(
             config=deepcopy(self.config),
-            records=deepcopy(self.records),
-            pending_history=list(self._pending_history),
-            administratively_removed=set(self._administratively_removed),
-            sequence_progress={
-                key: progress.copy()
-                for key, progress in self._sequence_progress.items()
-            },
-            transition_confirmed=dict(self._transition_confirmed),
-            transition_observations=dict(self._transition_observations),
-            variation_baselines=dict(self._variation_baselines),
-            variation_baselines_dirty=self._variation_baselines_dirty,
+            state=self._snapshot_alert_state(include_history=include_history),
+            transitions=self._snapshot_transitions(),
+            rule_runtime=self._snapshot_rule_runtime(),
+            templates=self._snapshot_templates(),
             pack_runtime=deepcopy(self._pack_runtime),
             pack_snapshots={
                 pack.id: pack.snapshot_handler(self.hass)
                 for pack in PACKS
                 if pack.snapshot_handler is not None
             },
-            unverified_restored_alert_ids=set(self._unverified_restored_alert_ids),
-            rule_template_render_info=dict(self._rule_template_render_info),
-            rule_message_render_info=dict(self._rule_message_render_info),
-            rule_next_evaluation=dict(self._rule_next_evaluation),
-            rule_rechecks=set(self._rule_recheck_timers),
-            storage_durability=self.storage.durability_snapshot(),
         )
 
     def _restore_configuration_snapshot(
@@ -1514,40 +1397,22 @@ class _ApiMixin:
         """Restore configuration, records, indexes and pending timers."""
         self._cancel_all_timers()
         self.config = snapshot.config
-        self._pending_history = snapshot.pending_history
-        self._administratively_removed = snapshot.administratively_removed
-        self._clear_sequences()
-        self._sequence_progress = snapshot.sequence_progress
-        self._transition_confirmed = snapshot.transition_confirmed
-        self._transition_observations = snapshot.transition_observations
-        self._variation_baselines = snapshot.variation_baselines
-        self._variation_baselines_dirty = snapshot.variation_baselines_dirty
+        self._restore_transitions(snapshot.transitions)
+        self._restore_variation_baselines(snapshot.rule_runtime)
         self._pack_runtime = snapshot.pack_runtime
         for pack in PACKS:
             if pack.restore_handler is not None and pack.id in snapshot.pack_snapshots:
                 pack.restore_handler(self.hass, snapshot.pack_snapshots[pack.id])
-        self._unverified_restored_alert_ids = set(
-            snapshot.unverified_restored_alert_ids
-        )
-        self._rule_template_render_info = dict(snapshot.rule_template_render_info)
-        self._rule_message_render_info = dict(snapshot.rule_message_render_info)
-        self._replace_records(snapshot.records)
-        self.storage.variation_baselines = self._variation_baselines
+        self._restore_templates(snapshot.templates)
+        self._restore_alert_state(snapshot.state)
         self.storage.pack_runtime = self._pack_runtime
-        self.storage.restore_durability_snapshot(snapshot.storage_durability)
         self._rebuild_rule_index()
+        self._resume_template_dependencies(snapshot.templates)
         self._refresh_tracking()
         self._reschedule_record_timers()
-        self._clear_rule_intervals()
-        if not self._unloading and self._runtime_phase is not RuntimePhase.STOPPING:
-            self._rule_next_evaluation = snapshot.rule_next_evaluation
-            for alert_id in snapshot.rule_rechecks:
-                self._schedule_rule_recheck(alert_id)
-        self._cancel_pack_recheck(backups.PACK_ID, backups.AUTOMATIC)
-        if self._health_enabled(backups.AUTOMATIC):
-            self._queue_entity_evaluations((backups.AUTOMATIC,))
-        for alert_id, progress in self._sequence_progress.items():
-            self._schedule_sequence(alert_id, alert_id.rsplit(":", 1)[1], progress)
+        self._restore_rule_intervals(snapshot.rule_runtime)
+        self._refresh_backup_deadline()
+        self._resume_sequences()
 
     def _remove_rule_instances(self, rule_id: str, entity_ids: set[str]) -> None:
         """Remove configuration-owned instances without user resolution events."""
