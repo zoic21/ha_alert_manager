@@ -671,7 +671,10 @@ test("historical results localize dates, warn about gaps and escape dynamic data
   const item = { ...event, end: 1767225600, entity_id: "sensor.<script>", unit: "<img>",
     count: 1, missing: 1, learning: 3, valid: 5, episodes: [event] };
   const markup = panel._renderRuleTestResult({ history_days: 7, results: [item] });
-  assert.match(markup, /1 alerte.*7 j/);
+  assert.match(markup, /1 alerte simulée.*7 derniers jours/);
+  assert.match(markup, /5 contrôles analysés sur 9/);
+  assert.match(markup, /Au-dessus de la plage habituelle/);
+  assert.match(markup, /30,5 <span>&lt;img&gt;<\/span>/);
   assert.match(markup, /01:05/);
   assert.match(markup, /En cours en fin de simulation/);
   assert.match(markup, /30,5/);
@@ -684,7 +687,73 @@ test("historical results localize dates, warn about gaps and escape dynamic data
   ] });
   assert.match(missing, /Données insuffisantes/);
   assert.match(missing, /Trop de changements/);
-  assert.doesNotMatch(missing, /0 alerte|NaN|Invalid Date/);
+  assert.match(missing, /sensor\.&lt;script&gt;/);
+  assert.doesNotMatch(missing, /0 alerte|Aucune alerte|NaN|Invalid Date|analysis-track/);
+});
+
+test("the simulation separates overall coverage from the latest reading and its reference days", () => {
+  const panel = historyPanel("fr", "anomaly");
+  panel._hass = { config: { time_zone: "Europe/Paris" } };
+  const start = Date.parse("2026-12-28T13:30:00Z") / 1000;
+  const item = { entity_id: "sensor.infra_vmc_energie", unit: "kWh", reference_mode: "time_slot",
+    start, end: start + 3600, valid: 492, learning: 516, missing: 0, count: 0, episodes: [],
+    reference_count: 10, value: 0.01143, match: false, band: [0.01147, 0.00918, 0.01376] };
+  const markup = panel._renderRuleTestResult({ history_days: 7, results: [item] });
+  assert.match(markup, /Aucune alerte simulée.*7 derniers jours/);
+  assert.match(markup, /<ha-expansion-panel class="analysis-coverage">/);
+  assert.match(markup, /492 contrôles analysés sur 1\s008/);
+  assert.match(markup, /En apprentissage · 516/);
+  assert.match(markup, /28 déc\. 2026 · 14:30 – 15:30/);
+  assert.match(markup, /0,01143 <span>kWh/);
+  assert.match(markup, /Dans la plage habituelle/);
+  assert.match(markup, /--analysis-position: 49\.38\d+%/);
+  assert.match(markup, /0,00918.*Borne basse.*0,01147.*Médiane.*0,01376.*Borne haute/);
+  assert.match(markup, /10 jours de référence pour ce créneau/);
+  assert.doesNotMatch(markup, /class="rule-test-entity"|analysis-episodes|rules\.analysis\./);
+});
+
+test("the gauge compares the reading, not the alert state, and handles flat or missing references", () => {
+  const panel = historyPanel("en", "anomaly");
+  const item = { entity_id: "sensor.temperature", start: 1767222000, end: 1767225600, unit: "°C",
+    valid: 1, missing: 0, learning: 0, count: 0, episodes: [], band: [-3, -6, 0], match: false };
+  const display = (value, changes = {}) => panel._renderRuleTestResult({
+    history_days: 1, results: [{ ...item, value, ...changes }],
+  });
+  for (const [value, position] of [[-6, 15], [-3, 50], [0, 85]]) {
+    const markup = display(value);
+    assert.match(markup, /No simulated alerts.*Last 24 hours/);
+    assert.match(markup, /Within the usual range/);
+    assert.ok(markup.includes(`--analysis-position: ${position}%`));
+    assert.doesNotMatch(markup, /analysis-coverage|rules\.analysis\./);
+  }
+  assert.match(display(-100), /Below the usual range[\s\S]*--analysis-position: 0%/);
+  assert.match(display(100), /Above the usual range[\s\S]*--analysis-position: 100%/);
+  const flat = display(0, { band: [0, 0, 0] });
+  assert.match(flat, /Within the usual range[\s\S]*Median · 0 °C/);
+  assert.doesNotMatch(flat, /analysis-track|NaN|Infinity/);
+  const skipped = display(-3, { match: null, missing: 1 });
+  assert.match(skipped, /Check not evaluated/);
+  assert.doesNotMatch(skipped, /analysis-track|Within the usual range/);
+  assert.doesNotMatch(display(0, { band: null }), /analysis-track|analysis-status/);
+});
+
+test("multi-entity replay keeps each history, errors and limited episode list separate", () => {
+  const panel = historyPanel("en", "anomaly");
+  const event = { start: 1767225900, end: 1767229500, value: 30, band: [20, 16, 24] };
+  const item = { entity_id: "sensor.first", unit: "°C", start: 1767222000, end: 1767225600,
+    valid: 500, missing: 0, learning: 0, count: 101, episodes: Array(100).fill(event), value: 21, band: event.band };
+  const markup = panel._renderRuleTestResult({ history_days: 30, results: [item,
+    { ...item, entity_id: "sensor.second", valid: 0, learning: 500, match: null, count: 0, episodes: [] },
+    { entity_id: "sensor.third", error: "recorder_history_truncated" },
+  ] });
+  assert.match(markup, /101 simulated alerts.*Last 30 days/);
+  assert.equal(markup.match(/class="rule-test-entity"/g).length, 2);
+  assert.equal(markup.match(/class="analysis-episode"/g).length, 100);
+  assert.match(markup, /sensor\.first.*101 alerts/);
+  assert.match(markup, /Only the last 100 episodes/);
+  assert.match(markup, /sensor\.second.*Insufficient data/);
+  assert.match(markup, /sensor\.third/);
+  assert.doesNotMatch(markup, /undefined|NaN|rules\.analysis\./);
 });
 
 test("anomaly drafts compare with a baseline using only the three preset sensitivities", () => {
@@ -863,10 +932,11 @@ test("24 h replay shows both local dates and shorter slots show the starting wee
     count: 1, episodes: [{ start: start + 86700, window_start: start, window_end: start + 86400, reference_count: 7 }] };
   const display = () => renderAnalysisResult({ history_days: 7, results: [item] },
     { t: panel._t, language: "fr", timeZone: "Europe/Paris" });
-  assert.match(display(), /Du 21\/12\/2026 00:00 au 22\/12\/2026 00:00 · 8 jours de référence[\s\S]*00:00 · 7 jours de référence/);
+  assert.match(display(), /21\/12\/2026 00:00 – 22\/12\/2026 00:00[\s\S]*8 jours de référence pour ce créneau/);
+  assert.match(display(), /Du 21\/12\/2026 00:00 au 22\/12\/2026 00:00 · 7 jours de référence/);
   assert.doesNotMatch(display(), /00:00 – 00:00|undefined|NaN|rules\.analysis\./);
   Object.assign(item, { reference_mode: "day_type", window: 7200, end: start + 7200, count: 0, episodes: [] });
-  assert.match(display(), /lundi de 00:00 à 02:00 · 8 jours de référence/);
+  assert.match(display(), /lundi 21 déc\. 2026 · 00:00 – 02:00[\s\S]*8 jours de référence pour ce créneau/);
 });
 
 test("time slot simulations send the unsaved mode and show the actual local window and coverage", async () => {
@@ -907,7 +977,7 @@ test("time slot simulations send the unsaved mode and show the actual local wind
   assert.equal(request.rule.evaluation_interval, undefined);
   const markup = panel._renderRuleTestResult();
   assert.match(markup, /Créneau 01:20 – 03:20 · 8 jours de référence/);
-  assert.match(markup, /Créneau 02:20 – 04:20 · 9 jours de référence/);
+  assert.match(markup, /19 déc\. 2026 · 02:20 – 04:20[\s\S]*9 jours de référence pour ce créneau/);
   assert.match(markup, /moins de sept jours de référence/);
   assert.doesNotMatch(markup, /undefined|NaN|rules\.analysis\./);
 });

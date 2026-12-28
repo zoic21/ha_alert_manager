@@ -187,7 +187,13 @@ analysis:
 
 If an existing **Unusual behavior** rule has a fixed threshold, its summary shows meter total thresholds below 1 m³ in litres. For example, a threshold of `0.0059` m³ appears as **5.9 L**. Both bounds of a range use the same unit. YAML, simulation and evaluation keep the meter’s original unit.
 
-**Simulate** replays the last seven days using the unsaved settings. This covers a full week independently of the measurement window and reference period. A rule comparing the same hours over 14 days still uses 14 earlier days for each check. It starts with no open alert, uses earlier measurements for reference and confirmation, and only looks backwards at each step. An incident already under way can appear at the first qualifying check. Expand each entity to see coverage, the latest reading and the 100 most recent episodes, including trigger values, expected ranges and recovery times. The total includes all episodes. The preview leaves live alerts, timers, storage and notifications untouched. Its range is never saved with the rule.
+**Simulate** replays the last seven days using the unsaved settings. This covers a full week independently of the measurement window and reference period. A rule comparing the same hours over 14 days still uses 14 earlier days for each check. It starts with no open alert, uses earlier measurements for reference and confirmation, and only looks backwards at each step. An incident already under way can appear at the first qualifying check. The preview leaves live alerts, timers, storage and notifications untouched. Its range is never saved with the rule.
+
+The summary counts all simulated alerts. If the rule monitors several entities, expand one to see its results.
+
+- **Partial history** shows how many checks could be analyzed. Expand it to see which checks were skipped because data was missing or the rule was still learning.
+- **Latest time slot** shows the last measurement and the number of comparable days. For an anomaly with a learned range, the marker shows where the reading falls relative to the lower bound, median and upper bound. An out-of-range reading alone may not trigger the rule. Direction, thresholds and consecutive detections still apply.
+- **Simulated alert details** lists up to 100 recent episodes, including trigger values, expected ranges and recovery times.
 
 Missing or incomplete windows cannot open or clear an alert. Check the entity's Recorder inclusion, statistics support and retention if the preview shows gaps. Very busy raw histories are split into bounded reads. If Recorder still truncates a response, use a statistical measurement or a shorter reference history. Monitoring checks the most recent closed window on startup or resume. It does not send missed historical notifications.
 

@@ -3,6 +3,21 @@ export const responsiveStyles = `
     .analysis-measure { grid-template-columns: minmax(282px, 1fr) minmax(0, 1fr); }
   }
   @container (max-width: 495px) {
+    .analysis-summary > div, .analysis-coverage-heading > div {
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 2px;
+    }
+    .analysis-summary span ha-icon { display: none; }
+    .analysis-legend { justify-content: flex-start; }
+    .analysis-summary + .rule-test-entities .rule-test-entity-header {
+      grid-template-columns: auto minmax(0, 1fr);
+      gap: 2px 8px;
+      padding-block: 6px;
+    }
+    .analysis-summary + .rule-test-entities .rule-test-entity-header ha-icon { grid-row: span 2; }
+    .analysis-reading { padding: 12px; }
+    .analysis-value { font-size: 23px; }
     .analysis-grid { gap: 10px; }
     .analysis-measure > .analysis-metric,
     .analysis-detection:has([data-delta-direction]) > .field { grid-column: 1 / -1; }
@@ -14,6 +29,8 @@ export const responsiveStyles = `
     .rule-condition-heading ha-button { max-width: 100%; }
   }
   @container (max-width: 350px) {
+    .analysis-ticks { font-size: 13px; }
+    .analysis-ticks small { font-size: 12px; }
     .fields.rule-condition-fields, .analysis-grid {
       grid-template-columns: minmax(0, 1fr);
     }
@@ -278,6 +295,7 @@ export const responsiveStyles = `
 
   /* Small screens */
   @media (max-width: 700px) {
+    .rule-test-result:has(.analysis-summary) { padding: 12px; }
     main {
       padding: 12px;
     }

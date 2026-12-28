@@ -5140,24 +5140,94 @@ function analysisSummary(rule, t, unit, language, stateLabel) {
   return `${base}${direction} · ${operator} ${values.join(" / ")}`;
 }
 
+function renderAnalysisCoverage(item, tr, num) {
+  const { valid = 0, learning = 0, missing = 0 } = item;
+  const total = valid + learning + missing;
+  if (!total) return "";
+  const counts = { valid: num.format(valid), total: num.format(total) };
+  if (!learning && !missing) {
+    return `<small>${tr(valid === 1 ? "complete_one" : "complete", counts)}</small>`;
+  }
+  const checks = tr(valid === 1 ? "checked_one" : "checked", counts);
+  return `<ha-expansion-panel class="analysis-coverage">
+    <div slot="header" class="analysis-coverage-heading">
+      <ha-icon icon="mdi:alert-outline" aria-hidden="true"></ha-icon>
+      <div><strong>${tr("partial")}</strong><span>${checks}</span></div>
+    </div>
+    <div class="analysis-coverage-details">
+      <div class="analysis-breakdown" aria-hidden="true">
+        ${[valid, learning, missing].map((n) => `<span style="flex: ${n / total}"></span>`).join("")}
+      </div>
+      <div class="analysis-legend">
+        <span>${tr("valid_checks")} · ${num.format(valid)}</span>
+        <span>${tr("learning_checks")} · ${num.format(learning)}</span>
+        <span>${tr("missing_checks")} · ${num.format(missing)}</span>
+      </div>
+      ${learning ? `<small>${tr(item.reference_mode ? "slot_learning" : "learning")}</small>` : ""}
+      ${missing ? `<small>${tr("missing")}</small>` : ""}
+    </div>
+  </ha-expansion-panel>`;
+}
+
+function renderLatestMeasurement(item, tr, fmt) {
+  const { value, band } = item;
+  const measure = band && item.unit && value != null ? `${fmt(value, false)} <span>${esc(item.unit)}</span>` : fmt(value);
+  const reading = `<strong class="analysis-value">${measure}</strong>`;
+  if (item.match === null || !Number.isFinite(value)) {
+    return `<div class="analysis-line">${reading}<small>${tr("not_evaluated")}</small></div>`;
+  }
+  if (!band) return reading;
+  const [median, low, high] = band;
+  const below = value < low;
+  const above = value > high;
+  const status = below ? "below_range" : above ? "above_range" : "in_range";
+  const icon = below ? "arrow-down-circle-outline" : above ? "arrow-up-circle-outline" : "check-circle-outline";
+  const line = `<div class="analysis-line">${reading}
+    <span class="analysis-status${below || above ? "" : " in-range"}"><ha-icon icon="mdi:${icon}" aria-hidden="true"></ha-icon>${tr(status)}</span>
+  </div>`;
+  // A constant reference has a single expected value, not a plottable interval.
+  if (high === low) return `${line}<small>${tr("median")} · ${fmt(median)}</small>`;
+  const position = Math.max(0, Math.min(100, 15 + 70 * ((value - low) / (high - low))));
+  const tick = (label, v) => `<div><strong>${fmt(v, false)}</strong><small>${tr(label)}</small></div>`;
+  return `${line}
+    <div class="analysis-scale">
+      <div class="analysis-track" aria-hidden="true"><span style="--analysis-position: ${position}%"></span></div>
+      <div class="analysis-ticks">${tick("lower_bound", low)}${tick("median", median)}${tick("upper_bound", high)}</div>
+    </div>`;
+}
+
 function renderAnalysisResult(result, { t, language, timeZone, rule }) {
   const tr = (key, vars) => esc(t(`rules.analysis.${key}`, vars));
-  const date = new Intl.DateTimeFormat(language || undefined, { timeZone: timeZone || undefined, dateStyle: "short", timeStyle: "short" });
-  const clock = new Intl.DateTimeFormat(language || undefined, { timeZone: timeZone || undefined, timeStyle: "short" });
-  const weekday = new Intl.DateTimeFormat(language || undefined, { timeZone: timeZone || undefined, weekday: "long" });
+  const formatter = (options) => new Intl.DateTimeFormat(language || undefined, { timeZone: timeZone || undefined, ...options });
+  const date = formatter({ dateStyle: "short", timeStyle: "short" });
+  const day = formatter({ dateStyle: "medium" });
+  const clock = formatter({ timeStyle: "short" });
+  const weekday = formatter({ weekday: "long" });
   const num = new Intl.NumberFormat(language || undefined, { maximumFractionDigits: 5 });
   const showDate = (time) => esc(date.format(time * 1000));
+  const windowText = ({ start, end, reference_mode: mode }) => {
+    if (start == null || start >= end) return showDate(end);
+    const from = start * 1000;
+    const to = end * 1000;
+    const prefix = mode && mode !== "time_slot" ? `${weekday.format(from)} ` : "";
+    if (day.format(from) !== day.format(to)) return `${esc(prefix)}${showDate(start)} – ${showDate(end)}`;
+    return esc(`${prefix}${day.format(from)} · ${clock.format(from)} – ${clock.format(to)}`);
+  };
   const plural = new Intl.PluralRules(language || undefined);
   const label = (key, vars) => tr(plural.select(vars.count) === "one" ? `${key}_one` : key, vars);
   const count = result.results.reduce((sum, item) => sum + (item.count ?? 0), 0);
-  const incomplete = result.results.some((item) => item.error || item.missing || item.learning);
+  const multiple = result.results.length > 1;
+  const summary = !result.results.some((item) => item.valid) ? tr("insufficient")
+    : count ? label("summary", { count }) : tr("no_alerts");
+  const partial = multiple && result.results.some((item) => item.error || item.missing || item.learning);
   const cards = result.results.map((item) => {
     if (item.error) return `<ha-alert alert-type="warning"><code>${esc(item.entity_id)}</code> · ${esc(t(`errors.${item.error}`))}</ha-alert>`;
     const litres = periodInLitres(rule, item.unit);
-    const fmt = (v) => {
+    const fmt = (v, withUnit = true) => {
       if (v == null) return "—";
       if (rule?.source === "period" && rule.analysis?.metric === "duration") return esc(durationText.call({ _t: t }, v));
-      return esc(litres ? `${num.format(v * 1000)} L` : `${num.format(v)} ${item.unit}`);
+      const unit = litres ? "L" : item.unit;
+      return esc([num.format(litres ? v * 1000 : v), withUnit && unit].filter(Boolean).join(" "));
     };
     const bounds = (band) => band ? `<div>${tr("median")} ${fmt(band[0])} · ${tr("range")} ${fmt(band[1])} – ${fmt(band[2])}</div>` : "";
     const slot = (entry) => {
@@ -5174,20 +5244,35 @@ function renderAnalysisResult(result, { t, language, timeZone, rule }) {
         end: clock.format((entry.window_end ?? entry.end) * 1000), count: entry.reference_count,
       })}</div>`;
     };
-    const status = !item.valid ? "mdi:help-circle-outline" : item.count ? "mdi:alert-outline" : "mdi:check-circle-outline";
-    return `<ha-expansion-panel outlined class="rule-test-entity" ${result.results.length === 1 ? "expanded" : ""}>
-      <div slot="header" class="rule-test-entity-header"><ha-icon icon="${status}"></ha-icon><code>${esc(item.entity_id)}</code><span>${item.valid ? label("alerts", item) : tr("insufficient")}</span></div>
-      <div class="analysis-results">
-        <div>${tr(item.missing || item.learning ? "coverage" : "complete", item)}</div>
-        <div>${tr("latest")} · ${showDate(item.end)} · <strong>${fmt(item.value)}</strong>${slot(item)}${bounds(item.band)}</div>
-        ${item.learning ? `<small>${tr(item.reference_mode ? "slot_learning" : "learning", item)}</small>` : ""}
-        ${item.missing ? `<small>${tr("missing", item)}</small>` : ""}
+    const details = `<div class="analysis-results">
+      ${renderAnalysisCoverage(item, tr, num)}
+      <div class="analysis-reading">
+        <div class="analysis-line"><strong>${tr(item.reference_mode ? "latest_slot" : "latest")}</strong><small>${windowText(item)}</small></div>
+        ${renderLatestMeasurement(item, tr, fmt)}
+        ${item.reference_mode && item.reference_count != null ? `<small class="analysis-reference">
+          <ha-icon icon="mdi:history" aria-hidden="true"></ha-icon>${label("slot_days", { count: item.reference_count })}
+        </small>` : ""}
+      </div>
+      ${item.episodes.length ? `<ha-expansion-panel class="analysis-episodes" header="${tr("episodes")}">
         ${item.count > item.episodes.length ? `<small>${tr("limited")}</small>` : ""}
         ${item.episodes.map((event) => `<div class="analysis-episode"><strong>${showDate(event.start)} → ${event.end ? showDate(event.end) : tr("open")}</strong><div>${tr("observed")} ${fmt(event.value)}</div>${slot(event)}${bounds(event.band)}</div>`).join("")}
-      </div>
+      </ha-expansion-panel>` : ""}
+    </div>`;
+    if (!multiple) return details;
+    const status = !item.valid ? "mdi:help-circle-outline" : item.count ? "mdi:alert-outline" : "mdi:check-circle-outline";
+    return `<ha-expansion-panel outlined class="rule-test-entity">
+      <div slot="header" class="rule-test-entity-header"><ha-icon icon="${status}"></ha-icon><code>${esc(item.entity_id)}</code><span>${item.valid ? label("alerts", item) : tr("insufficient")}</span></div>
+      ${details}
     </ha-expansion-panel>`;
   }).join("");
-  return `<ha-alert role="status" alert-type="${incomplete ? "warning" : "info"}"><strong>${result.results.some((item) => item.valid) ? label("summary", { count, days: result.history_days }) : tr("insufficient")}</strong><div>${tr(incomplete ? "incomplete" : "dry_run")}</div></ha-alert><div class="rule-test-entities">${cards}</div>`;
+  return `<div class="analysis-summary" role="status" title="${tr("dry_run")}">
+    <ha-icon icon="mdi:flask-outline" aria-hidden="true"></ha-icon>
+    <div><strong>${summary}</strong><span><ha-icon icon="mdi:calendar-range" aria-hidden="true"></ha-icon>${label("last_days", { count: result.history_days })}</span></div>
+  </div>
+  <div class="rule-test-entities">
+    ${partial ? `<ha-alert alert-type="warning">${tr("incomplete")}</ha-alert>` : ""}
+    ${cards}
+  </div>`;
 }
 
 // Source: frontend-src/components/rule-preview.js
@@ -11943,7 +12028,7 @@ const ruleEditorStyles = `
     font-size: var(--ha-font-size-l, 16px);
     font-weight: var(--ha-font-weight-medium, 500);
   }
-  .rule-identity ha-icon {
+  .rule-identity ha-icon, .analysis-summary > ha-icon {
     flex: none;
     color: var(--primary-color);
     border-radius: 50%;
@@ -12080,21 +12165,141 @@ const ruleEditorStyles = `
     padding-block: 8px;
     min-width: 0;
   }
-  .analysis-results {
-    display: grid;
-    gap: 8px;
-    margin: 0 16px 16px;
+  .rule-test-result:has(.analysis-summary) {
+    container-type: inline-size;
+    color: var(--primary-text-color);
+    --input-fill-color: transparent;
     overflow-wrap: anywhere;
     font-variant-numeric: tabular-nums;
-    max-height: 45vh;
-    overflow-y: auto;
+  }
+  .analysis-summary, .analysis-summary > div, .analysis-summary span,
+  .analysis-line, .analysis-status, .analysis-reference, .analysis-coverage-heading,
+  .analysis-coverage-heading > div, .analysis-legend, .analysis-legend span {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .analysis-summary, .analysis-coverage-heading { gap: 10px; }
+  .analysis-summary > div, .analysis-coverage-heading > div, .analysis-line, .analysis-legend {
+    flex: 1;
+    min-width: 0;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+  }
+  .analysis-summary strong {
+    font-size: var(--ha-font-size-l, 16px);
+    font-weight: var(--ha-font-weight-medium, 500);
+  }
+  .analysis-summary span, .analysis-results small {
+    margin: 0;
+    color: var(--secondary-text-color);
+    font-size: var(--ha-font-size-s, 13px);
+    font-weight: var(--ha-font-weight-normal, 400);
+    line-height: 1.45;
+  }
+  .analysis-results {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+    line-height: 1.4;
+  }
+  .rule-test-entity > .analysis-results { margin: 0 4px 12px; }
+  .analysis-coverage {
+    --expansion-panel-content-padding: 0;
+    --expansion-panel-summary-padding: 0 12px;
+    --ha-card-border-radius: var(--ha-border-radius-m, 10px);
+    border-radius: var(--ha-card-border-radius);
+    background: color-mix(in srgb, var(--warning-color) 11%, var(--card-background-color));
+  }
+  .analysis-coverage-heading {
+    padding-block: 7px;
+    color: color-mix(in srgb, var(--warning-color) 36%, var(--primary-text-color));
+  }
+  .analysis-coverage-heading ha-icon {
+    --mdc-icon-size: 20px;
+    flex: none;
+    color: color-mix(in srgb, var(--warning-color) 72%, var(--primary-text-color));
+  }
+  .analysis-coverage-heading span, .analysis-legend {
+    font-size: var(--ha-font-size-s, 13px);
+    font-weight: var(--ha-font-weight-normal, 400);
+  }
+  .analysis-coverage-details {
+    display: grid;
+    gap: 8px;
+    padding: 2px 12px 12px;
+    --learning-fill: repeating-linear-gradient(120deg, var(--warning-color) 0 4px,
+      color-mix(in srgb, var(--warning-color) 55%, var(--card-background-color)) 4px 7px);
+  }
+  .analysis-breakdown { display: flex; height: 10px; border-radius: 6px; overflow: hidden; }
+  .analysis-legend span::before {
+    content: "";
+    width: 10px;
+    height: 10px;
+    flex: none;
+    border-radius: 3px;
+  }
+  .analysis-breakdown span:first-child, .analysis-legend span:first-child::before { background: var(--primary-color); }
+  .analysis-breakdown span:nth-child(2), .analysis-legend span:nth-child(2)::before { background: var(--learning-fill); }
+  .analysis-breakdown span:last-child, .analysis-legend span:last-child::before { background: var(--secondary-text-color); }
+  .analysis-reading {
+    display: grid;
+    gap: 9px;
+    padding: 14px 16px;
+    border: 1px solid var(--divider-color);
+    border-radius: var(--ha-border-radius-xl, 16px);
+    --reading-color: color-mix(in srgb, var(--primary-color) 75%, var(--primary-text-color));
+  }
+  .analysis-reading strong, .analysis-coverage-heading strong { font-weight: var(--ha-font-weight-medium, 500); }
+  .analysis-value {
+    color: var(--reading-color);
+    font-size: var(--ha-font-size-2xl, 26px);
+    line-height: 1.2;
+  }
+  .analysis-value span { font-size: var(--ha-font-size-m, 14px); }
+  .analysis-summary span, .analysis-status, .analysis-reference { --mdc-icon-size: 16px; }
+  .analysis-status {
+    font-size: var(--ha-font-size-s, 13px);
+    font-weight: var(--ha-font-weight-medium, 500);
+  }
+  .analysis-status.in-range { color: color-mix(in srgb, var(--success-color) 74%, var(--primary-text-color)); }
+  .analysis-track {
+    position: relative;
+    margin: 10px 0;
+    height: 9px;
+    border-radius: 6px;
+    background: linear-gradient(to right, var(--divider-color) 15%,
+      color-mix(in srgb, var(--success-color) 48%, var(--card-background-color)) 15% 85%,
+      var(--divider-color) 85%);
+  }
+  .analysis-track span {
+    position: absolute;
+    top: 50%;
+    left: clamp(9px, var(--analysis-position), 100% - 9px);
+    transform: translate(-50%, -50%);
+    width: 18px;
+    height: 18px;
+    border: 2px solid var(--card-background-color);
+    border-radius: 50%;
+    background: var(--reading-color);
+  }
+  .analysis-ticks {
+    display: grid;
+    grid-template-columns: 30% 40% 30%;
+    text-align: center;
+    direction: ltr;
+  }
+  .analysis-ticks small { display: block; }
+  .analysis-reference {
+    justify-content: center;
+    border-top: 1px solid var(--divider-color);
+    padding-top: 10px;
+    margin-top: 4px;
   }
   .analysis-episode {
-    padding-top: 8px;
+    padding-block: 8px;
     border-top: 1px solid var(--divider-color);
-  }
-  .analysis-results small {
-    color: var(--secondary-text-color);
   }
   .rule-test-result:empty {
     display: none;
@@ -12127,6 +12332,10 @@ const ruleEditorStyles = `
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .analysis-summary + .rule-test-entities .rule-test-entity-header code {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
   .rule-test-details {
     padding: 4px 0 12px;
@@ -12232,6 +12441,21 @@ const responsiveStyles = `
     .analysis-measure { grid-template-columns: minmax(282px, 1fr) minmax(0, 1fr); }
   }
   @container (max-width: 495px) {
+    .analysis-summary > div, .analysis-coverage-heading > div {
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 2px;
+    }
+    .analysis-summary span ha-icon { display: none; }
+    .analysis-legend { justify-content: flex-start; }
+    .analysis-summary + .rule-test-entities .rule-test-entity-header {
+      grid-template-columns: auto minmax(0, 1fr);
+      gap: 2px 8px;
+      padding-block: 6px;
+    }
+    .analysis-summary + .rule-test-entities .rule-test-entity-header ha-icon { grid-row: span 2; }
+    .analysis-reading { padding: 12px; }
+    .analysis-value { font-size: 23px; }
     .analysis-grid { gap: 10px; }
     .analysis-measure > .analysis-metric,
     .analysis-detection:has([data-delta-direction]) > .field { grid-column: 1 / -1; }
@@ -12243,6 +12467,8 @@ const responsiveStyles = `
     .rule-condition-heading ha-button { max-width: 100%; }
   }
   @container (max-width: 350px) {
+    .analysis-ticks { font-size: 13px; }
+    .analysis-ticks small { font-size: 12px; }
     .fields.rule-condition-fields, .analysis-grid {
       grid-template-columns: minmax(0, 1fr);
     }
@@ -12507,6 +12733,7 @@ const responsiveStyles = `
 
   /* Small screens */
   @media (max-width: 700px) {
+    .rule-test-result:has(.analysis-summary) { padding: 12px; }
     main {
       padding: 12px;
     }

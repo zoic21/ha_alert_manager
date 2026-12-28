@@ -264,24 +264,94 @@ export function analysisSummary(rule, t, unit, language, stateLabel) {
   return `${base}${direction} · ${operator} ${values.join(" / ")}`;
 }
 
+function renderAnalysisCoverage(item, tr, num) {
+  const { valid = 0, learning = 0, missing = 0 } = item;
+  const total = valid + learning + missing;
+  if (!total) return "";
+  const counts = { valid: num.format(valid), total: num.format(total) };
+  if (!learning && !missing) {
+    return `<small>${tr(valid === 1 ? "complete_one" : "complete", counts)}</small>`;
+  }
+  const checks = tr(valid === 1 ? "checked_one" : "checked", counts);
+  return `<ha-expansion-panel class="analysis-coverage">
+    <div slot="header" class="analysis-coverage-heading">
+      <ha-icon icon="mdi:alert-outline" aria-hidden="true"></ha-icon>
+      <div><strong>${tr("partial")}</strong><span>${checks}</span></div>
+    </div>
+    <div class="analysis-coverage-details">
+      <div class="analysis-breakdown" aria-hidden="true">
+        ${[valid, learning, missing].map((n) => `<span style="flex: ${n / total}"></span>`).join("")}
+      </div>
+      <div class="analysis-legend">
+        <span>${tr("valid_checks")} · ${num.format(valid)}</span>
+        <span>${tr("learning_checks")} · ${num.format(learning)}</span>
+        <span>${tr("missing_checks")} · ${num.format(missing)}</span>
+      </div>
+      ${learning ? `<small>${tr(item.reference_mode ? "slot_learning" : "learning")}</small>` : ""}
+      ${missing ? `<small>${tr("missing")}</small>` : ""}
+    </div>
+  </ha-expansion-panel>`;
+}
+
+function renderLatestMeasurement(item, tr, fmt) {
+  const { value, band } = item;
+  const measure = band && item.unit && value != null ? `${fmt(value, false)} <span>${esc(item.unit)}</span>` : fmt(value);
+  const reading = `<strong class="analysis-value">${measure}</strong>`;
+  if (item.match === null || !Number.isFinite(value)) {
+    return `<div class="analysis-line">${reading}<small>${tr("not_evaluated")}</small></div>`;
+  }
+  if (!band) return reading;
+  const [median, low, high] = band;
+  const below = value < low;
+  const above = value > high;
+  const status = below ? "below_range" : above ? "above_range" : "in_range";
+  const icon = below ? "arrow-down-circle-outline" : above ? "arrow-up-circle-outline" : "check-circle-outline";
+  const line = `<div class="analysis-line">${reading}
+    <span class="analysis-status${below || above ? "" : " in-range"}"><ha-icon icon="mdi:${icon}" aria-hidden="true"></ha-icon>${tr(status)}</span>
+  </div>`;
+  // A constant reference has a single expected value, not a plottable interval.
+  if (high === low) return `${line}<small>${tr("median")} · ${fmt(median)}</small>`;
+  const position = Math.max(0, Math.min(100, 15 + 70 * ((value - low) / (high - low))));
+  const tick = (label, v) => `<div><strong>${fmt(v, false)}</strong><small>${tr(label)}</small></div>`;
+  return `${line}
+    <div class="analysis-scale">
+      <div class="analysis-track" aria-hidden="true"><span style="--analysis-position: ${position}%"></span></div>
+      <div class="analysis-ticks">${tick("lower_bound", low)}${tick("median", median)}${tick("upper_bound", high)}</div>
+    </div>`;
+}
+
 export function renderAnalysisResult(result, { t, language, timeZone, rule }) {
   const tr = (key, vars) => esc(t(`rules.analysis.${key}`, vars));
-  const date = new Intl.DateTimeFormat(language || undefined, { timeZone: timeZone || undefined, dateStyle: "short", timeStyle: "short" });
-  const clock = new Intl.DateTimeFormat(language || undefined, { timeZone: timeZone || undefined, timeStyle: "short" });
-  const weekday = new Intl.DateTimeFormat(language || undefined, { timeZone: timeZone || undefined, weekday: "long" });
+  const formatter = (options) => new Intl.DateTimeFormat(language || undefined, { timeZone: timeZone || undefined, ...options });
+  const date = formatter({ dateStyle: "short", timeStyle: "short" });
+  const day = formatter({ dateStyle: "medium" });
+  const clock = formatter({ timeStyle: "short" });
+  const weekday = formatter({ weekday: "long" });
   const num = new Intl.NumberFormat(language || undefined, { maximumFractionDigits: 5 });
   const showDate = (time) => esc(date.format(time * 1000));
+  const windowText = ({ start, end, reference_mode: mode }) => {
+    if (start == null || start >= end) return showDate(end);
+    const from = start * 1000;
+    const to = end * 1000;
+    const prefix = mode && mode !== "time_slot" ? `${weekday.format(from)} ` : "";
+    if (day.format(from) !== day.format(to)) return `${esc(prefix)}${showDate(start)} – ${showDate(end)}`;
+    return esc(`${prefix}${day.format(from)} · ${clock.format(from)} – ${clock.format(to)}`);
+  };
   const plural = new Intl.PluralRules(language || undefined);
   const label = (key, vars) => tr(plural.select(vars.count) === "one" ? `${key}_one` : key, vars);
   const count = result.results.reduce((sum, item) => sum + (item.count ?? 0), 0);
-  const incomplete = result.results.some((item) => item.error || item.missing || item.learning);
+  const multiple = result.results.length > 1;
+  const summary = !result.results.some((item) => item.valid) ? tr("insufficient")
+    : count ? label("summary", { count }) : tr("no_alerts");
+  const partial = multiple && result.results.some((item) => item.error || item.missing || item.learning);
   const cards = result.results.map((item) => {
     if (item.error) return `<ha-alert alert-type="warning"><code>${esc(item.entity_id)}</code> · ${esc(t(`errors.${item.error}`))}</ha-alert>`;
     const litres = periodInLitres(rule, item.unit);
-    const fmt = (v) => {
+    const fmt = (v, withUnit = true) => {
       if (v == null) return "—";
       if (rule?.source === "period" && rule.analysis?.metric === "duration") return esc(durationText.call({ _t: t }, v));
-      return esc(litres ? `${num.format(v * 1000)} L` : `${num.format(v)} ${item.unit}`);
+      const unit = litres ? "L" : item.unit;
+      return esc([num.format(litres ? v * 1000 : v), withUnit && unit].filter(Boolean).join(" "));
     };
     const bounds = (band) => band ? `<div>${tr("median")} ${fmt(band[0])} · ${tr("range")} ${fmt(band[1])} – ${fmt(band[2])}</div>` : "";
     const slot = (entry) => {
@@ -298,18 +368,33 @@ export function renderAnalysisResult(result, { t, language, timeZone, rule }) {
         end: clock.format((entry.window_end ?? entry.end) * 1000), count: entry.reference_count,
       })}</div>`;
     };
-    const status = !item.valid ? "mdi:help-circle-outline" : item.count ? "mdi:alert-outline" : "mdi:check-circle-outline";
-    return `<ha-expansion-panel outlined class="rule-test-entity" ${result.results.length === 1 ? "expanded" : ""}>
-      <div slot="header" class="rule-test-entity-header"><ha-icon icon="${status}"></ha-icon><code>${esc(item.entity_id)}</code><span>${item.valid ? label("alerts", item) : tr("insufficient")}</span></div>
-      <div class="analysis-results">
-        <div>${tr(item.missing || item.learning ? "coverage" : "complete", item)}</div>
-        <div>${tr("latest")} · ${showDate(item.end)} · <strong>${fmt(item.value)}</strong>${slot(item)}${bounds(item.band)}</div>
-        ${item.learning ? `<small>${tr(item.reference_mode ? "slot_learning" : "learning", item)}</small>` : ""}
-        ${item.missing ? `<small>${tr("missing", item)}</small>` : ""}
+    const details = `<div class="analysis-results">
+      ${renderAnalysisCoverage(item, tr, num)}
+      <div class="analysis-reading">
+        <div class="analysis-line"><strong>${tr(item.reference_mode ? "latest_slot" : "latest")}</strong><small>${windowText(item)}</small></div>
+        ${renderLatestMeasurement(item, tr, fmt)}
+        ${item.reference_mode && item.reference_count != null ? `<small class="analysis-reference">
+          <ha-icon icon="mdi:history" aria-hidden="true"></ha-icon>${label("slot_days", { count: item.reference_count })}
+        </small>` : ""}
+      </div>
+      ${item.episodes.length ? `<ha-expansion-panel class="analysis-episodes" header="${tr("episodes")}">
         ${item.count > item.episodes.length ? `<small>${tr("limited")}</small>` : ""}
         ${item.episodes.map((event) => `<div class="analysis-episode"><strong>${showDate(event.start)} → ${event.end ? showDate(event.end) : tr("open")}</strong><div>${tr("observed")} ${fmt(event.value)}</div>${slot(event)}${bounds(event.band)}</div>`).join("")}
-      </div>
+      </ha-expansion-panel>` : ""}
+    </div>`;
+    if (!multiple) return details;
+    const status = !item.valid ? "mdi:help-circle-outline" : item.count ? "mdi:alert-outline" : "mdi:check-circle-outline";
+    return `<ha-expansion-panel outlined class="rule-test-entity">
+      <div slot="header" class="rule-test-entity-header"><ha-icon icon="${status}"></ha-icon><code>${esc(item.entity_id)}</code><span>${item.valid ? label("alerts", item) : tr("insufficient")}</span></div>
+      ${details}
     </ha-expansion-panel>`;
   }).join("");
-  return `<ha-alert role="status" alert-type="${incomplete ? "warning" : "info"}"><strong>${result.results.some((item) => item.valid) ? label("summary", { count, days: result.history_days }) : tr("insufficient")}</strong><div>${tr(incomplete ? "incomplete" : "dry_run")}</div></ha-alert><div class="rule-test-entities">${cards}</div>`;
+  return `<div class="analysis-summary" role="status" title="${tr("dry_run")}">
+    <ha-icon icon="mdi:flask-outline" aria-hidden="true"></ha-icon>
+    <div><strong>${summary}</strong><span><ha-icon icon="mdi:calendar-range" aria-hidden="true"></ha-icon>${label("last_days", { count: result.history_days })}</span></div>
+  </div>
+  <div class="rule-test-entities">
+    ${partial ? `<ha-alert alert-type="warning">${tr("incomplete")}</ha-alert>` : ""}
+    ${cards}
+  </div>`;
 }
