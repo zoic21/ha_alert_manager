@@ -1,7 +1,7 @@
 import { RANGE_RULE_OPERATORS, TEXT_RULE_OPERATORS, TRANSITION_RULE_SOURCES, VARIATION_RULE_SOURCES } from "../utils/constants.js";
 import { comparisonFreeRule, durationText, isAnalysisSource } from "../utils/formatting.js";
 import { esc } from "../utils/escaping.js";
-import { historySettings, historyInterval, analysisUnit, confirmationTiming, referenceLimits } from "./history-rule.js";
+import { historySettings, anomalyInterval, analysisUnit, confirmationTiming, periodInLitres, referenceLimits, scaleVolume } from "./history-rule.js";
 
 // Describe the draft only. The rule tester remains the sole source of evaluation results.
 function previewComparison(rule, subject, unit, tr, format) {
@@ -9,12 +9,12 @@ function previewComparison(rule, subject, unit, tr, format) {
   const range = RANGE_RULE_OPERATORS.has(rule.operator);
   if (!values.length || values.some((v) => !v) || (range && values.length !== 2)) return "";
   const text = TEXT_RULE_OPERATORS.has(rule.operator);
-  // Only the summary changes units. Keep both bounds of a range in the same unit.
-  const litres = isAnalysisSource(rule.source) && rule.analysis?.metric === "change"
-    && unit === "m³" && values.every((value) => Math.abs(Number(value)) < 1);
+  // Keep both bounds of a range in the same unit.
+  const litres = periodInLitres(rule, unit) || (rule.source === "anomaly" && rule.analysis?.metric === "change"
+    && unit === "m³" && values.every((value) => Math.abs(Number(value)) < 1));
   const items = values.map((value) => {
     if (text) return tr("quoted", { value });
-    if (litres) return `${format((Number(value) * 1000).toPrecision(15))} L`;
+    if (litres) return `${format(scaleVolume(value, 1000))} L`;
     return [format(value), unit].filter(Boolean).join(" ");
   });
   const negative = items.length > 1 && ["not_equals", "not_contains"].includes(rule.operator);
@@ -27,23 +27,31 @@ function previewComparison(rule, subject, unit, tr, format) {
 
 function historyPreview(rule, unit, tr, duration, format) {
   const config = historySettings(rule);
-  const step = historyInterval(config.window);
-  const mode = config.reference_mode;
-  const limits = referenceLimits(mode, config.window);
   const state = String(config.target_state ?? "").trim();
   if (config.target_state !== undefined && !state) return [];
+  const count = config.confirmations;
+  if (!Number.isInteger(count) || count < 1 || count > 12) return [];
+  const metric = tr(config.metric, { state });
+  if (rule.source === "period") {
+    const condition = previewComparison(rule, metric, analysisUnit(config, unit), tr, format);
+    if (!condition) return [];
+    const interval = config.window === 86400 ? tr("interval_24h") : duration(config.window);
+    const summary = tr(count === 1 ? "one_interval" : "intervals", { condition, duration: interval, count });
+    return [summary, "", count === 1 ? [] : [tr("observed_duration", { duration: duration(config.window * count) })]];
+  }
+  const step = anomalyInterval(config.window);
+  const mode = config.reference_mode;
+  const limits = referenceLimits(mode, config.window);
   const subject = tr(config.window === 86400 ? "hours_24" : "window", {
-    subject: tr(config.metric, { state }), duration: duration(config.window),
+    subject: metric, duration: duration(config.window),
   });
   const hasThreshold = !comparisonFreeRule(rule.source, rule.operator);
   const condition = !hasThreshold
     ? tr(config.direction, { subject })
     : previewComparison(rule, config.direction ? tr(`also_${config.direction}`, { subject }) : subject,
       analysisUnit(config, unit), tr, format);
-  const count = config.confirmations;
   const lookback = config.reference_periods;
-  if (!condition || !Number.isInteger(count) || count < 1 || count > 12
-    || (config.sensitivity && (!Number.isInteger(lookback) || lookback < limits.min || lookback > limits.max))) return [];
+  if (!condition || !Number.isInteger(lookback) || lookback < limits.min || lookback > limits.max) return [];
   const details = [];
   if (config.parts > 1) {
     details.push(tr("parts", { duration: duration(config.window / config.parts) }));

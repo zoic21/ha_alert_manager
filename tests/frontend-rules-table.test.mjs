@@ -416,6 +416,15 @@ test("rules display their title without a status icon on desktop and mobile", ()
   }
 });
 
+test("period rows display and sort by the full observation time", async () => {
+  const { buildRuleTableRows } = await import("../frontend-src/views/rules.js");
+  const rows = buildRuleTableRows([
+    { id: "water", source: "period", analysis: { window: 1200, confirmations: 6 } },
+    { id: "power", source: "anomaly", analysis: { window: 3600, confirmations: 3 } },
+  ], { t: (key) => key, summarizeRule: () => "", formatDuration: (value) => `${value} s` });
+  assert.deepEqual(rows.map(({ duration, durationSort }) => [duration, durationSort]), [["7200 s", 7200], ["3600 s", 3600]]);
+});
+
 test("sequence rows omit duration while simple rules retain zero delay", async () => {
   const { buildRuleTableRows } = await import("../frontend-src/views/rules.js");
   const rows = buildRuleTableRows([

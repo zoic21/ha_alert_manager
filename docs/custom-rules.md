@@ -14,7 +14,7 @@ For example, **Current value** can alert when a fridge stays above 9.5 °C for 4
 
 Expand the rule name to edit its name, entities or labels. **Advanced settings** holds optional fields such as the attribute, additional Jinja condition and minimum evaluation interval. For every rule type, expand **Message and options** below the summary to edit the alert message, control when it updates or configure flapping detection if available. Changes to the switch in the editor take effect when you save.
 
-For period analysis and unusual behavior, choose the measurement and window first. Use **Period analysis** for a fixed threshold. Use **Unusual behavior** to compare with past measurements, optionally requiring a fixed threshold as well. Use **Compare with** to choose the reference. Under **Alert when**, choose **Higher than usual**, **Lower than usual** or **Either direction**. These options compare the measurement with its usual range, so a change from the previous reading alone does not trigger an alert. Select **Custom** sensitivity to edit the minimum gaps and spread multiplier under **Advanced settings**. The collapsed row keeps all three values visible. Select **Simulate** next to **Save** to see the results at the top of the editor.
+For period analysis and unusual behavior, choose the measurement and window first. In **Period analysis**, choose a threshold for each interval and the number of consecutive matches. Use **Unusual behavior** to compare with past measurements, optionally requiring a fixed threshold as well. Use **Compare with** to choose the reference. Under **Alert when**, choose **Higher than usual**, **Lower than usual** or **Either direction**. These options compare the measurement with its usual range, so a change from the previous reading alone does not trigger an alert. Select **Custom** sensitivity to edit the minimum gaps and spread multiplier under **Advanced settings**. The collapsed row keeps all three values visible. Select **Simulate** next to **Save** to see the results at the top of the editor.
 
 Each selected entity is evaluated independently and has its own alert. A configuration supports up to **500 rules**, with **50 entities per rule**. Rules can be enabled, disabled, duplicated and edited without writing an automation.
 
@@ -75,7 +75,7 @@ attribute comparisons omit the unit.
 | Operation | YAML source | Use it to |
 | --- | --- | --- |
 | Current value | `value` | Compare the state or an attribute with an expected value, threshold or range. |
-| Period analysis | `period` | Compare an aggregate over a completed window with a threshold or range. |
+| Period analysis | `period` | Compare each complete interval with a threshold or range for one or more intervals in a row. |
 | Unusual behavior | `anomaly` | Compare with previous periods or the same hours on earlier days. Optionally require a threshold too. |
 | Change since a condition was met | `value_variation` | Measure a numeric change from a baseline recorded when a Jinja condition becomes true. |
 | Sequence | `value_sequence` | Recognize 2–20 ordered conditions on the same state or attribute before creating an alert. |
@@ -101,7 +101,7 @@ A Jinja rendering error is indeterminate, **not a recovery**: it preserves exist
 
 Select an entity, choose **Period analysis** or **Unusual behavior**, then choose the measurement and window. The editor suggests the mean when all selected sensors have `state_class: measurement`. Otherwise it starts with **Meter total**. Each entity has its own history. No extra helper or automation is required. The optional message can use `{{ value }}` for the computed measurement. These operations use recorded states or statistics, so they omit attribute selection and Jinja conditions.
 
-The editor offers **Minimum value** and **Maximum value** only in **Unusual behavior**. Switching to **Period analysis** keeps the window and uses **Average** for these two measurements. Other measurements stay the same. Existing period rules and YAML using `min` or `max` keep their original calculation until you choose a different measurement. To alert when a value stays above or below a fixed threshold, use **Current value** with a trigger delay.
+The editor offers **Minimum value** and **Maximum value** only in **Unusual behavior**. Switching to **Period analysis** keeps the window and uses **Average** for these two measurements. Other measurements stay the same. Switching a 20-minute period to **Unusual behavior** selects its nearest available window of 15 minutes. Existing period rules and YAML using `min` or `max` keep their original calculation until you choose a different measurement. To alert when a value stays above or below a fixed threshold, use **Current value** with a trigger delay.
 
 | Measurement | Data required from Home Assistant Recorder |
 | --- | --- |
@@ -112,7 +112,33 @@ The editor offers **Minimum value** and **Maximum value** only in **Unusual beha
 | Sum of values (`sum`) | Sum of new numeric states. Repeated identical reports cannot be counted separately. |
 | Time spent in a state, number of entries into a state (`duration`, `count`) | Raw history and a `target_state`, such as `on`. Time is in seconds. An ongoing state contributes time, without an extra entry at the start. |
 
-**Choose the analysis window.** Alert Manager checks the most recent window at intervals of one sixth of its length, with at least five minutes between checks. The summary shows the interval. This applies to both historical modes and every comparison.
+Both modes use complete intervals aligned to UTC clock boundaries. Checks run five minutes after the end of each interval to allow Recorder to save the data. Whole-hour windows use hourly statistics when the check interval and subdivisions allow it. Finer checks require five-minute statistics, which may have shorter retention. Raw metrics need the `recorder.get_history` action. Statistic metrics need `recorder.get_statistics`. Alert Manager derives the check interval, so omit `evaluation_interval` from historical rule YAML.
+
+#### Period analysis
+
+Choose **Interval length**, the comparison and its **Threshold per interval**, then **Repetition**. The rule checks each interval once. Every measurement uses this same timing. Available lengths are 5, 10, 15, 20 or 30 minutes and 1, 2, 3, 4, 6, 8, 12 or 24 hours.
+
+**Once** is the default. For repeated checks, the condition must hold separately in each of 1–12 consecutive intervals (`analysis.confirmations`). A failed check resets the series. A missing measurement blocks a new alert until the full series is available. An open alert ends on the first complete interval that fails the condition. Changing the interval keeps the repetition count. The summary and the **Duration** column show the total time covered.
+
+For example, select **Meter total**, **20 min**, **above**, **0.9 L** and **6 times in a row**. If each interval from 08:00 to 10:00 exceeds 0.9 L, the alert triggers at 10:05. A single large draw cannot compensate for a quiet interval. For meters in m³, the visual editor and simulation display totals in litres. YAML and `{{ value }}` use the original unit of the meter.
+
+```yaml
+name: Sustained water use
+entity_ids: [sensor.water_meter]
+source: period
+operator: above
+value: 0.0009
+analysis:
+  metric: change
+  window: 1200
+  confirmations: 6
+```
+
+**Updating existing period rules.** Check the interval, threshold, repetitions and any message mentioning a duration. Stored rules keep their values under the new timing. For example, six repetitions of a two-hour window now cover 12 hours. The old meter subdivision (`analysis.parts`) is discarded on load. Remove it from period YAML.
+
+#### Unusual behavior
+
+Checks use a rolling window. The time between checks is one sixth of the window length, with a minimum of five minutes.
 
 | Analysis window | Time between checks |
 | --- | --- |
@@ -120,31 +146,15 @@ The editor offers **Minimum value** and **Maximum value** only in **Unusual beha
 | 1, 2, 3 or 4 hours | 10, 20, 30 or 40 minutes respectively |
 | 6, 8, 12 or 24 hours | 1 hour, 1 hour 20 minutes, 2 hours or 4 hours respectively |
 
-A two-hour check at 10:05 covers 08:00–10:00. The next check at 10:25 covers 08:20–10:20. The five-minute offset allows Recorder to finish saving data. Windows align to UTC clock boundaries. Whole-hour windows use hourly statistics when the interval and subdivisions allow it. Finer checks require five-minute statistics, which may have shorter retention. Raw metrics need the `recorder.get_history` action. Statistic metrics need `recorder.get_statistics`.
+A two-hour check at 10:05 covers 08:00–10:00. The next check at 10:25 covers 08:20–10:20. A 24-hour window is checked every four hours.
 
 **Delay after first detection** in **Advanced settings** shows the wait and the total number of matching checks, including the first. New rules in the visual editor default to **No delay · 1 check**, which triggers the alert on the first match.
 
 For example, a one-hour analysis window means a check every 10 minutes. With **20 min · 3 checks**, a first match at 10:05 must still match at 10:15 and 10:25. The alert triggers at 10:25. A non-matching check resets the count. For unusual behavior, all matches must be on the same side of the usual range.
 
-The same timing applies to existing historical rules. Remove `evaluation_interval` from their YAML. The editor and engine derive it from `analysis.window`. When updating, check the confirmation delay and any message referring to complete calendar days. With a 24-hour window, two matching checks are now four hours apart. Seven matching checks span 24 hours.
-
 In the editor, changing the analysis window recalculates the frequency and keeps compatible delays and meter subdivisions. The editor warns when it resets an incompatible setting. `analysis.confirmations` counts matching checks from 1 to 12, including the first. The 20-minute delay above uses `confirmations: 3`.
 
 For **Meter total**, optionally turn on **Require regular increases**. Choose an **Interval** within the analysis window. A two-hour window with a 30-minute interval requires a positive increase in each of four half-hours (`analysis.parts: 4`). A single large draw fails this check. Several separate draws can pass it even if water did not flow continuously. Turning this off uses `parts: 1`. This option works independently of **Add a fixed threshold** in unusual behavior rules. A five-minute window cannot be subdivided.
-
-**Period analysis** compares the measurement against a number or range. This example detects more than 6 litres in two hours on a meter in m³, with consumption in all four half-hours.
-
-```yaml
-name: Sustained water use
-entity_ids: [sensor.water_meter]
-source: period
-operator: above
-value: 0.006
-analysis:
-  metric: change
-  window: 7200
-  parts: 4
-```
 
 For windows shorter than 24 hours, **Unusual behavior** defaults to the previous 7–90 complete periods (default 30). For a two-hour window, the references are consecutive two-hour periods even though the rule checks every 20 minutes. At least seven complete values are needed. The reference excludes the current window and the entire confirmation sequence.
 
@@ -163,7 +173,7 @@ analysis:
   confirmations: 2
 ```
 
-The blue summary shows meter total thresholds below 1 m³ in litres. For example, a threshold of `0.0059` m³ appears as **5.9 L**. Both bounds of a range use the same unit. The input, YAML, simulation and evaluation keep the meter’s original unit.
+In **Unusual behavior**, the blue summary shows meter total thresholds below 1 m³ in litres. For example, a threshold of `0.0059` m³ appears as **5.9 L**. Both bounds of a range use the same unit. The input, YAML, simulation and evaluation keep the meter’s original unit.
 
 **Simulate** replays the last seven days using the unsaved settings. This covers a full week independently of the measurement window and reference period. A rule comparing the same hours over 14 days still uses 14 earlier days for each check. It starts with no open alert, uses earlier measurements for reference and confirmation, and only looks backwards at each step. An incident already under way can appear at the first qualifying check. Expand each entity to see coverage, the latest reading and the 100 most recent episodes, including trigger values, expected ranges and recovery times. The total includes all episodes. The preview leaves live alerts, timers, storage and notifications untouched. Its range is never saved with the rule.
 
@@ -218,7 +228,7 @@ For this example, change `reference_mode` to `day_type` and `reference_periods` 
 
 Choose **Change since a condition was met** to track a change from a specific moment. For example, to check how much a room has warmed since the heating started, use the heating state as the Jinja condition. Alert Manager records the temperature when the condition becomes true and subtracts it from each current reading. It clears the starting value when the condition becomes false.
 
-For a rolling window, choose **Period analysis** and **Change from start to end**. With a two-hour window, each check compares the temperature at the end of the window with the temperature two hours earlier, regardless of when the heating started.
+For fixed intervals, choose **Period analysis** and **Change from start to end**. With a two-hour interval, each check compares the temperature at the end of that interval with the temperature at its start, regardless of when the heating started.
 
 ### Transitions and automatic resolution
 

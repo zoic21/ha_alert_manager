@@ -790,6 +790,20 @@ test("history defaults follow sensor classes only on entry and compatible settin
   assert.equal(conditionEditor(saved, "measurement").draft.analysis.metric, "max");
 });
 
+test("period and anomaly changes retain compatible controls only", () => {
+  const { controls, draft } = conditionEditor(rule({
+    source: "anomaly", analysis: { metric: "change", window: 7200, parts: 4, confirmations: 6 },
+  }));
+  controls["rule-source"].change("period");
+  assert.deepEqual(draft.analysis, { metric: "change", window: 7200, confirmations: 6 });
+  controls["rule-analysis-window"].change("1200");
+  assert.equal(draft.analysis.window, 1200);
+  controls["rule-source"].change("anomaly");
+  assert.equal(draft.analysis.window, 900);
+  assert.equal(draft.analysis.parts, 1);
+  assert.ok(!controls["rule-analysis-window"].options.some(({ value }) => value === "1200"));
+});
+
 test("minimum and maximum are offered only for anomalies and switch to average for period analysis", () => {
   const allowed = ["change", "delta", "sum", "mean", "duration", "count"];
   const { controls, draft } = conditionEditor(rule(), "measurement");

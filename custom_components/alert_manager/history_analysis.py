@@ -19,6 +19,7 @@ if TYPE_CHECKING:
 HISTORY_SOURCES = ("period", "anomaly")
 RAW_METRICS = ("duration", "count", "delta", "sum")
 WINDOWS = (300, 600, 900, 1800, 3600, 7200, 10800, 14400, 21600, 28800, 43200, 86400)
+PERIOD_WINDOWS = (*WINDOWS, 1200)
 # Robust standard deviations and a relative floor, including flat references.
 SENSITIVITIES = {"high": (2, 10), "normal": (3, 20), "low": (4, 35)}
 SETTLE = timedelta(minutes=5)
@@ -50,24 +51,23 @@ def validate_analysis(rule: Rule) -> None:
         raise ValueError("Invalid history settings")
     config = rule.analysis.copy()
     allowed = {"window", "metric", "confirmations"}
+    anomaly = rule.source == "anomaly"
     metric = config.get("metric")
     window = config.get("window")
     if metric not in (*RAW_METRICS, "change", "mean", "min", "max"):
         raise ValueError("Invalid history metric")
-    if type(window) is not int or window not in WINDOWS:
+    windows = WINDOWS if anomaly else PERIOD_WINDOWS
+    if type(window) is not int or window not in windows:
         raise ValueError("Invalid history window")
     if metric in ("duration", "count"):
         allowed.add("target_state")
         target = config.get("target_state")
         if not isinstance(target, str) or not target.strip() or len(target) > 255:
             raise ValueError("Invalid history target state")
-    if not _integer(
-        config.setdefault("confirmations", 2 if rule.source == "anomaly" else 1), 1, 12
-    ):
+    if not _integer(config.setdefault("confirmations", 2 if anomaly else 1), 1, 12):
         raise ValueError("Invalid history confirmations")
-    anomaly = rule.source == "anomaly"
-    # Historical timing is derived, never a second user setting.
-    rule.evaluation_interval = max(300, window // 6)
+    # Periods are adjacent complete intervals. Only anomalies use rolling windows.
+    rule.evaluation_interval = max(300, window // 6) if anomaly else window
     if anomaly and window == DAY:
         # A rolling day compares the same local hours on preceding dates.
         config.setdefault("reference_mode", "time_slot")
@@ -83,7 +83,7 @@ def validate_analysis(rule: Rule) -> None:
         "outside",
     ):
         raise ValueError("Invalid history comparison")
-    if metric == "change":
+    if anomaly and metric == "change":
         allowed.add("parts")
         parts = config.get("parts", 1)
         if not _integer(parts, 1, 12) or window % (300 * parts):

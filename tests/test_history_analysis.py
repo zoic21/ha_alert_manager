@@ -13,6 +13,7 @@ from custom_components.alert_manager.const import DATA_MANAGER
 from custom_components.alert_manager.history_analysis import Plan, analyze, make_plan
 from custom_components.alert_manager.manager import AlertManager
 from custom_components.alert_manager.models import Rule
+from custom_components.alert_manager.storage import _migrate_config_shape
 from custom_components.alert_manager.validation import merge_rule_update
 from custom_components.alert_manager.websocket import websocket_rule_test
 from custom_components.alert_manager.yaml_io import dump_rule_yaml, parse_rule_yaml
@@ -54,7 +55,8 @@ def evaluate(data, values, *, first=0, active=False, frozen=None):
     "data",
     [
         payload("duration", target_state="on"),
-        {**payload("change", parts=4), "evaluation_interval": 600},
+        {**payload("change", window=1200, confirmations=6), "evaluation_interval": 600},
+        payload("change", anomaly=True, parts=4),
         payload(
             anomaly=True, direction="down", sensitivity="custom", min_absolute=0.25
         ),
@@ -79,7 +81,9 @@ def test_yaml_and_storage_round_trip(data):
         payload("count", target_state=" "),
         payload(confirmations=13),
         payload(confirmations=False),
-        payload("change", parts=5),
+        payload("change", parts=4),
+        payload("change", anomaly=True, parts=5),
+        payload(anomaly=True, window=1200),
         payload(parts=1),
         payload(anomaly=True, reference_periods=6),
         payload(anomaly=True, reference_periods=91),
@@ -127,21 +131,74 @@ def test_statistics_require_full_buckets(metric, expected):
         assert analyze(rule, plan, rows[1:])["match"] is None
 
 
-def test_water_requires_consumption_in_every_segment():
+def test_stored_period_discards_obsolete_parts_without_changing_anomalies():
+    period = Rule.create(payload("change", window=7200, confirmations=6)).as_dict()
+    period["analysis"]["parts"] = 6
+    period["evaluation_interval"] = 1200
+    anomaly = Rule.create(payload("change", anomaly=True, parts=4)).as_dict()
+    config, changed = _migrate_config_shape({"rules": [period, anomaly]})
+    assert changed and _migrate_config_shape(config) == (config, False)
+    restored = Rule.from_dict(config["rules"][0])
+    assert restored.analysis == {"metric": "change", "window": 7200, "confirmations": 6}
+    assert restored.evaluation_interval == 7200 and restored.value == 10
+    assert config["rules"][1] == anomaly
+
+
+def test_water_requires_six_separate_twenty_minute_totals_in_live_and_replay():
     rule = Rule.create(
-        {**payload("change", parts=4, window=7200), "evaluation_interval": 600}
+        {**payload("change", window=1200, confirmations=6), "value": 0.0009}
     )
-    plan = make_plan(rule, NOW, 1)
-    assert plan.period == "5minute"
-    assert len(plan.ranges) == 72
-    assert plan.ranges[-1][1] - plan.ranges[-2][1] == 1200
-    start, end = plan.ranges[-1]
-    rows = [row(t, t + 300, change=1) for t in range(start - 300, end, 300)]
-    assert analyze(rule, plan, rows)["match"]
-    for item in rows[7:13]:
-        item["change"] = 0
-    sample = analyze(rule, plan, rows)
-    assert sample["value"] == 18 and not sample["match"]
+    now = NOW.replace(hour=10, minute=5)
+    live = make_plan(rule, now)
+    replay = make_plan(rule, now, days=1)
+    assert live.period == "5minute" and replay.first == 5
+    assert len(replay.ranges) == 72 + 5
+    start = int(now.replace(hour=8, minute=0).timestamp())
+    end = start + 7200
+    assert live.ranges == tuple((t, t + 1200) for t in range(start, end, 1200))
+    assert replay.ranges[-6:] == live.ranges
+    assert live.next_run == now + timedelta(minutes=20)
+    rows = [
+        row(t, t + 300, change=0.00025 if t >= start else 0)
+        for t in range(start - 1500, end, 300)
+    ]
+    before = make_plan(rule, now - timedelta(seconds=1))
+    assert not analyze(rule, before, rows)["match"]
+    result = analyze(rule, live, rows)
+    assert result["match"] and result["value"] == pytest.approx(0.001)
+    assert result["episodes"] == analyze(rule, replay, rows)["episodes"]
+    assert result["episodes"][0]["start"] == now.timestamp()
+    # A large draw cannot compensate for one interval at or below the threshold.
+    rows[5]["change"] = 1
+    for value, expected in [(0.000225, False), (0.0001, False), (None, None)]:
+        for item in rows[9:13]:
+            item["change"] = value
+        assert analyze(rule, live, rows)["match"] is expected
+        assert not analyze(rule, replay, rows)["episodes"]
+
+
+@pytest.mark.parametrize(
+    ("metric", "expected"), [("duration", 600), ("count", 1), ("delta", 2), ("sum", 4)]
+)
+def test_raw_periods_check_each_interval_independently(metric, expected):
+    settings = {"target_state": "3"} if metric in ("duration", "count") else {}
+    rule = Rule.create(
+        {**payload(metric, window=1200, confirmations=2, **settings), "value": 0}
+    )
+    plan = make_plan(rule, NOW)
+    start = plan.ranges[0][0]
+    rows = [row(start - 300, start, state="0")]
+    rows.extend(
+        row(t, t + 600, state=state)
+        for t, state in zip(
+            range(start, start + 2400, 600), ["1", "3", "1", "3"], strict=True
+        )
+    )
+    result = analyze(rule, plan, rows)
+    assert result["match"] and result["value"] == expected
+    for item in rows[1:3]:
+        item["state"] = "0"
+    assert not analyze(rule, plan, rows)["match"]
 
 
 @pytest.mark.parametrize(
@@ -189,7 +246,7 @@ def test_entry_exactly_on_left_edge():
 @pytest.mark.parametrize(("month", "day"), [(3, 29), (10, 25)])
 def test_rolling_days_wait_for_statistics_across_dst(month, day):
     tz = ZoneInfo("Europe/Paris")
-    rule = Rule.create(payload("change", window=86400))
+    rule = Rule.create(payload("change", anomaly=True, window=86400))
     point = datetime(2026, month, day, 12, 5, tzinfo=UTC).astimezone(tz)
     before = make_plan(rule, point - timedelta(seconds=1))
     plan = make_plan(rule, point)
@@ -317,6 +374,39 @@ async def tick(manager, hass):
             if task.get_name() == "alert_manager history analysis"
         )
     )
+
+
+def test_mean_rebuilds_consecutive_intervals_after_restart(
+    hass, entry, recorder, set_now
+):
+    calls, values = recorder
+    values[:] = [1] * 4 + [11] * 8
+    manager = AlertManager(hass, entry)
+    run = asyncio.run
+    run(manager.async_setup())
+    data = payload(window=1200, confirmations=3)
+    rule = run(manager.async_create_rule(data))
+    alert = f"rule:{rule['id']}:{ID}"
+    run(tick(manager, hass))
+    assert alert not in manager.records
+    due = NOW.replace(minute=25)
+    assert manager._analysis_due[rule["id"]] == due
+    run(manager.async_unload())
+    values.extend([12] * 4)
+    set_now(due)
+    manager = AlertManager(hass, entry)
+    run(manager.async_setup())
+    run(manager._async_finish_startup_reconciliation())
+    run(tick(manager, hass))
+    assert manager.records[alert].details.value == 12
+    assert calls[-1]["end_time"] - calls[-1]["start_time"] == timedelta(hours=1)
+    replay = run(manager.async_test_rule(data))["results"][0]
+    assert replay["count"] == 1 and replay["episodes"][0]["start"] == due.timestamp()
+    values.extend([10] * 4)
+    set_now(due + timedelta(minutes=20))
+    run(tick(manager, hass))
+    assert alert not in manager.records
+    run(manager.async_unload())
 
 
 def test_live_lifecycle_manual_checks_and_recorder_outage(
@@ -601,7 +691,7 @@ def test_busy_history_continues_at_the_first_omitted_transition(hass, monkeypatc
     result = asyncio.run(async_analyze(hass, [rule], NOW, days=1))[
         f"rule:{rule.id}:{ID}"
     ]
-    assert result["value"] == 2 and result["valid"] == 144
+    assert result["value"] == 2 and result["valid"] == 24
 
 
 def test_preview_never_delays_live_checks_or_updates_alerts(
@@ -731,6 +821,8 @@ def test_toggle_threshold_on_existing_anomaly_in_yaml_and_live_monitoring(
 @pytest.mark.parametrize("anomaly", [False, True])
 def test_automatic_history_intervals_use_the_same_clock_in_replay(width, step, anomaly):
     data = payload(window=width, anomaly=anomaly, confirmations=2)
+    if not anomaly:
+        step = width
     rule = Rule.create(data)
     assert rule.evaluation_interval == step
     assert parse_rule_yaml(dump_rule_yaml(rule)).evaluation_interval == step
@@ -774,12 +866,12 @@ def test_only_the_window_controls_the_history_interval():
     old = Rule.create({**payload(window=7200), "evaluation_interval": 600}).as_dict()
     assert (
         Rule.from_dict(merge_rule_update(old, {"name": "Meter"})).evaluation_interval
-        == 1200
+        == 7200
     )
     edit = {"analysis": {"window": 14400, "metric": "mean"}}
-    assert Rule.from_dict(merge_rule_update(old, edit)).evaluation_interval == 2400
+    assert Rule.from_dict(merge_rule_update(old, edit)).evaluation_interval == 14400
     edit["evaluation_interval"] = 0
-    assert Rule.from_dict(merge_rule_update(old, edit)).evaluation_interval == 2400
+    assert Rule.from_dict(merge_rule_update(old, edit)).evaluation_interval == 14400
     assert "evaluation_interval" not in dump_rule_yaml(Rule.from_dict(old))
     changed = {"source": "value", "operator": "above", "value": 2}
     assert Rule.from_dict(merge_rule_update(old, changed)).evaluation_interval == 0

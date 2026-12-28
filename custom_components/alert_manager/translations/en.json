@@ -451,7 +451,7 @@
       "invalid_history_reference_mode": "Choose a comparison available for this window in Unusual behavior.",
       "invalid_history_window": "Select a valid analysis window.",
       "invalid_history_target_state": "Enter the target state.",
-      "invalid_history_confirmations": "Select an available delay after first detection. In YAML, confirmations must be an integer from 1 to 12.",
+      "invalid_history_confirmations": "The number of consecutive checks must be an integer from 1 to 12.",
       "invalid_history_comparison": "Select a numeric comparison.",
       "invalid_history_parts": "Use equal sections that are multiples of five minutes.",
       "invalid_anomaly_settings": "Check the sensitivity and reference length (7–12 weeks for the same day, 28–90 days for weekdays and weekends, 7–90 periods otherwise).",
@@ -920,7 +920,7 @@
         "value_variation": "Track how much a value changes from the moment a condition is met.",
         "value_transition": "Detect a switch from one state to another.",
         "value_sequence": "Match a series of steps in order.",
-        "period": "Set a threshold for an average or total.",
+        "period": "Check a threshold over one or more consecutive intervals.",
         "anomaly": "Compare a measurement with its history."
       },
       "source_value": "Current value",
@@ -985,7 +985,7 @@
         "help_max": "Highest measurement recorded by Recorder.",
         "help_count": "Counts transitions into this state, excluding a state already in progress.",
         "help_duration": "Total time in seconds. Use the raw state value, for example on.",
-        "period_help": "When checks run more often than the length of the analysis period, the periods overlap.",
+        "period_help": "Each interval is independent. A failed check resets the count. Checks run 5 min after each interval ends so Home Assistant can finish saving the data.",
         "anomaly_help": "The usual range uses at least seven complete periods that do not overlap the current window. It stays fixed during an alert.",
         "dry_run": "The simulation uses completed periods and sends no notifications.",
         "alerts": "{count} alerts",
@@ -1022,7 +1022,12 @@
         "time_slot_24h": "Same time on previous days",
         "day_type_24h": "Same time · weekday or weekend",
         "same_weekday_24h": "Same weekday and time",
-        "rolling_details": "From {start} to {end} · {count} reference days"
+        "rolling_details": "From {start} to {end} · {count} reference days",
+        "slice": "Interval length",
+        "slice_threshold": "Threshold per interval",
+        "repeat": "Repetition",
+        "once": "Once",
+        "repeat_option": "{count} times in a row"
       },
       "source_value_variation": "Change since a condition was met",
       "source_value_transition": "Transition",
@@ -1127,7 +1132,11 @@
         "neither": "Alert when {subject} does not equal {value}",
         "contains_none": "Alert when {subject} contains none of {value}",
         "hours_24": "{subject} over the last 24 hours",
-        "hourly": "Checked every hour."
+        "hourly": "Checked every hour.",
+        "one_interval": "{condition} over one {duration} interval",
+        "intervals": "{condition} in each of {count} consecutive {duration} intervals",
+        "observed_duration": "Total observation time · {duration}",
+        "interval_24h": "24 h"
       }
     },
     "settings": {

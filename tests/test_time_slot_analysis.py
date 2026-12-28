@@ -377,10 +377,10 @@ def test_replay_checks_each_rolling_slot_against_matching_days_only():
     )
     regular = rule.as_dict()
     regular["source"] = "period"
+    regular["value"] = 0.0009
     regular["analysis"] = {
         "metric": "change",
-        "window": 7200,
-        "parts": 4,
+        "window": 1200,
         "confirmations": 6,
     }
     baseline = Rule.from_dict(regular)

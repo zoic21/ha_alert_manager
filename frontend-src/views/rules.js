@@ -380,6 +380,9 @@ export function buildRuleTableRows(rules, context) {
     const labelRegistry = new Map(labels.map((label) => [label.label_id, label]));
     return rules.map((rule) => {
       const enabled = rule.enabled !== false;
+      const repetitions = rule.source === "period" ? rule.analysis?.confirmations ?? 1 : 1;
+      const duration = rule.analysis ? rule.analysis.window * repetitions
+        : rule.source === "value_sequence" ? null : Number(rule.duration);
       const row = {
         id: rule.id,
         name: rule.name,
@@ -398,8 +401,8 @@ export function buildRuleTableRows(rules, context) {
         }),
         entities: (rule.entity_ids ?? []).join(", "),
         condition: summarizeRule(rule),
-        duration: rule.analysis ? formatDuration(rule.analysis.window) : rule.source === "value_sequence" ? "" : formatDuration(rule.duration),
-        durationSort: rule.analysis ? rule.analysis.window : rule.source === "value_sequence" ? null : Number(rule.duration),
+        duration: duration === null ? "" : formatDuration(duration),
+        durationSort: duration,
         enabled,
         enabledSort: enabled ? 1 : 0,
         enabledKey: enabled ? "active" : "inactive",

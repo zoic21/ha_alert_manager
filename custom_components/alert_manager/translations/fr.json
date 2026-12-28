@@ -451,7 +451,7 @@
       "invalid_history_reference_mode": "Choisissez une comparaison disponible pour cette période en mode Anomalie.",
       "invalid_history_window": "Sélectionnez une période d’analyse valide.",
       "invalid_history_target_state": "Renseignez l’état recherché.",
-      "invalid_history_confirmations": "Choisissez un délai après la première détection parmi les valeurs proposées. En YAML, confirmations doit être un entier de 1 à 12.",
+      "invalid_history_confirmations": "Le nombre de vérifications consécutives doit être un entier de 1 à 12.",
       "invalid_history_comparison": "Sélectionnez une comparaison numérique.",
       "invalid_history_parts": "Choisissez des tranches égales de cinq minutes ou d’un multiple de cinq minutes.",
       "invalid_anomaly_settings": "Vérifiez la sensibilité et la référence (7 à 12 semaines pour le même jour, 28 à 90 jours pour semaine et week-end, 7 à 90 périodes sinon).",
@@ -920,7 +920,7 @@
         "value_variation": "Mesurer l’évolution d’une valeur à partir du moment où une condition est remplie.",
         "value_transition": "Détecter le passage d’un état à un autre.",
         "value_sequence": "Vérifier plusieurs étapes dans l’ordre.",
-        "period": "Fixer un seuil sur une moyenne ou un cumul.",
+        "period": "Vérifier un seuil sur une ou plusieurs tranches consécutives.",
         "anomaly": "Comparer une mesure à son historique."
       },
       "source_value": "Valeur actuelle",
@@ -985,7 +985,7 @@
         "help_max": "Plus grande mesure enregistrée par Recorder.",
         "help_count": "Compte les passages vers cet état, sans compter un état déjà en cours.",
         "help_duration": "Temps cumulé en secondes. Indiquez la valeur brute de l’état, par exemple on.",
-        "period_help": "Si les vérifications sont plus fréquentes que la période analysée, les périodes se chevauchent.",
+        "period_help": "Chaque tranche est indépendante. Si la condition échoue, la série repart de zéro. La vérification a lieu 5 min après la fin de chaque tranche pour laisser à Home Assistant le temps d’enregistrer les données.",
         "anomaly_help": "La plage habituelle est calculée sur au moins sept périodes complètes, sans chevauchement avec la période analysée. Elle reste fixe pendant une alerte.",
         "dry_run": "La simulation utilise les périodes terminées et n’envoie aucune notification.",
         "alerts": "{count} alertes",
@@ -1022,7 +1022,12 @@
         "time_slot_24h": "Même heure les jours précédents",
         "day_type_24h": "Même heure · semaine/week-end",
         "same_weekday_24h": "Même jour et même heure",
-        "rolling_details": "Du {start} au {end} · {count} jours de référence"
+        "rolling_details": "Du {start} au {end} · {count} jours de référence",
+        "slice": "Par tranche de",
+        "slice_threshold": "Seuil par tranche",
+        "repeat": "Répétition",
+        "once": "1 fois",
+        "repeat_option": "{count} fois de suite"
       },
       "source_value_variation": "Variation depuis une condition",
       "source_value_transition": "Transition",
@@ -1127,7 +1132,11 @@
         "neither": "Alerter si {subject} ne vaut ni {value}",
         "contains_none": "Alerter si {subject} ne contient ni {value}",
         "hours_24": "{subject} sur les 24 dernières heures",
-        "hourly": "Vérification automatique toutes les heures."
+        "hourly": "Vérification automatique toutes les heures.",
+        "one_interval": "{condition} sur une tranche de {duration}",
+        "intervals": "{condition} sur chacune des {count} tranches consécutives de {duration}",
+        "observed_duration": "Durée totale observée · {duration}",
+        "interval_24h": "24 h"
       }
     },
     "settings": {

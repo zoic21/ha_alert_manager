@@ -770,6 +770,14 @@ def _migrate_config_shape(stored: Any) -> tuple[dict[str, Any], bool]:
             if normalized_target != rule:
                 rule.update(normalized_target)
                 changed = True
+            analysis = rule.get("analysis")
+            if (
+                rule.get("source") == "period"
+                and isinstance(analysis, dict)
+                and "parts" in analysis
+            ):
+                del analysis["parts"]
+                changed = True
     version = config.get("pack_config_version", 1)
     if (
         isinstance(version, bool)

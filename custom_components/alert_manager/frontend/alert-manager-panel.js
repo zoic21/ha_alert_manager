@@ -4823,14 +4823,15 @@ async function switchNotificationEditor(panel) {
 }
 
 // Source: frontend-src/components/history-rule.js
-const historyWindows = [300,600,900,1800,3600,7200,10800,14400,21600,28800,43200,86400];
+const periodWindows = [300,600,900,1200,1800,3600,7200,10800,14400,21600,28800,43200,86400];
+const anomalyWindows = periodWindows.filter((seconds) => seconds !== 1200);
 const anomalyMetrics = ["change","delta","sum","mean","min","max","duration","count"];
 const periodMetrics = anomalyMetrics.filter((metric) => metric !== "min" && metric !== "max");
 
 const historyConfirmations = Array.from({ length: 12 }, (_, i) => i + 1);
 const referenceModes = ["previous", "time_slot", "day_type", "same_weekday"];
 
-function historyInterval(window) {
+function anomalyInterval(window) {
   return Math.max(300, window / 6);
 }
 
@@ -4867,9 +4868,7 @@ function historySettings(rule, read = () => undefined) {
       config.min_absolute = Number(get("min_absolute", 0));
       config.deviations = Number(get("deviations", 3));
     }
-  }
-  if (metric === "change") {
-    config.parts = Number(get("parts", 1));
+    if (metric === "change") config.parts = Number(get("parts", 1));
   }
   return config;
 }
@@ -4879,10 +4878,10 @@ function confirmationTiming(count, step, duration) {
   return { count, delay: duration((count - 1) * step) };
 }
 
-function resizeWindow(draft, before) {
+function resizeAnomalyWindow(draft, before) {
   const config = draft.analysis;
-  const step = historyInterval(config.window);
-  const delay = (config.confirmations - 1) * historyInterval(before.window);
+  const step = anomalyInterval(config.window);
+  const delay = (config.confirmations - 1) * anomalyInterval(before.window);
   const keepDelay = delay % step === 0 && delay / step < historyConfirmations.length;
   config.confirmations = keepDelay ? 1 + delay / step : 1;
   const parts = config.window * (config.parts ?? 1) / before.window;
@@ -4893,17 +4892,17 @@ function resizeWindow(draft, before) {
 }
 
 function analysisControls(rule, settings) {
-  const controls = { metric: periodMetrics, window: historyWindows, confirmations: historyConfirmations };
+  if (rule.source === "period") {
+    return { metric: periodMetrics, window: periodWindows, confirmations: historyConfirmations };
+  }
+  const controls = { metric: anomalyMetrics, window: anomalyWindows, confirmations: historyConfirmations };
   if (settings.metric === "change") {
     // Shortest intervals first. One part means the switch is off.
     controls.parts = Array.from({ length: 11 }, (_, i) => 12 - i).filter((n) => settings.window % (300 * n) === 0);
   }
-  if (rule.source === "anomaly") {
-    controls.metric = anomalyMetrics;
-    controls.reference_mode = settings.window === 86400 ? referenceModes.slice(1) : referenceModes;
-    controls.direction = ["both","up","down"];
-    controls.sensitivity = ["high","normal","low","custom"];
-  }
+  controls.reference_mode = settings.window === 86400 ? referenceModes.slice(1) : referenceModes;
+  controls.direction = ["both","up","down"];
+  controls.sensitivity = ["high","normal","low","custom"];
   return controls;
 }
 
@@ -4917,9 +4916,13 @@ function hydrateAnalysis(panel, onPreviewChange) {
   const rule = panel._editingRule;
   const settings = historySettings(rule);
   const choices = analysisControls(rule, settings);
-  const step = historyInterval(settings.window);
+  const period = rule.source === "period";
   const duration = (seconds) => panel._durationText(seconds);
   const t = (id, args) => panel._t(`rules.analysis.${id}`, args);
+  const repetitions = (count) => {
+    if (period) return count === 1 ? t("once") : t("repeat_option", { count });
+    return count === 1 ? t("none") : t("confirmation_option", confirmationTiming(count, anomalyInterval(settings.window), duration));
+  };
   const bindSwitch = (name, checked, apply) => {
     const selector = `#rule-analysis-${name}`;
     const toggle = panel.shadowRoot?.querySelector?.(selector);
@@ -4949,8 +4952,7 @@ function hydrateAnalysis(panel, onPreviewChange) {
     const current = settings[name] ?? values[0];
     const options = values.map((value) => ({
       value: String(value),
-      label: name === "confirmations" && value === 1 ? t("none")
-        : name === "confirmations" ? t("confirmation_option", confirmationTiming(value, step, duration))
+      label: name === "confirmations" ? repetitions(value)
         : name === "window" && value === 86400 ? t("hours_24")
         : name === "window" ? duration(value)
         : name === "reference_mode" ? t(referenceLabel(value, settings))
@@ -4974,7 +4976,7 @@ function hydrateAnalysis(panel, onPreviewChange) {
           draft.analysis.reference_periods = next.initial;
         }
       }
-      if (name === "window") resizeWindow(draft, settings);
+      if (!period && name === "window") resizeAnomalyWindow(draft, settings);
       panel._ruleDirty = true;
       if (name === "confirmations" || name === "parts") {
         delete draft._timingReset;
@@ -4993,6 +4995,16 @@ function analysisUnit(settings, unit) {
   return settings.metric === "duration" ? "s" : settings.metric === "count" ? "" : unit;
 }
 
+// Only the visual editor changes units. Drafts, templates and YAML use the meter unit.
+function periodInLitres(rule, unit) {
+  return rule?.source === "period" && rule.analysis?.metric === "change" && unit === "m³";
+}
+
+function scaleVolume(value, factor) {
+  if (value == null || value === "" || !Number.isFinite(Number(value))) return value;
+  return Number((Number(value) * factor).toPrecision(15));
+}
+
 function analysisMargins(config, unit, t) {
   return t("rules.analysis.advanced_values", {
     percent: config.min_percent,
@@ -5001,32 +5013,44 @@ function analysisMargins(config, unit, t) {
   });
 }
 
-function analysisSelect(name, t) {
-  const description = name === "confirmations" ? ' aria-describedby="analysis-confirmations-help"' : "";
-  return `<div class="field analysis-${name}"><ha-select id="rule-analysis-${name}" data-field="rule-analysis-${name}" label="${esc(t(`rules.analysis.${name}`))}"${description}></ha-select></div>`;
+function analysisSelect(name, t, label = name) {
+  const description = label === "confirmations" ? ' aria-describedby="analysis-confirmations-help"' : "";
+  return `<div class="field analysis-${name}"><ha-select id="rule-analysis-${name}" data-field="rule-analysis-${name}" label="${esc(t(`rules.analysis.${label}`))}"${description}></ha-select></div>`;
 }
 
 function renderAnalysisFields({ rule, t, renderTextField, renderNumberField, comparison, unit }) {
   const config = historySettings(rule);
   const label = (name) => t(`rules.analysis.${name}`);
   const choices = analysisControls(rule, config);
-  const select = (name) => choices[name]?.length > 1 ? analysisSelect(name, t) : "";
+  const select = (name, title) => choices[name]?.length > 1 ? analysisSelect(name, t, title) : "";
   const period = rule.source === "period";
+  const info = [
+    label(`help_${config.metric}`),
+    period ? label("period_help") : label(config.reference_mode ? `${config.reference_mode}_help` : "anomaly_help"),
+    config.reference_mode && label("slot_help"),
+    !period && label("threshold_help"),
+    !period && label("recorder_help"), label("simulate_help"),
+  ].filter(Boolean).join(" ");
+  const help = `<ha-icon-button data-analysis-help aria-label="${esc(label("help"))}" title="${esc(label("help"))}" aria-expanded="false" aria-controls="analysis-help">
+    <ha-icon icon="mdi:help-circle-outline"></ha-icon>
+  </ha-icon-button>`;
+  const measure = `<small id="analysis-help" hidden>${esc(info)}</small>
+    <div class="analysis-grid analysis-measure">
+      ${select("metric")}${select("window", period ? "slice" : "window")}
+      ${config.target_state !== undefined ? renderTextField("rule-analysis-target_state", label("target_state"), config.target_state, true, "name", "analysis-target", true) : ""}
+    </div>`;
+  if (period) {
+    const fields = `${measure}
+      <div class="analysis-grid analysis-detection">${comparison}</div>
+      <div class="analysis-grid analysis-settings">${select("confirmations", "repeat")}</div>`;
+    return { fields, help, advanced: "" };
+  }
   const limits = referenceLimits(config.reference_mode, config.window);
   const numeric = (name, min, max, suffix, title = name, accessible = title) => renderNumberField(
     `rule-analysis-${name}`, label(title), config[name], suffix, min, max,
     { nameMode: "name", step: min === 0 ? "any" : "1", inset: true, accessible: label(accessible) },
   );
-  const info = [
-    label(`help_${config.metric}`), period && label("period_help"),
-    !period && label(config.reference_mode ? `${config.reference_mode}_help` : "anomaly_help"),
-    config.reference_mode && label("slot_help"),
-    !period && label("threshold_help"),
-    label("recorder_help"), label("simulate_help"),
-  ].filter(Boolean).join(" ");
-  const referencePeriods = config.sensitivity
-    ? numeric("reference_periods", limits.min, limits.max, label(`${limits.unit}_unit`), "reference", `reference_${limits.unit}s`)
-    : "";
+  const referencePeriods = numeric("reference_periods", limits.min, limits.max, label(`${limits.unit}_unit`), "reference", `reference_${limits.unit}s`);
   const custom = config.sensitivity === "custom";
   const toggle = (name, title, enabled) => `<div class="switch-field-row">
     <span class="field-label">${esc(label(title))}</span>
@@ -5035,7 +5059,7 @@ function renderAnalysisFields({ rule, t, renderTextField, renderNumberField, com
   const regular = config.parts > 1;
   const margins = custom ? `<small data-analysis-margins>${esc(analysisMargins(config, unit, t))}</small>` : "";
   const confirmationHelp = t("rules.analysis.confirmations_help", {
-    interval: durationText.call({ _t: t }, historyInterval(config.window)),
+    interval: durationText.call({ _t: t }, anomalyInterval(config.window)),
   });
   const advanced = `
       <div class="analysis-grid analysis-settings">
@@ -5048,41 +5072,37 @@ function renderAnalysisFields({ rule, t, renderTextField, renderNumberField, com
         ${select("parts")}
         <small data-interval-hint>${esc(label(choices.parts.length === 1 ? "parts_five" : "parts_help"))}</small>
       </div>` : ""}
-      ${period ? "" : toggle("threshold", "require_threshold", Boolean(comparison))}
-      ${!period && comparison ? `<div class="analysis-grid analysis-threshold">${comparison}</div>` : ""}
+      ${toggle("threshold", "require_threshold", Boolean(comparison))}
+      ${comparison ? `<div class="analysis-grid analysis-threshold">${comparison}</div>` : ""}
       ${custom ? `<div class="analysis-grid analysis-three">
         ${numeric("min_percent", 0, 10000, "%")}
         ${numeric("min_absolute", 0, 1e12, analysisUnit(config, unit))}
         ${numeric("deviations", 0, 20, "")}
       </div>
       <small>${esc(label("advanced_help"))}</small>` : ""}`;
-  const help = `<ha-icon-button data-analysis-help aria-label="${esc(label("help"))}" title="${esc(label("help"))}" aria-expanded="false" aria-controls="analysis-help">
-    <ha-icon icon="mdi:help-circle-outline"></ha-icon>
-  </ha-icon-button>`;
-  const fields = `<small id="analysis-help" hidden>${esc(info)}</small>
-    <div class="analysis-grid analysis-measure">
-      ${select("metric")}${select("window")}
-      ${config.target_state !== undefined ? renderTextField("rule-analysis-target_state", label("target_state"), config.target_state, true, "name", "analysis-target", true) : ""}
-    </div>
+  const fields = `${measure}
     <div class="analysis-grid analysis-detection">
-      ${period ? comparison : select("reference_mode") + select("direction") + select("sensitivity") + referencePeriods}
+      ${select("reference_mode")}${select("direction")}${select("sensitivity")}${referencePeriods}
     </div>`;
   return { fields, advanced, margins, help };
 }
 
-function analysisSummary(rule, t) {
+function analysisSummary(rule, t, unit, language) {
   const settings = historySettings(rule);
   const mode = settings.reference_mode ? ` · ${t(`rules.analysis.${referenceLabel(settings.reference_mode, settings)}`)}` : "";
   const window = settings.window === 86400
     ? t("rules.analysis.hours_24") : durationText.call({ _t: t }, settings.window);
-  const base = `${t(`rules.analysis.${settings.metric}`)} · ${window}${mode}`;
+  const interval = rule.source === "period" && settings.confirmations > 1 ? `${settings.confirmations} × ${window}` : window;
+  const base = `${t(`rules.analysis.${settings.metric}`)} · ${interval}${mode}`;
   const direction = rule.source === "anomaly" ? ` · ${t(`rules.analysis.${settings.direction}`)}` : "";
-  const threshold = comparisonFreeRule(rule.source, rule.operator)
-    ? "" : ` · ${t(`operators.${rule.operator}`)} ${[rule.value].flat().join(" / ")}`;
-  return base + direction + threshold;
+  if (comparisonFreeRule(rule.source, rule.operator)) return base + direction;
+  const litres = periodInLitres(rule, unit);
+  const values = [rule.value].flat().map((value) => litres
+    ? `${scaleVolume(value, 1000).toLocaleString(language || undefined, { maximumSignificantDigits: 16 })} L` : value);
+  return `${base}${direction} · ${t(`operators.${rule.operator}`)} ${values.join(" / ")}`;
 }
 
-function renderAnalysisResult(result, { t, language, timeZone }) {
+function renderAnalysisResult(result, { t, language, timeZone, rule }) {
   const tr = (key, vars) => esc(t(`rules.analysis.${key}`, vars));
   const date = new Intl.DateTimeFormat(language || undefined, { timeZone: timeZone || undefined, dateStyle: "short", timeStyle: "short" });
   const clock = new Intl.DateTimeFormat(language || undefined, { timeZone: timeZone || undefined, timeStyle: "short" });
@@ -5095,7 +5115,8 @@ function renderAnalysisResult(result, { t, language, timeZone }) {
   const incomplete = result.results.some((item) => item.error || item.missing || item.learning);
   const cards = result.results.map((item) => {
     if (item.error) return `<ha-alert alert-type="warning"><code>${esc(item.entity_id)}</code> · ${esc(t(`errors.${item.error}`))}</ha-alert>`;
-    const fmt = (v) => v == null ? "—" : esc(`${num.format(v)} ${item.unit}`);
+    const litres = periodInLitres(rule, item.unit);
+    const fmt = (v) => v == null ? "—" : esc(litres ? `${num.format(v * 1000)} L` : `${num.format(v)} ${item.unit}`);
     const bounds = (band) => band ? `<div>${tr("median")} ${fmt(band[0])} · ${tr("range")} ${fmt(band[1])} – ${fmt(band[2])}</div>` : "";
     const slot = (entry) => {
       if (!item.reference_mode) return "";
@@ -5134,12 +5155,12 @@ function previewComparison(rule, subject, unit, tr, format) {
   const range = RANGE_RULE_OPERATORS.has(rule.operator);
   if (!values.length || values.some((v) => !v) || (range && values.length !== 2)) return "";
   const text = TEXT_RULE_OPERATORS.has(rule.operator);
-  // Only the summary changes units. Keep both bounds of a range in the same unit.
-  const litres = isAnalysisSource(rule.source) && rule.analysis?.metric === "change"
-    && unit === "m³" && values.every((value) => Math.abs(Number(value)) < 1);
+  // Keep both bounds of a range in the same unit.
+  const litres = periodInLitres(rule, unit) || (rule.source === "anomaly" && rule.analysis?.metric === "change"
+    && unit === "m³" && values.every((value) => Math.abs(Number(value)) < 1));
   const items = values.map((value) => {
     if (text) return tr("quoted", { value });
-    if (litres) return `${format((Number(value) * 1000).toPrecision(15))} L`;
+    if (litres) return `${format(scaleVolume(value, 1000))} L`;
     return [format(value), unit].filter(Boolean).join(" ");
   });
   const negative = items.length > 1 && ["not_equals", "not_contains"].includes(rule.operator);
@@ -5152,23 +5173,31 @@ function previewComparison(rule, subject, unit, tr, format) {
 
 function historyPreview(rule, unit, tr, duration, format) {
   const config = historySettings(rule);
-  const step = historyInterval(config.window);
-  const mode = config.reference_mode;
-  const limits = referenceLimits(mode, config.window);
   const state = String(config.target_state ?? "").trim();
   if (config.target_state !== undefined && !state) return [];
+  const count = config.confirmations;
+  if (!Number.isInteger(count) || count < 1 || count > 12) return [];
+  const metric = tr(config.metric, { state });
+  if (rule.source === "period") {
+    const condition = previewComparison(rule, metric, analysisUnit(config, unit), tr, format);
+    if (!condition) return [];
+    const interval = config.window === 86400 ? tr("interval_24h") : duration(config.window);
+    const summary = tr(count === 1 ? "one_interval" : "intervals", { condition, duration: interval, count });
+    return [summary, "", count === 1 ? [] : [tr("observed_duration", { duration: duration(config.window * count) })]];
+  }
+  const step = anomalyInterval(config.window);
+  const mode = config.reference_mode;
+  const limits = referenceLimits(mode, config.window);
   const subject = tr(config.window === 86400 ? "hours_24" : "window", {
-    subject: tr(config.metric, { state }), duration: duration(config.window),
+    subject: metric, duration: duration(config.window),
   });
   const hasThreshold = !comparisonFreeRule(rule.source, rule.operator);
   const condition = !hasThreshold
     ? tr(config.direction, { subject })
     : previewComparison(rule, config.direction ? tr(`also_${config.direction}`, { subject }) : subject,
       analysisUnit(config, unit), tr, format);
-  const count = config.confirmations;
   const lookback = config.reference_periods;
-  if (!condition || !Number.isInteger(count) || count < 1 || count > 12
-    || (config.sensitivity && (!Number.isInteger(lookback) || lookback < limits.min || lookback > limits.max))) return [];
+  if (!condition || !Number.isInteger(lookback) || lookback < limits.min || lookback > limits.max) return [];
   const details = [];
   if (config.parts > 1) {
     details.push(tr("parts", { duration: duration(config.window / config.parts) }));
@@ -5286,7 +5315,11 @@ function formField(form, name) {
 }
 
 function captureRuleDraftFromForm(form, currentRule = {}, selectorValues = {}) {
-    const value = (name) => durationFieldValue(formField(form, name));
+    const value = (name) => {
+      const field = formField(form, name);
+      const raw = durationFieldValue(field);
+      return field?.dataset?.litres ? scaleVolume(raw, 0.001) : raw;
+    };
     const optionalNumber = (name) => {
       const raw = value(name);
       return raw === undefined
@@ -5618,6 +5651,7 @@ function renderRuleTestResult(result, context) {
 
 function renderRuleTestResultPanel(result = this._ruleTestResult) {
     return renderRuleTestResult(result, {
+      rule: this._editingRule,
       language: this._language, timeZone: this._hass?.config?.time_zone,
       t: (key, replacements) => this._t(key, replacements),
       formatDuration: (value) => this._durationText(value),
@@ -5955,6 +5989,7 @@ function renderRuleConditionSection(context) {
     const unit = historical ? analysisUnit(historySettings(rule), sequenceUnit) : sequenceUnit;
     const comparison = comparisonFree ? "" : `<div class="field${RANGE_RULE_OPERATORS.has(rule.operator) ? " full" : ""}"><ha-select id="rule-operator" data-field="operator" label="${esc(t(historical ? "rules.condition" : "rules.operator"))}"></ha-select></div>${renderRuleValues({ rule, t, unit, inset: true })}`;
     const analysis = historical ? renderAnalysisFields({ rule, t, renderTextField, renderNumberField, comparison, unit: sequenceUnit }) : null;
+    const advanced = analysis?.advanced ?? renderRuleAdvancedFields(context, requiredTemplate ? "" : template);
     return `<div data-rule-condition-section><section class="rule-editor-section">
         <div class="rule-section-heading rule-condition-heading">
           <div class="rule-condition-title"><h3>${esc(t("rules.condition"))}</h3>${analysis?.help ?? ""}</div>
@@ -5969,14 +6004,14 @@ function renderRuleConditionSection(context) {
           ${requiredTemplate ? template : ""}
           ${delay}
         </div>`}
-        <ha-expansion-panel class="rule-advanced" ${advancedOpen ? "expanded" : ""}>
+        ${advanced ? `<ha-expansion-panel class="rule-advanced" ${advancedOpen ? "expanded" : ""}>
           <div slot="header" class="rule-advanced-title">
             <ha-icon icon="mdi:tune-variant" aria-hidden="true"></ha-icon>
             <span>${esc(t("rules.analysis.advanced"))}</span>
             ${analysis?.margins ?? ""}
           </div>
-          ${analysis?.advanced ?? renderRuleAdvancedFields(context, requiredTemplate ? "" : template)}
-        </ha-expansion-panel>
+          ${advanced}
+        </ha-expansion-panel>` : ""}
         <div class="rule-preview"><ha-icon icon="mdi:bell-ring-outline" aria-hidden="true"></ha-icon><div role="status" aria-atomic="true" data-rule-preview>${renderRulePreview(rule, t, sequenceUnit, language)}</div></div>
         ${renderRuleOptions(context)}
       </section></div>`;
@@ -5995,11 +6030,15 @@ function renderRuleValues({ rule, t, unit = "", inset = false }) {
     if (!TEXT_RULE_OPERATORS.has(rule.operator)) {
       const range = RANGE_RULE_OPERATORS.has(rule.operator);
       const values = ruleValueList(rule.value);
+      const litres = periodInLitres(rule, unit);
+      const threshold = rule.source === "period" ? "rules.analysis.slice_threshold" : "rules.analysis.threshold";
       return (range ? ["lower-bound", "upper-bound"] : ["value"]).map((name, index) => {
-        const label = esc(t(isAnalysisSource(rule.source) && !range ? "rules.analysis.threshold" : `rules.${name.replace("-", "_")}`));
+        const raw = values[index] ?? "";
+        const value = litres ? scaleVolume(raw, 1000) : raw;
+        const label = esc(t(isAnalysisSource(rule.source) && !range ? threshold : `rules.${name.replace("-", "_")}`));
         return `<div class="field${!range && !inset ? " full" : ""}">
           ${inset ? "" : `<span class="field-label">${label}</span>`}
-          <ha-input data-field="${name}" ${range ? "" : 'name="value"'} type="number" step="any" value="${esc(values[index] ?? "")}" required aria-label="${label}" ${inset ? `inset-label label="${label}" without-spin-buttons` : ""}>${inset ? `<span slot="end" ${isAnalysisSource(rule.source) ? "" : "data-comparison-unit"}>${esc(unit)}</span>` : ""}</ha-input>
+          <ha-input data-field="${name}" ${range ? "" : 'name="value"'} type="number" step="any" ${litres ? 'data-litres="true"' : ""} value="${esc(value)}" required aria-label="${label}" ${inset ? `inset-label label="${label}" without-spin-buttons` : ""}>${inset ? `<span slot="end" ${isAnalysisSource(rule.source) ? "" : "data-comparison-unit"}>${esc(litres ? "L" : unit)}</span>` : ""}</ha-input>
         </div>`;
       }).join("");
     }
@@ -6017,7 +6056,7 @@ function ruleValueList(value) {
 }
 
 function ruleSummary(rule) {
-    if (isAnalysisSource(rule.source)) return analysisSummary(rule, (key, vars) => this._t(key, vars));
+    if (isAnalysisSource(rule.source)) return analysisSummary(rule, (key, vars) => this._t(key, vars), sequenceRuleUnit(rule, this._hass?.states), this._language);
     if (rule.source === "value_sequence") return this._t("rules.sequence_summary", { count: rule.steps?.length ?? 0 });
     if (TRANSITION_RULE_SOURCES.has(rule.source)) return this._t("conditions.rule.transition", { from_value: rule.from_value, to_value: rule.to_value });
     if (rule.source === "jinja") return this._t("conditions.rule.jinja", { duration: "" });
@@ -6435,7 +6474,10 @@ function hydrateRuleEditorControls() {
           rule.analysis = { metric: measurements ? "mean" : "change", confirmations: 1 };
         } else if (value === "period" && !periodMetrics.includes(rule.analysis.metric)) {
           rule.analysis.metric = "mean";
+        } else if (value === "anomaly" && rule.analysis.window === 1200) {
+          rule.analysis.window = 900;
         }
+        delete rule._timingReset;
         rule.evaluation_interval = 0;
         const hasThreshold = wasHistorical && VARIATION_RULE_OPERATORS.has(rule.operator)
           && [rule.value].flat().some((item) => String(item ?? "").trim());
@@ -8405,6 +8447,9 @@ function buildRuleTableRows(rules, context) {
     const labelRegistry = new Map(labels.map((label) => [label.label_id, label]));
     return rules.map((rule) => {
       const enabled = rule.enabled !== false;
+      const repetitions = rule.source === "period" ? rule.analysis?.confirmations ?? 1 : 1;
+      const duration = rule.analysis ? rule.analysis.window * repetitions
+        : rule.source === "value_sequence" ? null : Number(rule.duration);
       const row = {
         id: rule.id,
         name: rule.name,
@@ -8423,8 +8468,8 @@ function buildRuleTableRows(rules, context) {
         }),
         entities: (rule.entity_ids ?? []).join(", "),
         condition: summarizeRule(rule),
-        duration: rule.analysis ? formatDuration(rule.analysis.window) : rule.source === "value_sequence" ? "" : formatDuration(rule.duration),
-        durationSort: rule.analysis ? rule.analysis.window : rule.source === "value_sequence" ? null : Number(rule.duration),
+        duration: duration === null ? "" : formatDuration(duration),
+        durationSort: duration,
         enabled,
         enabledSort: enabled ? 1 : 0,
         enabledKey: enabled ? "active" : "inactive",
