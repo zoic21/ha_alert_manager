@@ -11,6 +11,7 @@ import {
   refreshRuleConditionSection,
   renderRuleEditor,
   renderRuleConditionSection,
+  ruleValueList,
   serializeRuleDraft,
   validateRuleDraft,
 } from "../frontend-src/components/rule-editor.js";
@@ -718,7 +719,8 @@ function conditionEditor(draft, stateClass) {
   const panel = {
     _editingRule: normalizeRuleDraft(draft), _ruleEditorMode: "visual", _t: t, _durationText: String,
     _hass: { states: { "sensor.temperature": { attributes: { state_class: stateClass } } } },
-    _ruleAttributeOptions: () => [], _configureSelector() {},
+    _ruleAttributeOptions: () => [], _ruleValueList: ruleValueList,
+    _configureSelector(id, selector, value, change) { controls[id] = { selector, value, change }; },
     _configureSelect(id, options, value, change) { controls[id] = { options, value, change }; },
     _captureRuleDraft() { return this._editingRule; },
     _refreshRuleEditor() { hydrateRuleEditorControls.call(this); },
@@ -824,8 +826,8 @@ test("period and anomaly changes retain compatible controls only", () => {
   assert.ok(!controls["rule-analysis-window"].options.some(({ value }) => value === "1200"));
 });
 
-test("minimum and maximum are offered only for anomalies and switch to average for period analysis", () => {
-  const allowed = ["change", "delta", "sum", "mean", "duration", "count"];
+test("minimum, maximum and sum are offered only for anomalies and switch to average for period analysis", () => {
+  const allowed = ["change", "delta", "mean", "duration", "count"];
   const { controls, draft } = conditionEditor(rule(), "measurement");
   const metrics = () => controls["rule-analysis-metric"].options.map(({ value }) => value);
   controls["rule-source"].change("period");
@@ -833,7 +835,7 @@ test("minimum and maximum are offered only for anomalies and switch to average f
   Object.assign(draft.analysis, { window: 3600, confirmations: 3 });
   draft.operator = "below";
   draft.value = "0";
-  for (const metric of ["min", "max"]) {
+  for (const metric of ["min", "max", "sum"]) {
     controls["rule-source"].change("anomaly");
     assert.deepEqual(metrics(), ["change", "delta", "sum", "mean", "min", "max", "duration", "count"]);
     controls["rule-analysis-metric"].change(metric);
@@ -848,8 +850,8 @@ test("minimum and maximum are offered only for anomalies and switch to average f
   }
 });
 
-test("editing an existing period extremum preserves it until the measurement changes", () => {
-  for (const metric of ["min", "max"]) {
+test("editing an existing period minimum, maximum or sum preserves it until the measurement changes", () => {
+  for (const metric of ["min", "max", "sum"]) {
     const analysis = { metric, window: 7200, confirmations: 2 };
     const { controls, draft } = conditionEditor(rule({ source: "period", analysis }), "measurement");
     const picker = controls["rule-analysis-metric"];
@@ -861,8 +863,60 @@ test("editing an existing period extremum preserves it until the measurement cha
     assert.deepEqual(serializeRuleDraft(draft).analysis, analysis);
     picker.change("mean");
     assert.equal(serializeRuleDraft(draft).analysis.metric, "mean");
-    assert.ok(controls["rule-analysis-metric"].options.every(({ value }) => !["min", "max"].includes(value)));
+    assert.ok(controls["rule-analysis-metric"].options.every(({ value }) => !["min", "max", "sum"].includes(value)));
   }
+});
+
+test("period changes use positive amounts for both directions and preserve saved signed comparisons", () => {
+  const { controls, draft } = conditionEditor(rule({
+    source: "period", analysis: { metric: "mean", window: 1200 }, operator: "below", value: "2.5",
+  }));
+  const label = (op) => controls["rule-operator"].options.find(({ value }) => value === op).label;
+  controls["rule-analysis-metric"].change("delta");
+  assert.equal(label("above"), "rules.analysis.increase");
+  assert.equal(label("below"), "rules.analysis.decrease");
+  assert.equal(draft.value, "-2.5");
+  assert.match(ruleToYaml(serializeRuleDraft(draft)), /operator: "below".*value: "-2\.5"/s);
+  controls["rule-operator"].change("above");
+  assert.equal(draft.value, "2.5");
+  controls["rule-operator"].change("below");
+  assert.equal(draft.value, "-2.5");
+  controls["rule-operator"].change("between");
+  assert.deepEqual(draft.value, ["-2.5", ""]);
+  for (const [operator, value] of [["below", "2"], ["above", "-2"]]) {
+    const saved = conditionEditor(rule({ source: "period", analysis: { metric: "delta" }, operator, value }));
+    assert.equal(saved.controls["rule-operator"].options.find((o) => o.value === operator).label, `operators.${operator}`);
+    assert.equal(serializeRuleDraft(saved.draft).value, value);
+  }
+});
+
+test("period state measurements retain the raw state and clear thresholds with incompatible units", () => {
+  const { controls, draft } = conditionEditor(rule({
+    source: "period", analysis: { metric: "mean", window: 1200, confirmations: 3 },
+  }));
+  controls["rule-analysis-metric"].change("duration");
+  assert.equal(draft.value, "");
+  const target = controls["rule-analysis-target_state"];
+  assert.deepEqual(target.selector.state.entity_id, draft.entity_ids);
+  assert.deepEqual(target.selector.state.hide_states, ["unknown", "unavailable"]);
+  assert.equal(target.value, "");
+  assert.equal(validateRuleDraft(draft).errorKey, "rules.analysis.state_required");
+  target.change("on");
+  draft.value = "900";
+  controls["rule-analysis-metric"].change("count");
+  assert.equal(draft.value, "");
+  assert.equal(controls["rule-analysis-target_state"].value, "on");
+  assert.deepEqual(draft.analysis, { metric: "count", window: 1200, confirmations: 3, target_state: "on" });
+  for (const value of ["", "2.5", "-1", ["0", "1.5"], ["-1", "3"]]) {
+    assert.equal(validateRuleDraft({ ...draft, value }).errorKey, "rules.analysis.count_invalid");
+  }
+  assert.equal(validateRuleDraft({ ...draft, value: "0" }).valid, true);
+  controls["rule-operator"].change("between");
+  draft.value = ["0", "3"];
+  assert.equal(validateRuleDraft(draft).valid, true);
+  controls["rule-analysis-metric"].change("mean");
+  assert.deepEqual(draft.value, ["", ""]);
+  assert.equal("target_state" in draft.analysis, false);
 });
 
 test("switching to anomaly keeps an entered zero threshold and does not turn aligned periods into slots", () => {

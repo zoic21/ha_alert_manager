@@ -21,7 +21,8 @@ export const responsiveStyles = `
   }
   @container (max-width: 495px) {
     .analysis-grid { gap: 10px; }
-    .analysis-measure > .analysis-metric { grid-column: 1 / -1; }
+    .analysis-measure > .analysis-metric,
+    .analysis-detection:has([data-delta-direction]) > .field { grid-column: 1 / -1; }
     .analysis-measure > .analysis-window:last-child { grid-column: 1 / -1; }
     .analysis-measure > .analysis-target:last-child { grid-column: auto; }
     .rule-editor-form .rule-editor-section, .rule-information { padding-inline: 16px; }
@@ -36,7 +37,8 @@ export const responsiveStyles = `
   }
 
   @container (max-width: 440px) {
-    .analysis-detection:has(.analysis-reference_mode) > .field {
+    .analysis-detection:has(.analysis-reference_mode) > .field,
+    .analysis-detection:has(> .duration-field) > .field {
       grid-column: 1 / -1;
     }
     .sequence-comparison, .sequence-timing, .sequence-duration-bounds {

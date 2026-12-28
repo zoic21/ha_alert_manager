@@ -506,9 +506,11 @@ class AlertManagerPanel extends HTMLElement {
     element.selector = selector;
     element.value = value;
     element.addEventListener("value-changed", (event) => {
-      const eventValue = event.detail && Object.hasOwn(event.detail, "value")
+      const selected = event.detail && Object.hasOwn(event.detail, "value")
         ? event.detail.value
         : element.value;
+      // Clearing a state picker must also clear the previously selected state.
+      const eventValue = selector.state ? selected ?? "" : selected;
       if (eventValue !== undefined) {
         // Home Assistant selectors are controlled components: their host
         // value is not updated automatically when the inner selector emits

@@ -449,6 +449,107 @@ test("period meter totals in litres round-trip in the native unit through captur
   assert.doesNotMatch(panel._renderRuleEditor(), /data-litres/);
 });
 
+test("period decreases display a magnitude and keep the signed threshold through capture and YAML", () => {
+  const panel = historyPanel("fr", "period", { metric: "delta", window: 1200, confirmations: 2 });
+  panel._hass = { states: { "sensor.temperature": { attributes: { unit_of_measurement: "°C" } } } };
+  const rule = panel._editingRule;
+  rule.value = "-2.5";
+  const markup = panel._renderRuleEditor();
+  assert.match(markup, /min="0" step="any" data-delta-direction="decrease" value="2.5"/);
+  assert.match(markup, /diminue de plus de 2,5 °C sur chacune des 2 tranches/);
+  assert.match(panel._ruleSummary(rule), /Diminue de plus de 2,5 °C/);
+  const form = formFor(rule);
+  const lookup = form.querySelector;
+  const field = { value: "2.5", dataset: { deltaDirection: "decrease" } };
+  form.querySelector = (selector) => selector === '[data-field="value"]' ? field : lookup(selector);
+  const saved = serializeRuleDraft(captureRuleDraftFromForm(form, rule));
+  assert.equal(saved.operator, "below");
+  assert.equal(saved.value, "-2.5");
+  assert.match(ruleToYaml(saved), /value: "-2.5"/);
+  for (const raw of ["", "0"]) {
+    field.value = raw;
+    assert.equal(captureRuleDraftFromForm(form, rule).value, raw);
+  }
+  field.value = "-2";
+  assert.equal(captureRuleDraftFromForm(form, rule).value, "");
+  Object.assign(rule, { operator: "above", value: "3" });
+  assert.match(panel._renderRuleEditor(), /augmente de plus de 3 °C/);
+  Object.assign(rule, { operator: "between", value: ["-2", "3"] });
+  assert.match(panel._renderRuleEditor(), /entre -2 °C et 3 °C/);
+  assert.doesNotMatch(panel._renderRuleEditor(), /data-delta-direction/);
+});
+
+test("period time in state uses duration selectors, simulates in seconds and formats both bounds and results", async () => {
+  const panel = historyPanel("fr", "period", { metric: "duration", target_state: "on", window: 1200 });
+  const rule = panel._editingRule;
+  Object.assign(rule, { operator: "above", value: "900" });
+  const markup = panel._renderRuleEditor();
+  assert.match(markup, /<ha-selector id="rule-analysis-value"\s+data-duration-value="900" data-duration-min="0" data-duration-max="1200"[^>]+data-field="value"/);
+  assert.match(markup, /le temps passé dans l’état « on » dépasse 15 min sur une tranche de 20 min/);
+  assert.match(panel._ruleSummary(rule), /15 min/);
+  const form = formFor(rule);
+  const lookup = form.querySelector;
+  const field = { value: { minutes: 15, seconds: 5 }, dataset: { durationValue: "900" }, required: true };
+  form.querySelector = (selector) => selector === '[data-field="value"]' ? field : lookup(selector);
+  let request;
+  panel._api = new AlertManagerApi(() => ({
+    callWS: async (message) => { request = message; return { history_days: 7, results: [] }; },
+  }));
+  await panel._testRule(form);
+  assert.equal(request.rule.value, "905");
+  assert.equal(request.rule.analysis.target_state, "on");
+  assert.equal(request.rule.duration, 0);
+  const event = { start: 1767225900, end: null, value: 905 };
+  const item = { ...event, entity_id: "sensor.temperature", unit: "s", count: 1, valid: 1, episodes: [event] };
+  assert.match(panel._renderRuleTestResult({ history_days: 7, results: [item] }), /15 min 5 s.*15 min 5 s/s);
+  field.value = undefined;
+  assert.equal(captureRuleDraftFromForm(form, rule).value, "");
+  const range = { ...rule, operator: "between", value: ["0", "900"] };
+  panel._editingRule = range;
+  assert.match(panel._renderRuleEditor(), /rule-analysis-lower-bound.*rule-analysis-upper-bound.*entre 0 s et 15 min/s);
+  // The select changes before the previous two fields are replaced.
+  form.querySelector = (selector) => selector === '[data-field="value"]' ? null : lookup(selector);
+  assert.equal(captureRuleDraftFromForm(form, range).value, "0");
+});
+
+test("period entry counts keep raw states, use translated labels and require whole numbers for both bounds", () => {
+  const panel = historyPanel("fr", "period", { metric: "count", window: 1200, target_state: "on" });
+  const rule = panel._editingRule;
+  const door = { entity_id: "binary_sensor.door", attributes: { device_class: "door" } };
+  rule.entity_ids = [door.entity_id];
+  panel._hass = {
+    states: { [door.entity_id]: door, "switch.light": { attributes: {} } },
+    formatEntityState: (entity, state) => state === "on" ? entity === door ? "Ouvert" : "Activé" : state,
+  };
+  Object.assign(rule, { operator: "above", value: "4" });
+  const markup = panel._renderRuleEditor();
+  assert.match(markup, /<ha-selector id="rule-analysis-target_state"[^>]*required/);
+  assert.match(markup, /min="0" step="1"/);
+  assert.match(markup, /le nombre de passages à l’état « Ouvert » dépasse 4/);
+  assert.match(panel._ruleSummary(rule), /Ouvert/);
+  assert.equal(serializeRuleDraft(rule).analysis.target_state, "on");
+  rule.entity_ids.push("switch.light");
+  assert.match(panel._ruleSummary(rule), / · on · /);
+  Object.assign(rule, { operator: "outside", value: ["1", "5"] });
+  assert.equal(panel._renderRuleEditor().match(/min="0" step="1"/g)?.length, 2);
+  rule.analysis.target_state = "<custom>";
+  assert.match(panel._renderRuleEditor(), /&lt;custom&gt;/);
+  assert.doesNotMatch(panel._renderRuleEditor(), /<custom>/);
+});
+
+test("clearing the native state picker clears the draft and allows custom states", () => {
+  const panel = historyPanel("en", "period", { metric: "count", window: 1200, target_state: "off" });
+  const picker = new EventTarget();
+  panel.shadowRoot.querySelector = (selector) => selector === "#rule-analysis-target_state" ? picker : null;
+  hydrateAnalysis(panel);
+  assert.equal(picker.value, "off");
+  for (const value of [undefined, "ventilating"]) {
+    picker.dispatchEvent(new CustomEvent("value-changed", { detail: { value } }));
+    assert.equal(picker.value, value ?? "");
+    assert.equal(serializeRuleDraft(panel._editingRule).analysis.target_state, picker.value);
+  }
+});
+
 test("changing windows removes incompatible steps and subdivisions and restricts new choices", () => {
   const panel = historyPanel("fr", "anomaly", { window: 7200, parts: 4 });
   panel._editingRule.evaluation_interval = 600;

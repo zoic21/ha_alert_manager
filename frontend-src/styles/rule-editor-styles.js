@@ -398,6 +398,7 @@ export const ruleEditorStyles = `
   }
   .analysis-settings > .analysis-confirmations:only-child, .analysis-regular > small:only-child,
   .analysis-measure > .analysis-target, .analysis-grid > .full { grid-column: 1 / -1; }
+  .analysis-detection:has(> .duration-field) { align-items: end; }
   .analysis-regular { align-items: center; }
   .analysis-regular > small { margin: 0; }
   .analysis-detection, .analysis-settings { margin-top: 12px; }

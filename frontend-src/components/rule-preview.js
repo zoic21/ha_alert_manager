@@ -1,13 +1,15 @@
 import { RANGE_RULE_OPERATORS, TEXT_RULE_OPERATORS, TRANSITION_RULE_SOURCES, VARIATION_RULE_SOURCES } from "../utils/constants.js";
 import { comparisonFreeRule, durationText, isAnalysisSource } from "../utils/formatting.js";
 import { esc } from "../utils/escaping.js";
-import { historySettings, anomalyInterval, analysisUnit, periodInLitres, referenceLimits, scaleVolume } from "./history-rule.js";
+import { historySettings, anomalyInterval, analysisUnit, deltaDirection, periodInLitres, referenceLimits, scaleVolume } from "./history-rule.js";
 
 // Describe the draft only. The rule tester remains the sole source of evaluation results.
 function previewComparison(rule, subject, unit, tr, format) {
   const values = [rule.value].flat().map((item) => String(item ?? "").trim());
   const range = RANGE_RULE_OPERATORS.has(rule.operator);
   if (!values.length || values.some((v) => !v) || (range && values.length !== 2)) return "";
+  const delta = deltaDirection(rule);
+  if (delta) return tr(delta, { value: [format(Math.abs(Number(values[0]))), unit].filter(Boolean).join(" ") });
   const text = TEXT_RULE_OPERATORS.has(rule.operator);
   // Keep both bounds of a range in the same unit.
   const litres = periodInLitres(rule, unit) || (rule.source === "anomaly" && rule.analysis?.metric === "change"
@@ -25,15 +27,17 @@ function previewComparison(rule, subject, unit, tr, format) {
   });
 }
 
-function historyPreview(rule, unit, tr, duration, format) {
+function historyPreview(rule, unit, tr, duration, format, stateLabel) {
   const config = historySettings(rule);
   const state = String(config.target_state ?? "").trim();
   if (config.target_state !== undefined && !state) return [];
   const count = config.confirmations;
   if (!Number.isInteger(count) || count < 1 || count > 12) return [];
-  const metric = tr(config.metric, { state });
+  const metric = tr(config.metric, { state: stateLabel || state });
   if (rule.source === "period") {
-    const condition = previewComparison(rule, metric, analysisUnit(config, unit), tr, format);
+    const condition = config.metric === "duration"
+      ? previewComparison(rule, metric, "", tr, duration)
+      : previewComparison(rule, metric, analysisUnit(config, unit), tr, format);
     if (!condition) return [];
     const interval = config.window === 86400 ? tr("interval_24h") : duration(config.window);
     const summary = tr(count === 1 ? "one_interval" : "intervals", { condition, duration: interval, count });
@@ -105,13 +109,13 @@ function standardPreview(rule, unit, tr, duration, format) {
   return [condition, hold, details.length ? [details.join(" · ")] : []];
 }
 
-export function renderRulePreview(rule, t, unit = "", language) {
+export function renderRulePreview(rule, t, unit = "", language, stateLabel) {
   const format = (value) => Number.isFinite(Number(value))
     ? Number(value).toLocaleString(language || undefined, { maximumSignificantDigits: 16 }) : value;
   const tr = (key, vars) => t(`rules.preview.${key}`, vars);
   const duration = (value) => durationText.call({ _t: t }, value);
   const [condition, timing, details] = isAnalysisSource(rule.source)
-    ? historyPreview(rule, unit, tr, duration, format) : standardPreview(rule, unit, tr, duration, format);
+    ? historyPreview(rule, unit, tr, duration, format, stateLabel) : standardPreview(rule, unit, tr, duration, format);
   if (!condition) return esc(tr("incomplete"));
   const lines = details.map((detail) => {
     const content = typeof detail === "string" ? esc(detail) : `<strong>${esc(detail.emphasis)}</strong>`;

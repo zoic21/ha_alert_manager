@@ -4881,7 +4881,7 @@ async function switchNotificationEditor(panel) {
 const periodWindows = [300,600,900,1200,1800,3600,7200,10800,14400,21600,28800,43200,86400];
 const anomalyWindows = periodWindows.filter((seconds) => seconds !== 1200);
 const anomalyMetrics = ["change","delta","sum","mean","min","max","duration","count"];
-const periodMetrics = anomalyMetrics.filter((metric) => metric !== "min" && metric !== "max");
+const periodMetrics = anomalyMetrics.filter((metric) => !["min", "max", "sum"].includes(metric));
 
 const historyConfirmations = Array.from({ length: 12 }, (_, i) => i + 1);
 const referenceModes = ["previous", "time_slot", "day_type", "same_weekday"];
@@ -4909,7 +4909,7 @@ function historySettings(rule, read = () => undefined) {
     metric, window: Number(get("window", anomaly ? 86400 : 7200)),
     confirmations: Number(get("confirmations", anomaly ? 2 : 1)),
   };
-  if (["count", "duration"].includes(metric)) config.target_state = get("target_state", "on");
+  if (["count", "duration"].includes(metric)) config.target_state = get("target_state", anomaly ? "on" : "");
   if (anomaly) {
     const mode = get("reference_mode");
     if (mode !== "previous" && referenceModes.includes(mode)) config.reference_mode = mode;
@@ -4965,6 +4965,16 @@ function hydrateAnalysis(panel, onPreviewChange) {
   const period = rule.source === "period";
   const duration = (seconds) => panel._durationText(seconds);
   const t = (id, args) => panel._t(`rules.analysis.${id}`, args);
+  if (period && settings.target_state !== undefined) {
+    // Recorder treats unknown and unavailable as gaps, never as state entries.
+    const selector = { state: { entity_id: rule.entity_ids, hide_states: ["unknown", "unavailable"] } };
+    panel._configureSelector("rule-analysis-target_state", selector, settings.target_state, (state) => {
+      panel._captureRuleDraft();
+      panel._editingRule.analysis.target_state = state;
+      panel._ruleDirty = true;
+      onPreviewChange?.();
+    });
+  }
   const bindSwitch = (name, checked, apply) => {
     const selector = `#rule-analysis-${name}`;
     const toggle = panel.shadowRoot?.querySelector?.(selector);
@@ -5002,7 +5012,7 @@ function hydrateAnalysis(panel, onPreviewChange) {
         : name === "parts" ? duration(settings.window / value)
         : t(value),
     }));
-    // Keep an existing period minimum or maximum readable without offering it as a new choice.
+    // Allow editing saved rules without offering retired measurements for new ones.
     if (name === "metric" && !values.includes(current)) {
       options.unshift({ value: current, label: t(current), disabled: true });
     }
@@ -5010,6 +5020,13 @@ function hydrateAnalysis(panel, onPreviewChange) {
       panel._captureRuleDraft();
       const draft = panel._editingRule;
       draft.analysis[name] = typeof values[0] === "number" ? Number(value) : value;
+      if (period && name === "metric" && value !== settings.metric) {
+        // A count, a duration and a sensor reading have incompatible thresholds.
+        if ([settings.metric, value].some((metric) => metric === "duration" || metric === "count")) {
+          draft.value = Array.isArray(draft.value) ? ["", ""] : "";
+        }
+        alignDeltaThreshold(draft);
+      }
       if (name === "reference_mode") {
         const before = referenceLimits(settings.reference_mode, settings.window);
         const next = referenceLimits(value, settings.window);
@@ -5032,6 +5049,37 @@ function hydrateAnalysis(panel, onPreviewChange) {
       } else onPreviewChange?.();
     });
   }
+}
+
+// Keep signed comparisons in storage. A saved "below +2" or "above -2"
+// is a valid comparison but cannot be expressed as a drop or a rise.
+function deltaDirection(rule, operator = rule.operator) {
+  if (rule.source !== "period" || rule.analysis?.metric !== "delta") return "";
+  if (operator === "above" && (operator !== rule.operator || Number(rule.value) >= 0)) return "increase";
+  if (operator === "below" && (operator !== rule.operator || Number(rule.value) <= 0)) return "decrease";
+  return "";
+}
+
+// Only an explicit change of direction or measure can reverse a threshold.
+function alignDeltaThreshold(rule) {
+  if (rule.source !== "period" || rule.analysis?.metric !== "delta" || !["above", "below"].includes(rule.operator)) return;
+  if (rule.value !== "" && Number.isFinite(Number(rule.value))) {
+    rule.value = String((rule.operator === "below" ? -1 : 1) * Math.abs(Number(rule.value)));
+  }
+}
+
+function periodStateLabel(rule, hass) {
+  const raw = rule?.analysis?.target_state;
+  if (rule?.source !== "period" || !raw || typeof hass?.formatEntityState !== "function") return raw;
+  let label;
+  for (const id of rule.entity_ids ?? []) {
+    const entity = hass.states?.[id];
+    if (!entity) return raw;
+    const current = hass.formatEntityState(entity, raw);
+    if (label && label !== current) return raw;
+    label = current;
+  }
+  return label || raw;
 }
 
 function analysisUnit(settings, unit) {
@@ -5067,7 +5115,7 @@ function renderAnalysisFields({ rule, t, renderTextField, renderNumberField, com
   const select = (name, title) => choices[name]?.length > 1 ? analysisSelect(name, t, title) : "";
   const period = rule.source === "period";
   const info = [
-    label(`help_${config.metric}`),
+    label(period && ["duration", "delta"].includes(config.metric) ? `help_period_${config.metric}` : `help_${config.metric}`),
     period ? label("period_help") : label(config.reference_mode ? `${config.reference_mode}_help` : "anomaly_help"),
     config.reference_mode && label("slot_help"),
     !period && label("threshold_help"),
@@ -5076,10 +5124,13 @@ function renderAnalysisFields({ rule, t, renderTextField, renderNumberField, com
   const help = `<ha-icon-button data-analysis-help aria-label="${esc(label("help"))}" title="${esc(label("help"))}" aria-expanded="false" aria-controls="analysis-help">
     <ha-icon icon="mdi:help-circle-outline"></ha-icon>
   </ha-icon-button>`;
+  const target = config.target_state === undefined ? "" : period
+    ? `<div class="field analysis-target"><ha-selector id="rule-analysis-target_state" data-field="rule-analysis-target_state" label="${esc(label("target_state"))}" required></ha-selector></div>`
+    : renderTextField("rule-analysis-target_state", label("target_state"), config.target_state, true, "name", "analysis-target", true);
   const measure = `<small id="analysis-help" hidden>${esc(info)}</small>
     <div class="analysis-grid analysis-measure">
       ${select("metric")}${select("window", period ? "slice" : "window")}
-      ${config.target_state !== undefined ? renderTextField("rule-analysis-target_state", label("target_state"), config.target_state, true, "name", "analysis-target", true) : ""}
+      ${target}
     </div>`;
   const repeat = `<div class="analysis-grid analysis-settings">${select("confirmations", "repeat")}</div>`;
   if (period) {
@@ -5125,19 +5176,26 @@ function renderAnalysisFields({ rule, t, renderTextField, renderNumberField, com
   return { fields, advanced, margins, help };
 }
 
-function analysisSummary(rule, t, unit, language) {
+function analysisSummary(rule, t, unit, language, stateLabel) {
   const settings = historySettings(rule);
   const mode = settings.reference_mode ? ` · ${t(`rules.analysis.${referenceLabel(settings.reference_mode, settings)}`)}` : "";
   const window = settings.window === 86400
     ? t("rules.analysis.hours_24") : durationText.call({ _t: t }, settings.window);
   const interval = rule.source === "period" && settings.confirmations > 1 ? `${settings.confirmations} × ${window}` : window;
-  const base = `${t(`rules.analysis.${settings.metric}`)} · ${interval}${mode}`;
+  const state = rule.source === "period" && settings.target_state ? ` · ${stateLabel || settings.target_state}` : "";
+  const base = `${t(`rules.analysis.${settings.metric}`)}${state} · ${interval}${mode}`;
   const direction = rule.source === "anomaly" ? ` · ${t(`rules.analysis.${settings.direction}`)}` : "";
   if (comparisonFreeRule(rule.source, rule.operator)) return base + direction;
   const litres = periodInLitres(rule, unit);
-  const values = [rule.value].flat().map((value) => litres
-    ? `${scaleVolume(value, 1000).toLocaleString(language || undefined, { maximumSignificantDigits: 16 })} L` : value);
-  return `${base}${direction} · ${t(`operators.${rule.operator}`)} ${values.join(" / ")}`;
+  const delta = deltaDirection(rule);
+  const operator = delta ? t(`rules.analysis.${delta}`) : t(`operators.${rule.operator}`);
+  const values = [rule.value].flat().map((value) => {
+    if (rule.source === "period" && settings.metric === "duration") return durationText.call({ _t: t }, value);
+    if (!litres && !delta) return value;
+    const number = litres ? scaleVolume(value, 1000) : Math.abs(Number(value));
+    return [number.toLocaleString(language || undefined, { maximumSignificantDigits: 16 }), litres ? "L" : unit].filter(Boolean).join(" ");
+  });
+  return `${base}${direction} · ${operator} ${values.join(" / ")}`;
 }
 
 function renderAnalysisResult(result, { t, language, timeZone, rule }) {
@@ -5154,7 +5212,11 @@ function renderAnalysisResult(result, { t, language, timeZone, rule }) {
   const cards = result.results.map((item) => {
     if (item.error) return `<ha-alert alert-type="warning"><code>${esc(item.entity_id)}</code> · ${esc(t(`errors.${item.error}`))}</ha-alert>`;
     const litres = periodInLitres(rule, item.unit);
-    const fmt = (v) => v == null ? "—" : esc(litres ? `${num.format(v * 1000)} L` : `${num.format(v)} ${item.unit}`);
+    const fmt = (v) => {
+      if (v == null) return "—";
+      if (rule?.source === "period" && rule.analysis?.metric === "duration") return esc(durationText.call({ _t: t }, v));
+      return esc(litres ? `${num.format(v * 1000)} L` : `${num.format(v)} ${item.unit}`);
+    };
     const bounds = (band) => band ? `<div>${tr("median")} ${fmt(band[0])} · ${tr("range")} ${fmt(band[1])} – ${fmt(band[2])}</div>` : "";
     const slot = (entry) => {
       if (!item.reference_mode) return "";
@@ -5192,6 +5254,8 @@ function previewComparison(rule, subject, unit, tr, format) {
   const values = [rule.value].flat().map((item) => String(item ?? "").trim());
   const range = RANGE_RULE_OPERATORS.has(rule.operator);
   if (!values.length || values.some((v) => !v) || (range && values.length !== 2)) return "";
+  const delta = deltaDirection(rule);
+  if (delta) return tr(delta, { value: [format(Math.abs(Number(values[0]))), unit].filter(Boolean).join(" ") });
   const text = TEXT_RULE_OPERATORS.has(rule.operator);
   // Keep both bounds of a range in the same unit.
   const litres = periodInLitres(rule, unit) || (rule.source === "anomaly" && rule.analysis?.metric === "change"
@@ -5209,15 +5273,17 @@ function previewComparison(rule, subject, unit, tr, format) {
   });
 }
 
-function historyPreview(rule, unit, tr, duration, format) {
+function historyPreview(rule, unit, tr, duration, format, stateLabel) {
   const config = historySettings(rule);
   const state = String(config.target_state ?? "").trim();
   if (config.target_state !== undefined && !state) return [];
   const count = config.confirmations;
   if (!Number.isInteger(count) || count < 1 || count > 12) return [];
-  const metric = tr(config.metric, { state });
+  const metric = tr(config.metric, { state: stateLabel || state });
   if (rule.source === "period") {
-    const condition = previewComparison(rule, metric, analysisUnit(config, unit), tr, format);
+    const condition = config.metric === "duration"
+      ? previewComparison(rule, metric, "", tr, duration)
+      : previewComparison(rule, metric, analysisUnit(config, unit), tr, format);
     if (!condition) return [];
     const interval = config.window === 86400 ? tr("interval_24h") : duration(config.window);
     const summary = tr(count === 1 ? "one_interval" : "intervals", { condition, duration: interval, count });
@@ -5289,13 +5355,13 @@ function standardPreview(rule, unit, tr, duration, format) {
   return [condition, hold, details.length ? [details.join(" · ")] : []];
 }
 
-function renderRulePreview(rule, t, unit = "", language) {
+function renderRulePreview(rule, t, unit = "", language, stateLabel) {
   const format = (value) => Number.isFinite(Number(value))
     ? Number(value).toLocaleString(language || undefined, { maximumSignificantDigits: 16 }) : value;
   const tr = (key, vars) => t(`rules.preview.${key}`, vars);
   const duration = (value) => durationText.call({ _t: t }, value);
   const [condition, timing, details] = isAnalysisSource(rule.source)
-    ? historyPreview(rule, unit, tr, duration, format) : standardPreview(rule, unit, tr, duration, format);
+    ? historyPreview(rule, unit, tr, duration, format, stateLabel) : standardPreview(rule, unit, tr, duration, format);
   if (!condition) return esc(tr("incomplete"));
   const lines = details.map((detail) => {
     const content = typeof detail === "string" ? esc(detail) : `<strong>${esc(detail.emphasis)}</strong>`;
@@ -5357,6 +5423,11 @@ function captureRuleDraftFromForm(form, currentRule = {}, selectorValues = {}) {
     const value = (name) => {
       const field = formField(form, name);
       const raw = durationFieldValue(field);
+      if (field?.dataset?.deltaDirection && raw !== "") {
+        if (!Number.isFinite(Number(raw)) || Number(raw) < 0) return "";
+        if (field.dataset.deltaDirection === "decrease") return -Number(raw);
+      }
+      if (field?.dataset?.durationValue !== undefined && Number.isNaN(raw) && currentRule.source === "period") return "";
       return field?.dataset?.litres ? scaleVolume(raw, 0.001) : raw;
     };
     const optionalNumber = (name) => {
@@ -5385,7 +5456,9 @@ function captureRuleDraftFromForm(form, currentRule = {}, selectorValues = {}) {
       ruleValue = ruleValueList(value("value") ?? currentRule.value)
         .map((item) => String(item));
     } else {
-      ruleValue = String(value("value") ?? currentRule.value ?? "");
+      // During a switch from a range the old fields are still mounted.
+      const previous = Array.isArray(currentRule.value) ? currentRule.value[0] : currentRule.value;
+      ruleValue = String(value("value") ?? previous ?? "");
     }
     const selectorEntityIds = selectorValues.entityIds;
     const entityIds = Array.isArray(selectorEntityIds)
@@ -5520,6 +5593,13 @@ function validateRuleDraft(draft) {
     if (missingInactivityAttribute(draft)) {
       return { valid: false, errorKey: "rules.inactivity_attribute_required" };
     }
+    if (draft.source === "period" && ["duration", "count"].includes(draft.analysis?.metric)) {
+      if (!draft.analysis.target_state?.trim()) return { valid: false, errorKey: "rules.analysis.state_required" };
+      if (draft.analysis.metric === "count" && [draft.value].flat().some((v) =>
+        !String(v ?? "").trim() || !Number.isSafeInteger(Number(v)) || Number(v) < 0)) {
+        return { valid: false, errorKey: "rules.analysis.count_invalid" };
+      }
+    }
     const conditionTemplate = String(draft.condition_template ?? "").trim();
     if (conditionTemplate || (draft.source !== "jinja"
       && !VARIATION_RULE_SOURCES.has(draft.source))) {
@@ -5567,6 +5647,7 @@ function refreshRuleConditionSection({ openAdvanced = false } = {}) {
       ...ruleInstabilityOptions(this),
       rule: normalizeRuleDraft(this._editingRule ?? {}),
       sequenceUnit: sequenceRuleUnit(this._editingRule, this._hass?.states),
+      stateLabel: periodStateLabel(this._editingRule, this._hass),
       language: this._language,
       renderTextField: (...args) => this._textField(...args),
       renderNumberField: (...args) => this._numberField(...args),
@@ -5782,7 +5863,7 @@ function renderRuleEditor(context) {
         rule, t, renderTextField, renderNumberField, flappingAvailable, flappingSummary: context.flappingSummary,
         testResult,
         renderTestResult: context.renderTestResult,
-        sequenceUnit: context.sequenceUnit, language: context.language,
+        sequenceUnit: context.sequenceUnit, language: context.language, stateLabel: context.stateLabel,
         mobile: context.mobile, informationOpen: context.informationOpen,
         advancedOpen: context.advancedOpen || editorError,
         optionsOpen: context.optionsOpen || editorError,
@@ -5821,6 +5902,7 @@ function renderRuleEditorPanel() {
     return renderRuleEditor({
       rule: normalizeRuleDraft(this._editingRule ?? {}),
       sequenceUnit: sequenceRuleUnit(this._editingRule, this._hass?.states),
+      stateLabel: periodStateLabel(this._editingRule, this._hass),
       language: this._language,
       mode: this._ruleEditorMode,
       busy: this._busy,
@@ -6029,7 +6111,7 @@ function updateRulePreview(panel) {
   const t = (key, vars) => panel._t(key, vars);
   const unit = sequenceRuleUnit(rule, panel._hass?.states);
   for (const label of section.querySelectorAll?.("[data-comparison-unit]") ?? []) label.textContent = unit;
-  const markup = renderRulePreview(rule, t, unit, panel._language);
+  const markup = renderRulePreview(rule, t, unit, panel._language, periodStateLabel(rule, panel._hass));
   if (preview.innerHTML !== markup) preview.innerHTML = markup;
   const instability = section.querySelector?.("[data-instability-summary]");
   if (instability) {
@@ -6083,7 +6165,7 @@ function renderRuleConditionSection(context) {
           </div>
           ${advanced}
         </ha-expansion-panel>` : ""}
-        <div class="rule-preview"><ha-icon icon="mdi:bell-ring-outline" aria-hidden="true"></ha-icon><div role="status" aria-atomic="true" data-rule-preview>${renderRulePreview(rule, t, sequenceUnit, language)}</div></div>
+        <div class="rule-preview"><ha-icon icon="mdi:bell-ring-outline" aria-hidden="true"></ha-icon><div role="status" aria-atomic="true" data-rule-preview>${renderRulePreview(rule, t, sequenceUnit, language, context.stateLabel)}</div></div>
         ${renderRuleOptions(context)}
       </section></div>`;
 }
@@ -6102,14 +6184,22 @@ function renderRuleValues({ rule, t, unit = "", inset = false }) {
       const range = RANGE_RULE_OPERATORS.has(rule.operator);
       const values = ruleValueList(rule.value);
       const litres = periodInLitres(rule, unit);
+      const periodMetric = rule.source === "period" ? rule.analysis?.metric : null;
+      const delta = deltaDirection(rule);
       const threshold = rule.source === "period" ? "rules.analysis.slice_threshold" : "rules.analysis.threshold";
       return (range ? ["lower-bound", "upper-bound"] : ["value"]).map((name, index) => {
         const raw = values[index] ?? "";
-        const value = litres ? scaleVolume(raw, 1000) : raw;
-        const label = esc(t(isAnalysisSource(rule.source) && !range ? threshold : `rules.${name.replace("-", "_")}`));
+        const title = t(isAnalysisSource(rule.source) && !range ? threshold : `rules.${name.replace("-", "_")}`);
+        if (periodMetric === "duration") {
+          return renderDurationField(`rule-analysis-${name}`, title, raw, 0, rule.analysis.window, { attributes: { "data-field": name } });
+        }
+        const value = litres ? scaleVolume(raw, 1000) : delta === "decrease" && raw !== "" ? -Number(raw) : raw;
+        const label = esc(title);
+        const conversion = litres ? 'data-litres="true"' : delta ? `data-delta-direction="${delta}"` : "";
+        const limits = periodMetric === "count" ? 'min="0" step="1"' : delta ? 'min="0" step="any"' : 'step="any"';
         return `<div class="field${!range && !inset ? " full" : ""}">
           ${inset ? "" : `<span class="field-label">${label}</span>`}
-          <ha-input data-field="${name}" ${range ? "" : 'name="value"'} type="number" step="any" ${litres ? 'data-litres="true"' : ""} value="${esc(value)}" required aria-label="${label}" ${inset ? `inset-label label="${label}" without-spin-buttons` : ""}>${inset ? `<span slot="end" ${isAnalysisSource(rule.source) ? "" : "data-comparison-unit"}>${esc(litres ? "L" : unit)}</span>` : ""}</ha-input>
+          <ha-input data-field="${name}" ${range ? "" : 'name="value"'} type="number" ${limits} ${conversion} value="${esc(value)}" required aria-label="${label}" ${inset ? `inset-label label="${label}" without-spin-buttons` : ""}>${inset ? `<span slot="end" ${isAnalysisSource(rule.source) ? "" : "data-comparison-unit"}>${esc(litres ? "L" : unit)}</span>` : ""}</ha-input>
         </div>`;
       }).join("");
     }
@@ -6127,7 +6217,7 @@ function ruleValueList(value) {
 }
 
 function ruleSummary(rule) {
-    if (isAnalysisSource(rule.source)) return analysisSummary(rule, (key, vars) => this._t(key, vars), sequenceRuleUnit(rule, this._hass?.states), this._language);
+    if (isAnalysisSource(rule.source)) return analysisSummary(rule, (key, vars) => this._t(key, vars), sequenceRuleUnit(rule, this._hass?.states), this._language, periodStateLabel(rule, this._hass));
     if (rule.source === "value_sequence") return this._t("rules.sequence_summary", { count: rule.steps?.length ?? 0 });
     if (TRANSITION_RULE_SOURCES.has(rule.source)) return this._t("conditions.rule.transition", { from_value: rule.from_value, to_value: rule.to_value });
     if (rule.source === "jinja") return this._t("conditions.rule.jinja", { duration: "" });
@@ -6499,7 +6589,10 @@ function hydrateRuleEditorControls() {
     operatorOptions: [
       ...(variation || isAnalysisSource(this._editingRule.source) ? [] : TEXT_RULE_OPERATORS),
       ...VARIATION_RULE_OPERATORS,
-    ].map((value) => ({ value, label: this._t(`operators.${value}`) })),
+    ].map((value) => {
+      const delta = deltaDirection(this._editingRule, value);
+      return { value, label: this._t(delta ? `rules.analysis.${delta}` : `operators.${value}`) };
+    }),
     attributeOptions: this._ruleAttributeOptions(),
     resolveModeOptions: [
       { value: "duration", label: this._t("rules.resolve_mode_duration") },
@@ -6586,6 +6679,7 @@ function hydrateRuleEditorControls() {
       else this._refreshRuleConditionSection();
     },
     onOperatorChanged: (value) => {
+      const previous = this._editingRule.operator;
       this._captureRuleDraft();
       this._editingRule.operator = value;
       this._ruleDirty = true;
@@ -6596,6 +6690,7 @@ function hydrateRuleEditorControls() {
         this._editingRule.value = [bounds[0] ?? "", bounds[1] ?? ""];
       } else {
         this._editingRule.value = this._ruleValueList(this._editingRule.value)[0] ?? "";
+        if (value !== previous) alignDeltaThreshold(this._editingRule);
       }
       this._refreshRuleConditionSection();
     },
@@ -12088,6 +12183,7 @@ const ruleEditorStyles = `
   }
   .analysis-settings > .analysis-confirmations:only-child, .analysis-regular > small:only-child,
   .analysis-measure > .analysis-target, .analysis-grid > .full { grid-column: 1 / -1; }
+  .analysis-detection:has(> .duration-field) { align-items: end; }
   .analysis-regular { align-items: center; }
   .analysis-regular > small { margin: 0; }
   .analysis-detection, .analysis-settings { margin-top: 12px; }
@@ -12271,7 +12367,8 @@ const responsiveStyles = `
   }
   @container (max-width: 495px) {
     .analysis-grid { gap: 10px; }
-    .analysis-measure > .analysis-metric { grid-column: 1 / -1; }
+    .analysis-measure > .analysis-metric,
+    .analysis-detection:has([data-delta-direction]) > .field { grid-column: 1 / -1; }
     .analysis-measure > .analysis-window:last-child { grid-column: 1 / -1; }
     .analysis-measure > .analysis-target:last-child { grid-column: auto; }
     .rule-editor-form .rule-editor-section, .rule-information { padding-inline: 16px; }
@@ -12286,7 +12383,8 @@ const responsiveStyles = `
   }
 
   @container (max-width: 440px) {
-    .analysis-detection:has(.analysis-reference_mode) > .field {
+    .analysis-detection:has(.analysis-reference_mode) > .field,
+    .analysis-detection:has(> .duration-field) > .field {
       grid-column: 1 / -1;
     }
     .sequence-comparison, .sequence-timing, .sequence-duration-bounds {
@@ -13280,9 +13378,11 @@ class AlertManagerPanel extends HTMLElement {
     element.selector = selector;
     element.value = value;
     element.addEventListener("value-changed", (event) => {
-      const eventValue = event.detail && Object.hasOwn(event.detail, "value")
+      const selected = event.detail && Object.hasOwn(event.detail, "value")
         ? event.detail.value
         : element.value;
+      // Clearing a state picker must also clear the previously selected state.
+      const eventValue = selector.state ? selected ?? "" : selected;
       if (eventValue !== undefined) {
         // Home Assistant selectors are controlled components: their host
         // value is not updated automatically when the inner selector emits

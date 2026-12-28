@@ -1,7 +1,7 @@
 import { ruleInstabilitySummary } from "../utils/pack-settings.js";
 import { renderRulePreview } from "./rule-preview.js";
-import { analysisMargins, analysisSummary, analysisUnit, historySettings, hydrateAnalysis, periodInLitres, periodMetrics, renderAnalysisFields, renderAnalysisResult, scaleVolume } from "./history-rule.js";
-import { durationFieldValue, hydrateDurationFields } from "./duration-field.js";
+import { alignDeltaThreshold, analysisMargins, analysisSummary, analysisUnit, deltaDirection, historySettings, hydrateAnalysis, periodInLitres, periodMetrics, periodStateLabel, renderAnalysisFields, renderAnalysisResult, scaleVolume } from "./history-rule.js";
+import { durationFieldValue, hydrateDurationFields, renderDurationField } from "./duration-field.js";
 import { TRANSITION_RULE_SOURCES, ATTRIBUTE_RULE_SOURCES, CUSTOM_RULE_EXCLUDED_ENTITY_IDS, MAX_DURATION_SECONDS, MDI_CLOSE, MDI_DOTS_VERTICAL, MDI_PLUS, RANGE_RULE_OPERATORS, TEXT_RULE_OPERATORS, VARIATION_RULE_OPERATORS, VARIATION_RULE_SOURCES } from "../utils/constants.js";
 import { integrationEntityId } from "../utils/integration-entities.js";
 import { esc } from "../utils/escaping.js";
@@ -61,6 +61,11 @@ export function captureRuleDraftFromForm(form, currentRule = {}, selectorValues 
     const value = (name) => {
       const field = formField(form, name);
       const raw = durationFieldValue(field);
+      if (field?.dataset?.deltaDirection && raw !== "") {
+        if (!Number.isFinite(Number(raw)) || Number(raw) < 0) return "";
+        if (field.dataset.deltaDirection === "decrease") return -Number(raw);
+      }
+      if (field?.dataset?.durationValue !== undefined && Number.isNaN(raw) && currentRule.source === "period") return "";
       return field?.dataset?.litres ? scaleVolume(raw, 0.001) : raw;
     };
     const optionalNumber = (name) => {
@@ -89,7 +94,9 @@ export function captureRuleDraftFromForm(form, currentRule = {}, selectorValues 
       ruleValue = ruleValueList(value("value") ?? currentRule.value)
         .map((item) => String(item));
     } else {
-      ruleValue = String(value("value") ?? currentRule.value ?? "");
+      // During a switch from a range the old fields are still mounted.
+      const previous = Array.isArray(currentRule.value) ? currentRule.value[0] : currentRule.value;
+      ruleValue = String(value("value") ?? previous ?? "");
     }
     const selectorEntityIds = selectorValues.entityIds;
     const entityIds = Array.isArray(selectorEntityIds)
@@ -224,6 +231,13 @@ export function validateRuleDraft(draft) {
     if (missingInactivityAttribute(draft)) {
       return { valid: false, errorKey: "rules.inactivity_attribute_required" };
     }
+    if (draft.source === "period" && ["duration", "count"].includes(draft.analysis?.metric)) {
+      if (!draft.analysis.target_state?.trim()) return { valid: false, errorKey: "rules.analysis.state_required" };
+      if (draft.analysis.metric === "count" && [draft.value].flat().some((v) =>
+        !String(v ?? "").trim() || !Number.isSafeInteger(Number(v)) || Number(v) < 0)) {
+        return { valid: false, errorKey: "rules.analysis.count_invalid" };
+      }
+    }
     const conditionTemplate = String(draft.condition_template ?? "").trim();
     if (conditionTemplate || (draft.source !== "jinja"
       && !VARIATION_RULE_SOURCES.has(draft.source))) {
@@ -271,6 +285,7 @@ export function refreshRuleConditionSection({ openAdvanced = false } = {}) {
       ...ruleInstabilityOptions(this),
       rule: normalizeRuleDraft(this._editingRule ?? {}),
       sequenceUnit: sequenceRuleUnit(this._editingRule, this._hass?.states),
+      stateLabel: periodStateLabel(this._editingRule, this._hass),
       language: this._language,
       renderTextField: (...args) => this._textField(...args),
       renderNumberField: (...args) => this._numberField(...args),
@@ -486,7 +501,7 @@ export function renderRuleEditor(context) {
         rule, t, renderTextField, renderNumberField, flappingAvailable, flappingSummary: context.flappingSummary,
         testResult,
         renderTestResult: context.renderTestResult,
-        sequenceUnit: context.sequenceUnit, language: context.language,
+        sequenceUnit: context.sequenceUnit, language: context.language, stateLabel: context.stateLabel,
         mobile: context.mobile, informationOpen: context.informationOpen,
         advancedOpen: context.advancedOpen || editorError,
         optionsOpen: context.optionsOpen || editorError,
@@ -525,6 +540,7 @@ export function renderRuleEditorPanel() {
     return renderRuleEditor({
       rule: normalizeRuleDraft(this._editingRule ?? {}),
       sequenceUnit: sequenceRuleUnit(this._editingRule, this._hass?.states),
+      stateLabel: periodStateLabel(this._editingRule, this._hass),
       language: this._language,
       mode: this._ruleEditorMode,
       busy: this._busy,
@@ -733,7 +749,7 @@ function updateRulePreview(panel) {
   const t = (key, vars) => panel._t(key, vars);
   const unit = sequenceRuleUnit(rule, panel._hass?.states);
   for (const label of section.querySelectorAll?.("[data-comparison-unit]") ?? []) label.textContent = unit;
-  const markup = renderRulePreview(rule, t, unit, panel._language);
+  const markup = renderRulePreview(rule, t, unit, panel._language, periodStateLabel(rule, panel._hass));
   if (preview.innerHTML !== markup) preview.innerHTML = markup;
   const instability = section.querySelector?.("[data-instability-summary]");
   if (instability) {
@@ -787,7 +803,7 @@ export function renderRuleConditionSection(context) {
           </div>
           ${advanced}
         </ha-expansion-panel>` : ""}
-        <div class="rule-preview"><ha-icon icon="mdi:bell-ring-outline" aria-hidden="true"></ha-icon><div role="status" aria-atomic="true" data-rule-preview>${renderRulePreview(rule, t, sequenceUnit, language)}</div></div>
+        <div class="rule-preview"><ha-icon icon="mdi:bell-ring-outline" aria-hidden="true"></ha-icon><div role="status" aria-atomic="true" data-rule-preview>${renderRulePreview(rule, t, sequenceUnit, language, context.stateLabel)}</div></div>
         ${renderRuleOptions(context)}
       </section></div>`;
 }
@@ -806,14 +822,22 @@ export function renderRuleValues({ rule, t, unit = "", inset = false }) {
       const range = RANGE_RULE_OPERATORS.has(rule.operator);
       const values = ruleValueList(rule.value);
       const litres = periodInLitres(rule, unit);
+      const periodMetric = rule.source === "period" ? rule.analysis?.metric : null;
+      const delta = deltaDirection(rule);
       const threshold = rule.source === "period" ? "rules.analysis.slice_threshold" : "rules.analysis.threshold";
       return (range ? ["lower-bound", "upper-bound"] : ["value"]).map((name, index) => {
         const raw = values[index] ?? "";
-        const value = litres ? scaleVolume(raw, 1000) : raw;
-        const label = esc(t(isAnalysisSource(rule.source) && !range ? threshold : `rules.${name.replace("-", "_")}`));
+        const title = t(isAnalysisSource(rule.source) && !range ? threshold : `rules.${name.replace("-", "_")}`);
+        if (periodMetric === "duration") {
+          return renderDurationField(`rule-analysis-${name}`, title, raw, 0, rule.analysis.window, { attributes: { "data-field": name } });
+        }
+        const value = litres ? scaleVolume(raw, 1000) : delta === "decrease" && raw !== "" ? -Number(raw) : raw;
+        const label = esc(title);
+        const conversion = litres ? 'data-litres="true"' : delta ? `data-delta-direction="${delta}"` : "";
+        const limits = periodMetric === "count" ? 'min="0" step="1"' : delta ? 'min="0" step="any"' : 'step="any"';
         return `<div class="field${!range && !inset ? " full" : ""}">
           ${inset ? "" : `<span class="field-label">${label}</span>`}
-          <ha-input data-field="${name}" ${range ? "" : 'name="value"'} type="number" step="any" ${litres ? 'data-litres="true"' : ""} value="${esc(value)}" required aria-label="${label}" ${inset ? `inset-label label="${label}" without-spin-buttons` : ""}>${inset ? `<span slot="end" ${isAnalysisSource(rule.source) ? "" : "data-comparison-unit"}>${esc(litres ? "L" : unit)}</span>` : ""}</ha-input>
+          <ha-input data-field="${name}" ${range ? "" : 'name="value"'} type="number" ${limits} ${conversion} value="${esc(value)}" required aria-label="${label}" ${inset ? `inset-label label="${label}" without-spin-buttons` : ""}>${inset ? `<span slot="end" ${isAnalysisSource(rule.source) ? "" : "data-comparison-unit"}>${esc(litres ? "L" : unit)}</span>` : ""}</ha-input>
         </div>`;
       }).join("");
     }
@@ -831,7 +855,7 @@ export function ruleValueList(value) {
 }
 
 export function ruleSummary(rule) {
-    if (isAnalysisSource(rule.source)) return analysisSummary(rule, (key, vars) => this._t(key, vars), sequenceRuleUnit(rule, this._hass?.states), this._language);
+    if (isAnalysisSource(rule.source)) return analysisSummary(rule, (key, vars) => this._t(key, vars), sequenceRuleUnit(rule, this._hass?.states), this._language, periodStateLabel(rule, this._hass));
     if (rule.source === "value_sequence") return this._t("rules.sequence_summary", { count: rule.steps?.length ?? 0 });
     if (TRANSITION_RULE_SOURCES.has(rule.source)) return this._t("conditions.rule.transition", { from_value: rule.from_value, to_value: rule.to_value });
     if (rule.source === "jinja") return this._t("conditions.rule.jinja", { duration: "" });
@@ -1203,7 +1227,10 @@ export function hydrateRuleEditorControls() {
     operatorOptions: [
       ...(variation || isAnalysisSource(this._editingRule.source) ? [] : TEXT_RULE_OPERATORS),
       ...VARIATION_RULE_OPERATORS,
-    ].map((value) => ({ value, label: this._t(`operators.${value}`) })),
+    ].map((value) => {
+      const delta = deltaDirection(this._editingRule, value);
+      return { value, label: this._t(delta ? `rules.analysis.${delta}` : `operators.${value}`) };
+    }),
     attributeOptions: this._ruleAttributeOptions(),
     resolveModeOptions: [
       { value: "duration", label: this._t("rules.resolve_mode_duration") },
@@ -1290,6 +1317,7 @@ export function hydrateRuleEditorControls() {
       else this._refreshRuleConditionSection();
     },
     onOperatorChanged: (value) => {
+      const previous = this._editingRule.operator;
       this._captureRuleDraft();
       this._editingRule.operator = value;
       this._ruleDirty = true;
@@ -1300,6 +1328,7 @@ export function hydrateRuleEditorControls() {
         this._editingRule.value = [bounds[0] ?? "", bounds[1] ?? ""];
       } else {
         this._editingRule.value = this._ruleValueList(this._editingRule.value)[0] ?? "";
+        if (value !== previous) alignDeltaThreshold(this._editingRule);
       }
       this._refreshRuleConditionSection();
     },

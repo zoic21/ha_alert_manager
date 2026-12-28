@@ -107,7 +107,7 @@ A Jinja rendering error is indeterminate, **not a recovery**: it preserves exist
 
 Select an entity, choose **Period analysis** or **Unusual behavior**, then choose the measurement and window. The editor suggests the mean when all selected sensors have `state_class: measurement`. Otherwise it starts with **Meter total**. Each entity has its own history. No extra helper or automation is required. The optional message can use `{{ value }}` for the computed measurement. These operations use recorded states or statistics, so they omit attribute selection and Jinja conditions.
 
-The editor offers **Minimum value** and **Maximum value** only in **Unusual behavior**. Switching to **Period analysis** keeps the window and uses **Average** for these two measurements. Other measurements stay the same. Switching a 20-minute period to **Unusual behavior** selects its nearest available window of 15 minutes. Existing period rules and YAML using `min` or `max` keep their original calculation until you choose a different measurement. To alert when a value stays above or below a fixed threshold, use **Current value** with a trigger delay.
+The editor offers **Minimum value**, **Maximum value** and **Sum of values** only in **Unusual behavior**. Switching to **Period analysis** keeps the window and uses **Average** for these three measurements. Other measurements stay the same. Switching a 20-minute period to **Unusual behavior** selects its nearest available window of 15 minutes. Existing period rules and YAML using `min`, `max` or `sum` keep their original calculation until you choose a different measurement. To alert when a value stays above or below a fixed threshold, use **Current value** with a trigger delay.
 
 | Measurement | Data required from Home Assistant Recorder |
 | --- | --- |
@@ -115,7 +115,7 @@ The editor offers **Minimum value** and **Maximum value** only in **Unusual beha
 | Average (`mean`) | Measurement statistics covering the whole window, averaged over equal-length statistic buckets. |
 | Minimum and maximum (`min`, `max`) in **Unusual behavior** | Lowest or highest recorded measurement over the whole window. |
 | Change from start to end (`delta`) | Last numeric state minus the state at the start, including any reset. |
-| Sum of values (`sum`) | Sum of new numeric states. Repeated identical reports cannot be counted separately. |
+| Sum of values (`sum`) in **Unusual behavior** | Sum of new numeric states. Repeated identical reports cannot be counted separately. |
 | Time spent in a state, number of entries into a state (`duration`, `count`) | Raw history and a `target_state`, such as `on`. Time is in seconds. An ongoing state contributes time, without an extra entry at the start. |
 
 Both modes use complete intervals aligned to UTC clock boundaries. Checks run five minutes after the end of each interval to allow Recorder to save the data. Whole-hour windows use hourly statistics when the check interval and subdivisions allow it. Finer checks require five-minute statistics, which may have shorter retention. Raw metrics need the `recorder.get_history` action. Statistic metrics need `recorder.get_statistics`. Alert Manager derives the check interval, so omit `evaluation_interval` from historical rule YAML.
@@ -123,6 +123,10 @@ Both modes use complete intervals aligned to UTC clock boundaries. Checks run fi
 #### Period analysis
 
 Choose **Interval length**, the comparison and its **Threshold per interval**, then **Repetition**. The rule checks each interval once. Every measurement uses this same timing. Available lengths are 5, 10, 15, 20 or 30 minutes and 1, 2, 3, 4, 6, 8, 12 or 24 hours.
+
+- For **Change from start to end**, choose **Increases by more than** or **Decreases by more than** and enter a positive amount. A drop of more than 2 °C uses `2` in the editor and `operator: below` with `value: -2` in YAML. Ranges and existing comparisons such as `below` a positive change retain their signed values.
+- For **Time spent in a state** and **Number of entries into a state**, pick a state that Home Assistant suggests or type a custom state. The editor displays the translated name where available. YAML keeps the original `target_state`, such as `"on"`.
+- Enter a duration in hours, minutes and seconds, up to the interval length. For example, 15 minutes within a 20-minute interval gives a threshold of `900` seconds. Enter a whole number for entries. An open door contributes time to the next interval and counts as a new entry only when it opens again.
 
 **Once** is the default. For repeated checks, the condition must hold separately in each of 1–12 consecutive intervals (`analysis.confirmations`). A failed check resets the series. A missing measurement blocks a new alert until the full series is available. An open alert ends on the first complete interval that fails the condition. Changing the interval keeps the repetition count. The summary and the **Duration** column show the total time covered.
 
