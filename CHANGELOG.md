@@ -5,6 +5,38 @@ Development, beta and release-candidate entries summarize user-facing changes. I
 implementation details, cosmetic adjustments, temporary experiments and changes reverted
 before a stable release are intentionally omitted.
 
+## 2.19.0-dev.3 — December 28, 2026
+
+### English
+
+Development prerelease.
+
+- **Clearer simulations on desktop and mobile.** See how many alerts the rule
+  would have triggered. For unusual behavior, a gauge shows the latest reading
+  against the usual range and median.
+- **See how much history was usable.** Expand **Partial history** to see how
+  many checks were skipped during learning or because data was missing.
+
+If you are upgrading from 2.18, review the consecutive intervals in your
+period rules. Save any custom sensitivity settings before updating. Since
+2.19.0-dev.2, loading a rule replaces custom sensitivity with Normal.
+
+### Français
+
+Préversion de développement.
+
+- **Simulation plus lisible sur ordinateur et mobile.** Le nombre d’alertes
+  que la règle aurait déclenchées apparaît en premier. Pour les anomalies,
+  une jauge situe la dernière mesure par rapport à la plage habituelle et à
+  la médiane.
+- **Historique partiel.** Dépliez le bandeau pour voir combien de contrôles
+  ont été écartés pendant l’apprentissage ou faute de données.
+
+Si vous venez de la version 2.18, vérifiez les tranches consécutives de vos
+règles « Sur une période ». Conservez une copie de vos réglages de sensibilité
+personnalisée avant la mise à jour. Depuis la 2.19.0-dev.2, le chargement
+d’une règle remplace cette sensibilité par « Normale ».
+
 ## 2.19.0-dev.2 — December 28, 2026
 
 ### English
