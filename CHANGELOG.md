@@ -5,6 +5,44 @@ Development, beta and release-candidate entries summarize user-facing changes. I
 implementation details, cosmetic adjustments, temporary experiments and changes reverted
 before a stable release are intentionally omitted.
 
+## 2.19.0-dev.5 — December 28, 2026
+
+### English
+
+Development prerelease.
+
+- **Read rule tests at a glance on desktop and mobile.** See the result,
+  the reading and the trigger condition together. A gauge shows numeric
+  ranges. For changes, compare the reference and current values.
+- **See what prevented a match.** Check the additional condition, the time
+  observed or the current sequence step. Unavailable readings are identified
+  separately. Expand each entity to check its message and notification profiles.
+- **Keep editing after saving.** The visual and YAML editors stay open.
+
+If you are upgrading from 2.18, review the consecutive intervals in your
+period rules. Save a copy of any custom sensitivity settings before updating.
+Since 2.19.0-dev.2, loading a rule replaces custom sensitivity with Normal.
+
+### Français
+
+Préversion de développement.
+
+- **Lisez le résultat des tests d’un coup d’œil sur ordinateur et mobile.**
+  La mesure et la condition de déclenchement apparaissent ensemble.
+  Une jauge situe la valeur par rapport aux seuils. Pour une variation,
+  comparez la référence et la valeur actuelle.
+- **Repérez ce qui bloque le déclenchement.** Vérifiez la condition
+  supplémentaire, la durée observée ou l’étape en cours. Les données
+  indisponibles sont signalées à part. Dépliez chaque entité pour voir
+  le message et les profils de notification.
+- **Continuez à modifier la règle après l’enregistrement.** Le panneau
+  reste ouvert en mode visuel et en YAML.
+
+Si vous venez de la version 2.18, vérifiez les tranches consécutives de vos
+règles « Sur une période ». Conservez une copie de vos réglages de sensibilité
+personnalisée avant la mise à jour. Depuis la 2.19.0-dev.2, le chargement
+d’une règle remplace cette sensibilité par « Normale ».
+
 ## 2.19.0-dev.4 — December 28, 2026
 
 ### English
