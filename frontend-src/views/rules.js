@@ -449,6 +449,7 @@ export function nativeRuleNameCell(row, narrow = false) {
 }
 
 export async function openRuleEditor(ruleId, { navigate = false } = {}) {
+    if (this._busy) return false;
     if (this._narrow && !this._nativeBottomSheetTag()) await this._loadNativeBottomSheet();
     const rule = (this._config?.rules ?? []).find(
       (item) => String(item.id) === String(ruleId),
@@ -476,7 +477,7 @@ export async function handleSelected(event) {
     const path = event.composedPath?.() ?? [event.target];
     const ruleMenu = path.find((node) => node?.dataset?.ruleEditorMenu !== undefined);
     const ruleValue = event.detail?.item?.value ?? event.detail?.value;
-    if (!ruleMenu) return;
+    if (!ruleMenu || this._busy) return;
     if (ruleValue === "switch-editor") {
       await this._switchRuleEditor();
       return;
@@ -523,21 +524,21 @@ export async function toggleRule(ruleId) {
       { type: "alert_manager/rules/update", rule_id: rule.id, rule: { enabled: !rule.enabled } },
       this._t(rule.enabled ? "success.rule_disabled" : "success.rule_enabled"),
     );
-    if (updated) this._replaceRule(updated);
+    if (!updated) return;
+    if (this._editingRule?.id === updated.id) {
+      this._editingRule.enabled = updated.enabled;
+      const toggle = this.shadowRoot?.querySelector?.("#rule-enabled");
+      if (toggle) toggle.checked = updated.enabled;
+      this._clearRuleTestResult();
+    }
+    this._replaceRule(updated);
 }
 
 export function replaceRule(rule) {
     const index = this._config.rules.findIndex((item) => item.id === rule.id);
     if (index === -1) this._config.rules.push(rule);
     else this._config.rules[index] = rule;
-    if (this._editingRule?.id === rule.id) {
-      this._editingRule = { ...this._editingRule, enabled: rule.enabled };
-      const toggle = this.shadowRoot?.querySelector?.("#rule-enabled");
-      if (toggle) toggle.checked = rule.enabled;
-      this._clearRuleTestResult();
-    }
     this._refreshRulesData();
-    if (this._editingRule === null) this._refreshRuleEditor();
 }
 
 export async function handleRulesAction(action, button) {
@@ -546,6 +547,7 @@ export async function handleRulesAction(action, button) {
     return true;
   }
   if (action === "new-rule") {
+    if (this._busy) return true;
     if (this._ruleDirty && !await confirmDiscard(this, "rules.discard_confirm")) return true;
     this._clearRuleTestResult();
     this._configurationDrawer = null;
@@ -562,7 +564,7 @@ export async function handleRulesAction(action, button) {
     return true;
   }
   if (action === "switch-rule-editor") {
-    await this._switchRuleEditor();
+    if (!this._busy) await this._switchRuleEditor();
     return true;
   }
   if (["add-sequence-step", "remove-sequence-step"].includes(action)) {

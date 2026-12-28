@@ -16,6 +16,8 @@ Expand the rule name to edit its name, entities or labels. **Advanced settings**
 
 For **Period analysis**, choose a threshold for each interval and the number of consecutive matches. For **Unusual behavior**, choose a measurement and window, select the history to compare with, then choose the direction, sensitivity and number of consecutive detections. For either mode, select **Simulate** next to **Save** to replay the rule before saving it.
 
+**Save** keeps the visual or YAML editor open. After creating a rule, you can continue editing it and save again to update the same rule. Use the close button when you’re done.
+
 Each selected entity is evaluated independently and has its own alert. A configuration supports up to **500 rules**, with **50 entities per rule**. Rules can be enabled, disabled, duplicated and edited without writing an automation.
 
 The **Test** button evaluates the unsaved draft against current values. For each entity it shows the value read, comparison and Jinja results, rendered message, errors and the profiles that would notify a new alert. This preview does not save the rule, change alerts or timers, or send notifications. A compatible baseline is needed to test a variation; a current value cannot prove that a transition happened.

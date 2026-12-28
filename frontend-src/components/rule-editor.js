@@ -467,6 +467,23 @@ export function refreshRuleAttributeSelector() {
     element.value = this._editingRule?.attribute ?? "";
 }
 
+function renderSavedRuleActions(t, duplicateLabel) {
+  return `<ha-dropdown-item value="duplicate-rule"><ha-icon slot="icon" icon="mdi:plus-circle-multiple-outline"></ha-icon>${esc(duplicateLabel)}</ha-dropdown-item>
+    <ha-dropdown-item value="delete-rule" variant="danger"><ha-icon slot="icon" icon="mdi:delete"></ha-icon>${esc(t("buttons.delete"))}</ha-dropdown-item>`;
+}
+
+function markRuleCreated(panel, id) {
+  const drawer = panel.shadowRoot.querySelector(".rule-editor-drawer");
+  if (!drawer) return;
+  drawer.setAttribute("aria-label", panel._t("rules.aria_edit_dialog"));
+  drawer.querySelector('ha-dialog-header [slot="title"]').textContent = panel._t("rules.modify");
+  drawer.querySelector("[data-rule-editor-menu]").insertAdjacentHTML(
+    "beforeend", renderSavedRuleActions((key) => panel._t(key), panel._duplicateRuleLabel()),
+  );
+  const information = drawer.querySelector(".rule-information");
+  if (information) information.dataset.ruleId = id;
+}
+
 export function renderRuleEditor(context) {
     const {
       rule,
@@ -508,7 +525,7 @@ export function renderRuleEditor(context) {
         <ha-icon-button id="rule-editor-close" slot="navigationIcon" data-action="cancel-rule"></ha-icon-button>
         <span slot="title">${esc(t(rule.id ? "rules.modify" : "rules.create"))}</span>
         ${yamlMode ? "" : `<ha-switch slot="actionItems" id="rule-enabled" aria-label="${esc(t("rules.enabled"))}" title="${esc(t("rules.enabled"))}" ${rule.enabled !== false ? "checked" : ""}></ha-switch>`}
-        <ha-dropdown slot="actionItems" data-rule-editor-menu size="m" placement="bottom-end"><ha-icon-button slot="trigger" aria-label="${esc(t("rules.aria_menu"))}" title="${esc(t("rules.aria_menu"))}"><ha-svg-icon path="${MDI_DOTS_VERTICAL}"></ha-svg-icon></ha-icon-button><ha-dropdown-item value="switch-editor"><ha-icon slot="icon" icon="mdi:playlist-edit"></ha-icon>${esc(t(yamlMode ? "rules.edit_visually" : "rules.edit_yaml"))}</ha-dropdown-item>${rule.id ? `<ha-dropdown-item value="duplicate-rule"><ha-icon slot="icon" icon="mdi:plus-circle-multiple-outline"></ha-icon>${esc(duplicateLabel)}</ha-dropdown-item>` : ""}${rule.id ? `<ha-dropdown-item value="delete-rule" variant="danger"><ha-icon slot="icon" icon="mdi:delete"></ha-icon>${esc(t("buttons.delete"))}</ha-dropdown-item>` : ""}</ha-dropdown>
+        <ha-dropdown slot="actionItems" data-rule-editor-menu size="m" placement="bottom-end"><ha-icon-button slot="trigger" aria-label="${esc(t("rules.aria_menu"))}" title="${esc(t("rules.aria_menu"))}"><ha-svg-icon path="${MDI_DOTS_VERTICAL}"></ha-svg-icon></ha-icon-button><ha-dropdown-item value="switch-editor"><ha-icon slot="icon" icon="mdi:playlist-edit"></ha-icon>${esc(t(yamlMode ? "rules.edit_visually" : "rules.edit_yaml"))}</ha-dropdown-item>${rule.id ? renderSavedRuleActions(t, duplicateLabel) : ""}</ha-dropdown>
       </ha-dialog-header>
       <form id="rule-form" class="side-drawer-form rule-editor-form">
         ${editorContent}
@@ -972,21 +989,39 @@ export async function saveRuleYaml() {
     const message = id
       ? { type: "alert_manager/rules/yaml/update", rule_id: id, yaml: this._ruleYaml }
       : { type: "alert_manager/rules/yaml/create", yaml: this._ruleYaml };
-    const updated = await this._call(
-      message,
-      this._t(id ? "success.rule_updated" : "success.rule_created"),
-    );
+    await persistRuleDraft(this, message);
+}
+
+async function persistRuleDraft(panel, message) {
+    // Inputs remain editable while saving. Only later edits should stay dirty.
+    const wasDirty = panel._ruleDirty;
+    panel._ruleDirty = false;
+    const updated = await panel._call(message, "");
+    if (!panel._editingRule) return;
     if (!updated) {
-      this._ruleYamlError = consumeRuleEditorNotice(this, this._t("rules.yaml_invalid"));
-      this._refreshRuleEditor();
+      panel._ruleDirty ||= wasDirty;
+      if (panel._ruleEditorMode === "yaml") {
+        panel._ruleYamlError = consumeRuleEditorNotice(panel, panel._t("rules.yaml_invalid"));
+      } else if (panel._notice?.kind === "error") {
+        panel._ruleEditorError = consumeRuleEditorNotice(panel, panel._t("errors.unknown"));
+      } else return;
+      panel._refreshRuleEditor();
       return;
     }
-    this._editingRule = null;
-    this._ruleEditorMode = "visual";
-    this._ruleYaml = "";
-    this._ruleYamlError = null;
-    this._ruleDirty = false;
-    this._replaceRule(updated);
+
+    if (panel._ruleEditorMode === "yaml") {
+      panel._editingRule = { ...updated };
+      panel._ruleYamlError = null;
+      panel.shadowRoot.querySelector(".yaml-rule-section .yaml-error")?.remove();
+    } else {
+      panel._editingRule.id = updated.id;
+    }
+    if (!message.rule_id) markRuleCreated(panel, updated.id);
+    panel._replaceRule(updated);
+    panel.dispatchEvent(new CustomEvent("hass-notification", {
+      bubbles: true, composed: true,
+      detail: { message: panel._t(message.rule_id ? "success.rule_updated" : "success.rule_created") },
+    }));
 }
 
 export function startRuleEditorResize(event) {
@@ -1050,19 +1085,7 @@ export async function saveRule(form) {
     const message = id
       ? { type: "alert_manager/rules/update", rule_id: id, rule }
       : { type: "alert_manager/rules/create", rule };
-    const updated = await this._call(
-      message,
-      this._t(id ? "success.rule_updated" : "success.rule_created"),
-    );
-    if (updated) {
-      this._editingRule = null;
-      this._ruleEditorMode = "visual";
-      this._ruleDirty = false;
-      this._replaceRule(updated);
-    } else if (this._notice?.kind === "error") {
-      this._ruleEditorError = consumeRuleEditorNotice(this, this._t("errors.unknown"));
-      this._refreshRuleEditor();
-    }
+    await persistRuleDraft(this, message);
 }
 
 export async function testRule(form) {

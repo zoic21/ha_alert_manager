@@ -1402,11 +1402,14 @@ test("backup restore is sent only after the native confirmation action", async (
   }]);
 });
 
-test("rule save button explicitly creates a rule and keeps typed values", async () => {
+test("saving a new rule keeps the form open and subsequent saves update the same rule", async () => {
   const Panel = customElements.get("alert-manager-panel");
   const panel = new Panel();
   panel._config = completeConfig();
   panel._editingRule = { entity_ids: ["todo.liste_d_achats"] };
+  panel._ruleDirty = true;
+  let refreshes = 0;
+  panel._refreshRuleEditor = () => { refreshes++; };
   const calls = [];
   panel._hass = {
     callWS: async (message) => {
@@ -1452,7 +1455,83 @@ test("rule save button explicitly creates a rule and keeps typed values", async 
     },
   ]);
   assert.equal(panel._config.rules[0].id, "created-id");
+  assert.equal(panel._editingRule.id, "created-id");
+  assert.equal(panel._ruleDirty, false);
+  assert.equal(panel.dispatchedEvent.type, "hass-notification");
+  assert.equal(panel.dispatchedEvent.detail.message, "Règle créée");
+  assert.match(panel._renderRuleEditor(), /value="duplicate-rule"/);
+  assert.match(panel._renderRuleEditor(), /value="delete-rule"/);
+
+  const edited = form(ruleValues({ name: "Liste modifiée" }));
+  panel._ruleDirty = true;
+  await panel._handleSubmit({ target: { ...edited, id: "rule-form" }, preventDefault() {} });
+  assert.equal(calls[1].type, "alert_manager/rules/update");
+  assert.equal(calls[1].rule_id, "created-id");
+  assert.equal(panel._config.rules.length, 1);
+  assert.equal(panel._config.rules[0].name, "Liste modifiée");
+  assert.equal(panel._editingRule.name, "Liste modifiée");
+  assert.equal(panel._ruleDirty, false);
+  assert.equal(panel.dispatchedEvent.detail.message, "Règle modifiée");
+  assert.equal(refreshes, 0);
+  panel._confirmAction = () => assert.fail("No changes to discard");
+  await panel._cancelRuleEditor();
   assert.equal(panel._editingRule, null);
+  assert.equal(refreshes, 1);
+});
+
+test("YAML saves preserve the editor, comments and rule id after correcting an error", async () => {
+  const Panel = customElements.get("alert-manager-panel");
+  const panel = new Panel();
+  panel._config = completeConfig();
+  panel._editingRule = {};
+  panel._ruleEditorMode = "yaml";
+  panel._ruleDirty = true;
+  panel._ruleYaml = "name: [";
+  panel._render = () => {};
+  const calls = [];
+  panel._hass = { callWS: async (message) => {
+    calls.push(message);
+    if (calls.length === 1) throw new Error("Invalid YAML");
+    return { ...ruleValues(), id: "yaml-id" };
+  } };
+  await panel._saveRuleYaml();
+  assert.ok(panel._ruleYamlError);
+  assert.equal(panel._ruleDirty, true);
+  assert.equal(panel._ruleYaml, "name: [");
+
+  const yaml = "# Commentaire\nname: Liste vide\n";
+  panel._ruleYaml = yaml;
+  panel._refreshRuleEditor = () => assert.fail("Keep the YAML editor mounted");
+  await panel._saveRuleYaml();
+  assert.equal(panel._ruleYamlError, null);
+  assert.equal(panel._ruleEditorMode, "yaml");
+  assert.equal(panel._ruleYaml, yaml);
+  assert.equal(panel._editingRule.id, "yaml-id");
+  assert.equal(panel._ruleDirty, false);
+  await panel._saveRuleYaml();
+  assert.deepEqual(calls.slice(1), [
+    { type: "alert_manager/rules/yaml/create", yaml },
+    { type: "alert_manager/rules/yaml/update", rule_id: "yaml-id", yaml },
+  ]);
+  assert.equal(panel._config.rules.length, 1);
+  assert.equal(panel._ruleEditorMode, "yaml");
+  assert.equal(panel._ruleYaml, yaml);
+});
+
+test("typing during a save keeps later changes unsaved on the newly created rule", async () => {
+  const Panel = customElements.get("alert-manager-panel");
+  const panel = new Panel();
+  panel._config = completeConfig();
+  panel._editingRule = { entity_ids: ["todo.liste_d_achats"] };
+  panel._hass = { callWS: async ({ rule }) => ({ ...rule, id: "created-id" }) };
+  const saving = panel._saveRule(form(ruleValues()));
+  panel._captureRuleDraft(form(ruleValues({ name: "Suite" })));
+  panel._ruleDirty = true;
+  await saving;
+  assert.equal(panel._config.rules[0].name, "Liste vide");
+  assert.equal(panel._editingRule.name, "Suite");
+  assert.equal(panel._editingRule.id, "created-id");
+  assert.equal(panel._ruleDirty, true);
 });
 
 test("rule create errors remain visible without clearing the draft", async () => {
