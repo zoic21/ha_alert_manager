@@ -231,17 +231,19 @@ export function refreshRuleEditor() {
       this._render();
       return;
     }
-    const markup = this._editingRule !== null ? this._renderRuleEditor() : "";
+    const editorOpen = this._editingRule !== null;
+    const closing = !editorOpen && layout.classList.contains("has-editor");
+    const markup = editorOpen ? this._renderRuleEditor() : "";
     const sheet = layout.querySelector?.(".side-drawer-bottom-sheet");
     if (!replaceBottomSheetContent(sheet, markup, ".rule-editor-drawer")) {
       layout.querySelectorAll(".rule-editor-backdrop,.rule-editor-drawer,.side-drawer-bottom-sheet").forEach((node) => node.remove());
       if (markup) layout.insertAdjacentHTML("beforeend", markup);
     }
-    layout.classList.toggle("has-editor", this._editingRule !== null);
+    layout.classList.toggle("has-editor", editorOpen);
     layout.style.setProperty("--rule-editor-width", `${this._ruleEditorWidth}px`);
     this._hydrateSelectors();
     this._hydrateYamlEditor();
-    this._syncRuleTableEditingHighlight();
+    this._syncRuleTableEditingHighlight(closing);
 }
 
 export function refreshRuleConditionSection({ openAdvanced = false } = {}) {

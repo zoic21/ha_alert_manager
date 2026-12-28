@@ -18,7 +18,7 @@ const RULES_TABLE_HYDRATED = Symbol("alert-manager-rules-table-hydrated");
 const RULES_FILTER_HYDRATED = Symbol("alert-manager-rules-filter-hydrated");
 const RULES_TABLE_EDITING_RULE = Symbol("alert-manager-rules-table-editing-rule");
 
-async function applyRuleTableEditorState(tablePage, editingRuleId) {
+async function applyRuleTableEditorState(tablePage, editingRuleId, closing = false) {
     const selectedId = editingRuleId ? String(editingRuleId) : null;
     tablePage[RULES_TABLE_EDITING_RULE] = selectedId;
     if (tablePage.updateComplete) await tablePage.updateComplete;
@@ -28,6 +28,8 @@ async function applyRuleTableEditorState(tablePage, editingRuleId) {
       "width",
       "var(--alert-manager-rule-table-width, 100%)",
     );
+    // HA caches overflowing row widths in pixels until the next table update.
+    if (closing && !tablePage.narrow) table?.requestUpdate?.();
     if (table?.updateComplete) await table.updateComplete;
     if (tablePage[RULES_TABLE_EDITING_RULE] !== selectedId) return;
     table?.select?.(selectedId ? [selectedId] : [], true);
@@ -81,9 +83,9 @@ export function refreshRulesData() {
     this._refreshUiState();
 }
 
-export function syncRuleTableEditingHighlight() {
+export function syncRuleTableEditingHighlight(closing) {
     const tablePage = this.shadowRoot?.querySelector?.("[data-rules-table-page]");
-    if (tablePage) void applyRuleTableEditorState(tablePage, this._editingRule?.id);
+    if (tablePage) void applyRuleTableEditorState(tablePage, this._editingRule?.id, closing);
 }
 
 export function ruleTableColumns(context) {

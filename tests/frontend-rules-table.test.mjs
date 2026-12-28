@@ -264,6 +264,46 @@ test("rules content width is installed after the native table finishes rendering
   );
 });
 
+test("closing the rule drawer lets HA remeasure rows after the table regains its width", async () => {
+  const panel = new Panel();
+  const page = tablePage();
+  const classes = new Set();
+  const layout = {
+    classList: {
+      contains: (name) => classes.has(name),
+      toggle: (name, enabled) => enabled ? classes.add(name) : classes.delete(name),
+    },
+    style: { setProperty() {} },
+    querySelectorAll: () => [],
+    insertAdjacentHTML() {},
+  };
+  panel._activeTab = "rules";
+  panel.shadowRoot.querySelector = (selector) => ({
+    ".rules-layout": layout,
+    "[data-rules-table-page]": page,
+  })[selector];
+  panel._renderRuleEditor = () => "<ha-card></ha-card>";
+  panel._hydrateSelectors = panel._hydrateYamlEditor = () => {};
+  const measurements = [];
+  page.shadowRoot.nativeTable.requestUpdate = () => measurements.push(classes.has("has-editor"));
+
+  for (const draft of [rules()[0], {}]) {
+    panel._editingRule = draft;
+    panel._refreshRuleEditor();
+    assert.ok(classes.has("has-editor"));
+    await panel._cancelRuleEditor();
+    assert.ok(!classes.has("has-editor"));
+  }
+  panel._refreshRuleEditor();
+  assert.deepEqual(measurements, [false, false]);
+
+  page.narrow = true;
+  panel._editingRule = {};
+  panel._refreshRuleEditor();
+  await panel._cancelRuleEditor();
+  assert.equal(measurements.length, 2);
+});
+
 test("active filter and mobile secondary details follow the saved column choices", () => {
   const panel = new Panel();
   panel._hass = {};

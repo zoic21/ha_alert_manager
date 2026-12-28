@@ -5460,17 +5460,19 @@ function refreshRuleEditor() {
       this._render();
       return;
     }
-    const markup = this._editingRule !== null ? this._renderRuleEditor() : "";
+    const editorOpen = this._editingRule !== null;
+    const closing = !editorOpen && layout.classList.contains("has-editor");
+    const markup = editorOpen ? this._renderRuleEditor() : "";
     const sheet = layout.querySelector?.(".side-drawer-bottom-sheet");
     if (!replaceBottomSheetContent(sheet, markup, ".rule-editor-drawer")) {
       layout.querySelectorAll(".rule-editor-backdrop,.rule-editor-drawer,.side-drawer-bottom-sheet").forEach((node) => node.remove());
       if (markup) layout.insertAdjacentHTML("beforeend", markup);
     }
-    layout.classList.toggle("has-editor", this._editingRule !== null);
+    layout.classList.toggle("has-editor", editorOpen);
     layout.style.setProperty("--rule-editor-width", `${this._ruleEditorWidth}px`);
     this._hydrateSelectors();
     this._hydrateYamlEditor();
-    this._syncRuleTableEditingHighlight();
+    this._syncRuleTableEditingHighlight(closing);
 }
 
 function refreshRuleConditionSection({ openAdvanced = false } = {}) {
@@ -8041,7 +8043,7 @@ const RULES_TABLE_HYDRATED = Symbol("alert-manager-rules-table-hydrated");
 const RULES_FILTER_HYDRATED = Symbol("alert-manager-rules-filter-hydrated");
 const RULES_TABLE_EDITING_RULE = Symbol("alert-manager-rules-table-editing-rule");
 
-async function applyRuleTableEditorState(tablePage, editingRuleId) {
+async function applyRuleTableEditorState(tablePage, editingRuleId, closing = false) {
     const selectedId = editingRuleId ? String(editingRuleId) : null;
     tablePage[RULES_TABLE_EDITING_RULE] = selectedId;
     if (tablePage.updateComplete) await tablePage.updateComplete;
@@ -8051,6 +8053,8 @@ async function applyRuleTableEditorState(tablePage, editingRuleId) {
       "width",
       "var(--alert-manager-rule-table-width, 100%)",
     );
+    // HA caches overflowing row widths in pixels until the next table update.
+    if (closing && !tablePage.narrow) table?.requestUpdate?.();
     if (table?.updateComplete) await table.updateComplete;
     if (tablePage[RULES_TABLE_EDITING_RULE] !== selectedId) return;
     table?.select?.(selectedId ? [selectedId] : [], true);
@@ -8104,9 +8108,9 @@ function refreshRulesData() {
     this._refreshUiState();
 }
 
-function syncRuleTableEditingHighlight() {
+function syncRuleTableEditingHighlight(closing) {
     const tablePage = this.shadowRoot?.querySelector?.("[data-rules-table-page]");
-    if (tablePage) void applyRuleTableEditorState(tablePage, this._editingRule?.id);
+    if (tablePage) void applyRuleTableEditorState(tablePage, this._editingRule?.id, closing);
 }
 
 function ruleTableColumns(context) {
