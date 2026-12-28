@@ -1,7 +1,7 @@
 import { RANGE_RULE_OPERATORS, TEXT_RULE_OPERATORS, TRANSITION_RULE_SOURCES, VARIATION_RULE_SOURCES } from "../utils/constants.js";
 import { comparisonFreeRule, durationText, isAnalysisSource } from "../utils/formatting.js";
 import { esc } from "../utils/escaping.js";
-import { historySettings, anomalyInterval, analysisUnit, confirmationTiming, periodInLitres, referenceLimits, scaleVolume } from "./history-rule.js";
+import { historySettings, anomalyInterval, analysisUnit, periodInLitres, referenceLimits, scaleVolume } from "./history-rule.js";
 
 // Describe the draft only. The rule tester remains the sole source of evaluation results.
 function previewComparison(rule, subject, unit, tr, format) {
@@ -60,7 +60,7 @@ function historyPreview(rule, unit, tr, duration, format) {
     details.push(tr("first_detection"));
   } else {
     const key = config.direction === "both" ? "confirmation_same_side" : "confirmation_delay";
-    details.push({ emphasis: tr(key, confirmationTiming(count, step, duration)) });
+    details.push({ emphasis: tr(key, { count, delay: duration((count - 1) * step) }) });
   }
   const schedule = [];
   if (lookback) schedule.push(tr(mode || "periods", { count: lookback }));
@@ -89,6 +89,7 @@ function standardPreview(rule, unit, tr, duration, format) {
     if (!String(rule.from_value ?? "").trim() || !String(rule.to_value ?? "").trim()) return [];
     condition = tr("transition", { subject, from: rule.from_value, to: rule.to_value });
   } else if (operator === "unchanged") {
+    if (rule._inactivityAttribute && !attribute?.trim()) return [];
     condition = tr("stable", { subject });
   } else {
     const target = variation ? tr(attribute ? "attribute_change" : "state_change", { attribute }) : subject;

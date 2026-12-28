@@ -1,3 +1,4 @@
+import { ruleInstabilitySummary } from "../utils/pack-settings.js";
 import { renderRulePreview } from "./rule-preview.js";
 import { analysisMargins, analysisSummary, analysisUnit, historySettings, hydrateAnalysis, periodInLitres, periodMetrics, renderAnalysisFields, renderAnalysisResult, scaleVolume } from "./history-rule.js";
 import { durationFieldValue, hydrateDurationFields } from "./duration-field.js";
@@ -215,7 +216,14 @@ export function serializeRuleDraft(draft) {
     };
 }
 
+function missingInactivityAttribute(rule) {
+  return rule?._inactivityAttribute && !rule.attribute?.trim();
+}
+
 export function validateRuleDraft(draft) {
+    if (missingInactivityAttribute(draft)) {
+      return { valid: false, errorKey: "rules.inactivity_attribute_required" };
+    }
     const conditionTemplate = String(draft.condition_template ?? "").trim();
     if (conditionTemplate || (draft.source !== "jinja"
       && !VARIATION_RULE_SOURCES.has(draft.source))) {
@@ -260,7 +268,7 @@ export function refreshRuleConditionSection({ openAdvanced = false } = {}) {
       advancedOpen: openAdvanced || section.querySelector?.(".rule-advanced")?.expanded,
       optionsOpen: section.querySelector?.(".rule-options")?.expanded,
       mobile: useRuleSourceSheet(this),
-      flappingAvailable: Boolean(this._config?.automatic?.flapping?.enabled),
+      ...ruleInstabilityOptions(this),
       rule: normalizeRuleDraft(this._editingRule ?? {}),
       sequenceUnit: sequenceRuleUnit(this._editingRule, this._hass?.states),
       language: this._language,
@@ -475,7 +483,7 @@ export function renderRuleEditor(context) {
     const editorContent = yamlMode
       ? renderRuleYamlEditor({ yamlError, t })
       : renderRuleVisualEditor({
-        rule, t, renderTextField, renderNumberField, flappingAvailable,
+        rule, t, renderTextField, renderNumberField, flappingAvailable, flappingSummary: context.flappingSummary,
         testResult,
         renderTestResult: context.renderTestResult,
         sequenceUnit: context.sequenceUnit, language: context.language,
@@ -534,7 +542,7 @@ export function renderRuleEditorPanel() {
       renderTextField: (...args) => this._textField(...args),
       renderNumberField: (...args) => this._numberField(...args),
       renderTestResult: (result) => this._renderRuleTestResult(result),
-      flappingAvailable: Boolean(this._config?.automatic?.flapping?.enabled),
+      ...ruleInstabilityOptions(this),
     });
 }
 
@@ -571,7 +579,16 @@ function ruleConditionType(rule) {
   return source === "value" && rule.operator === "unchanged" ? "unchanged" : source;
 }
 
+function inactivityScope(rule) {
+  if (rule.source === "unchanged") return "entity";
+  return rule.attribute || rule._inactivityAttribute ? "attribute" : "value";
+}
+
 function renderRuleAttribute(rule, t) {
+  if (ruleConditionType(rule) === "unchanged") {
+    if (inactivityScope(rule) !== "attribute") return "";
+    return `<div class="field rule-attribute-field"><ha-selector id="rule-attribute" data-field="attribute" label="${esc(t("rules.attribute"))}" required></ha-selector></div>`;
+  }
   const help = rule.source === "value" ? "rules.attribute_path_help" : "rules.attribute_variation_path_help";
   return `<div class="field rule-attribute-field" ${ATTRIBUTE_RULE_SOURCES.has(rule.source) ? "" : "hidden"}><ha-selector id="rule-attribute" data-field="attribute" label="${esc(t("rules.attribute_name"))}" helper="${esc(t(help))}"></ha-selector></div>`;
 }
@@ -587,7 +604,15 @@ function renderRuleAdvancedFields({ rule, t, renderNumberField }, optionalTempla
     </div>`;
 }
 
-function renderRuleOptions({ rule, t, renderNumberField, flappingAvailable, optionsOpen }) {
+function ruleInstabilityOptions(panel) {
+  const pack = panel._config?.automatic?.flapping;
+  return {
+    flappingAvailable: Boolean(pack?.enabled),
+    flappingSummary: ruleInstabilitySummary(panel._editingRule, pack, panel._hass, (key, vars) => panel._t(key, vars)),
+  };
+}
+
+function renderRuleOptions({ rule, t, renderNumberField, flappingAvailable, flappingSummary = "", optionsOpen }) {
     return `<ha-expansion-panel class="rule-options" ${optionsOpen ? "expanded" : ""}>
         <div slot="header" class="rule-options-title"><ha-icon icon="mdi:message-text-outline" aria-hidden="true"></ha-icon>${esc(t("rules.message_settings"))}</div>
         <div class="fields">
@@ -595,10 +620,13 @@ function renderRuleOptions({ rule, t, renderNumberField, flappingAvailable, opti
           <div class="field full"><div class="switch-field-row"><span class="field-label">${esc(t("rules.update_message_when_active"))}</span><ha-switch id="rule-update-message-when-active" name="update_message_when_active" aria-label="${esc(t("rules.update_message_when_active"))}" ${rule.update_message_when_active ? "checked" : ""}></ha-switch></div><small>${esc(t(isAnalysisSource(rule.source) ? "rules.analysis.message_help" : "rules.update_message_when_active_help"))}</small></div>
         </div>
         ${flappingAvailable ? `<section class="rule-flapping-section">
-          <div class="rule-section-heading"><div><h3>${esc(t("rules.flapping_title"))}</h3><small>${esc(t("rules.flapping_help"))}</small></div></div>
-          <div class="fields">
-            <div class="field full"><div class="switch-field-row"><span class="field-label">${esc(t("rules.flapping_enabled"))}</span><ha-switch id="rule-flapping-enabled" aria-label="${esc(t("rules.flapping_enabled"))}" ${rule.flapping_enabled ? "checked" : ""}></ha-switch></div></div>
-            <div class="fields full rule-flapping-settings" ${rule.flapping_enabled ? "" : "hidden"}>${renderNumberField("flapping_occurrences", t("automatic.fields.flapping_occurrences.label"), rule.flapping_occurrences, "", 2, 1000, { required: false, nameMode: "name", help: t("rules.flapping_inherit_help") })}${renderNumberField("flapping_window", t("automatic.fields.flapping_window.label"), rule.flapping_window, t("units.seconds"), 1, MAX_DURATION_SECONDS, { required: false, nameMode: "name", help: t("rules.flapping_inherit_help") })}${renderNumberField("flapping_recovery", t("automatic.fields.flapping_recovery.label"), rule.flapping_recovery, t("units.seconds"), 1, MAX_DURATION_SECONDS, { required: false, nameMode: "name", help: `${t("automatic.fields.flapping_recovery.help")} ${t("rules.flapping_inherit_help")}` })}</div>
+          <div class="switch-field-row"><span class="field-label">${esc(t("rules.flapping_enabled"))}</span><ha-switch id="rule-flapping-enabled" aria-label="${esc(t("rules.flapping_enabled"))}" ${rule.flapping_enabled ? "checked" : ""}></ha-switch></div>
+          <div class="fields rule-flapping-settings" ${rule.flapping_enabled ? "" : "hidden"}>
+            ${renderNumberField("flapping_occurrences", t("automatic.fields.flapping_occurrences.label"), rule.flapping_occurrences, "", 2, 1000, { required: false, nameMode: "name" })}
+            ${renderNumberField("flapping_window", t("automatic.fields.flapping_window.label"), rule.flapping_window, t("units.seconds"), 1, MAX_DURATION_SECONDS, { required: false, nameMode: "name" })}
+            ${renderNumberField("flapping_recovery", t("automatic.fields.flapping_recovery.label"), rule.flapping_recovery, t("units.seconds"), 1, MAX_DURATION_SECONDS, { required: false, nameMode: "name" })}
+            <small class="full">${esc(t("rules.flapping_help"))}</small>
+            <div class="full" data-instability-summary role="status">${esc(flappingSummary)}</div>
           </div>
         </section>` : ""}
       </ha-expansion-panel>`;
@@ -707,6 +735,11 @@ function updateRulePreview(panel) {
   for (const label of section.querySelectorAll?.("[data-comparison-unit]") ?? []) label.textContent = unit;
   const markup = renderRulePreview(rule, t, unit, panel._language);
   if (preview.innerHTML !== markup) preview.innerHTML = markup;
+  const instability = section.querySelector?.("[data-instability-summary]");
+  if (instability) {
+    const text = ruleInstabilitySummary(rule, panel._config?.automatic?.flapping, panel._hass, t);
+    if (instability.textContent !== text) instability.textContent = text;
+  }
   if (!isAnalysisSource(rule.source)) return;
   const margins = section.querySelector("[data-analysis-margins]");
   if (margins) margins.textContent = analysisMargins(rule.analysis, unit, t);
@@ -888,6 +921,11 @@ export async function switchRuleEditor() {
     this._clearRuleTestResult();
     if (this._ruleEditorMode === "visual") {
       this._captureRuleDraft();
+      if (missingInactivityAttribute(this._editingRule)) {
+        this._ruleEditorError = this._t("rules.inactivity_attribute_required");
+        this._refreshRuleEditor();
+        return;
+      }
       this._ruleYaml = ruleToYaml(this._editingRule ?? newRuleDefaults());
       this._ruleYamlError = null;
       this._ruleEditorMode = "yaml";
@@ -994,7 +1032,7 @@ export async function saveRule(form) {
     if (!draft) return;
     const rule = serializeRuleDraft(draft);
     const id = String(this._editingRule?.id ?? "");
-    const validation = validateRuleDraft(rule);
+    const validation = validateRuleDraft(draft);
     if (!validation.valid) {
       this._ruleEditorError = this._t(validation.errorKey);
       this._refreshRuleEditor();
@@ -1024,7 +1062,7 @@ export async function testRule(form) {
     if (!draft) return;
     const rule = serializeRuleDraft(draft);
     const id = String(this._editingRule?.id ?? "");
-    const validation = validateRuleDraft(rule);
+    const validation = validateRuleDraft(draft);
     if (!validation.valid) {
       this._ruleTestResult = { request_error: this._t(validation.errorKey) };
       this._updateRuleTestDisplay({ scroll: true });
@@ -1140,16 +1178,17 @@ export function hydrateRuleEditorControls() {
   const variation = VARIATION_RULE_SOURCES.has(this._editingRule.source);
   if (this._ruleEditorMode === "visual" && ruleConditionType(this._editingRule) === "unchanged") {
     this._configureSelect("rule-inactivity", [
-      { value: "entity", label: this._t("rules.inactivity_entity") },
       { value: "value", label: this._t("rules.inactivity_value") },
-    ], this._editingRule.source === "unchanged" ? "entity" : "value", (scope) => {
+      { value: "entity", label: this._t("rules.inactivity_entity") },
+      { value: "attribute", label: this._t("rules.inactivity_attribute") },
+    ], inactivityScope(this._editingRule), (scope) => {
+      if (scope === inactivityScope(this._editingRule)) return;
       const whole = scope === "entity";
-      if (whole === (this._editingRule.source === "unchanged")) return;
       this._captureRuleDraft();
       Object.assign(this._editingRule, {
         source: whole ? "unchanged" : "value",
         operator: whole ? "equals" : "unchanged",
-        value: "", attribute: "",
+        value: "", attribute: "", _inactivityAttribute: scope === "attribute",
       });
       this._ruleDirty = true;
       this._refreshRuleConditionSection();
@@ -1182,6 +1221,7 @@ export function hydrateRuleEditorControls() {
       const field = this.shadowRoot?.querySelector?.(`#${id}`);
       // HA selectors default to required, including optional templates and attributes.
       if (field) field.required = id === "rule-entity-ids"
+        || (id === "rule-attribute" && ruleConditionType(this._editingRule) === "unchanged")
         || (id === "rule-condition-template" && (variation || this._editingRule.source === "jinja"));
       this._configureSelector(id, ...args);
     },
@@ -1201,6 +1241,7 @@ export function hydrateRuleEditorControls() {
       this._captureRuleDraft();
       this._editingRule.source = value;
       if (previousSource === "unchanged") {
+        delete this._editingRule._inactivityAttribute;
         this._editingRule.operator = "equals";
         this._editingRule.value = "";
       }
@@ -1279,6 +1320,7 @@ export function hydrateRuleEditorControls() {
     },
     onAttributeChanged: (value) => {
       this._captureRuleDraft();
+      if (ruleConditionType(this._editingRule) === "unchanged") this._editingRule._inactivityAttribute = true;
       this._editingRule.attribute = String(value ?? "");
       this._ruleDirty = true;
       if (this._editingRule.source === "value_sequence") this._refreshRuleConditionSection();
@@ -1299,6 +1341,7 @@ export function hydrateRuleEditorControls() {
       this._ruleDirty = true;
       const settings = this.shadowRoot.querySelector(".rule-flapping-settings");
       if (settings) settings.hidden = !this._editingRule.flapping_enabled;
+      updateRulePreview(this);
     },
   });
 }

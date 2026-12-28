@@ -484,11 +484,11 @@ test("all anomaly references use the same automatic interval in the form, previe
       const dto = serializeRuleDraft(panel._editingRule);
       assert.equal(dto.evaluation_interval, undefined);
       assert.equal(controls["rule-analysis-step"], undefined);
-      assert.equal(controls["rule-analysis-confirmations"].options[1].label, `${panel._durationText(interval)} · 2 vérifications`);
+      assert.equal(controls["rule-analysis-confirmations"].options[1].label, "2 fois de suite");
       assert.doesNotMatch(ruleToYaml(dto), /evaluation_interval/);
       const markup = panel._renderRuleEditor();
-      assert.ok(markup.includes(`Les vérifications sont espacées de ${panel._durationText(interval)}.`));
-      assert.match(markup, /Vérification automatique/);
+      assert.ok(markup.includes(`${panel._durationText(interval)} après la première`));
+      assert.ok(markup.includes(interval === 3600 ? "toutes les heures" : `toutes les ${panel._durationText(interval)}`));
       assert.doesNotMatch(markup, /rule-analysis-step|rules\.(analysis|preview)\.|NaN|undefined/);
     }
   }
@@ -504,7 +504,7 @@ test("the window alone controls the check interval across imports and edits", ()
   }
 });
 
-test("resizing preserves a compatible delay and meter interval and flags incompatible ones", () => {
+test("resizing preserves repetitions and resets only incompatible meter subdivisions", () => {
   const panel = historyPanel("fr", "anomaly", { window: 7200, parts: 4, confirmations: 1, direction: "up" });
   const controls = {}, rule = panel._editingRule;
   panel._captureRuleDraft = () => rule;
@@ -513,14 +513,14 @@ test("resizing preserves a compatible delay and meter interval and flags incompa
   hydrateAnalysis(panel);
   controls["rule-analysis-confirmations"].change("3");
   controls["rule-analysis-window"].change("3600");
-  assert.equal(rule.analysis.confirmations, 5);
+  assert.equal(rule.analysis.confirmations, 3);
   assert.equal(rule.analysis.parts, 2);
-  assert.equal(controls["rule-analysis-confirmations"].options[4].label, "40 min · 5 vérifications");
-  assert.match(panel._renderRuleEditor(), /espacées de 10 min.*5 détections consécutives, soit 40 min après la première/s);
+  assert.equal(controls["rule-analysis-confirmations"].options[2].label, "3 fois de suite");
+  assert.match(panel._renderRuleEditor(), /3 détections consécutives, soit 20 min après la première.*toutes les 10 min/);
   controls["rule-analysis-window"].change("28800");
-  assert.equal(rule.analysis.confirmations, 1);
+  assert.equal(rule.analysis.confirmations, 3);
   assert.equal(rule.analysis.parts, 1);
-  assert.match(panel._renderRuleEditor(), /espacées de 1 h 20 min.*data-timing-reset.*Alerte dès la première détection/s);
+  assert.match(panel._renderRuleEditor(), /data-timing-reset.*3 détections consécutives, soit 2 h 40 min après la première.*toutes les 1 h 20 min/s);
   assert.ok(!("_timingReset" in serializeRuleDraft(rule)));
 });
 
@@ -881,8 +881,8 @@ test("history labels describe the comparison and show the length of each meter i
     assert.ok(!parts.some((item) => item.value === "1"));
     const markup = panel._renderRuleEditor();
     assert.match(markup, language === "fr"
-      ? /Période analysée.*Comparer avec.*Alerter si.*Historique utilisé.*Délai après la première détection.*Exiger une augmentation régulière.*Intervalle.*Au moins une hausse par intervalle.*Ajouter un seuil fixe/s
-      : /Analysis period.*Compare with.*Alert when.*History used.*Delay after first detection.*Require regular increases.*Interval.*At least one increase per interval.*Add a fixed threshold/s);
+      ? /Période analysée.*Comparer avec.*Historique utilisé.*Alerter si.*Répétition.*Exiger une augmentation régulière.*Intervalle.*Au moins une hausse par intervalle.*Ajouter un seuil fixe/s
+      : /Analysis period.*Compare with.*History used.*Alert when.*Repetition.*Require regular increases.*Interval.*At least one increase per interval.*Add a fixed threshold/s);
     assert.match(markup, /id="rule-operator"[^>]+label="Condition"/);
     assert.match(markup, /value="0.0059"[^>]*>.*m³/s);
     assert.match(markup, language === "fr" ? /5,9 L/ : /5\.9 L/);
@@ -913,19 +913,20 @@ test("the selector and live preview count the first detection in a one-hour wind
       metric: "change", window: 3600, reference_mode: "time_slot", direction: "both", confirmations: 1,
     });
     const html = panel._renderRuleEditor();
-    assert.match(html, /id="rule-analysis-confirmations"[^>]+aria-describedby="analysis-confirmations-help"/);
+    assert.match(html, /id="rule-analysis-confirmations".*class="rule-advanced"/s);
+    assert.doesNotMatch(html, /analysis-confirmations-help/);
     assert.match(html, fr
-      ? /id="analysis-confirmations-help">Les vérifications sont espacées de 10 min\. La première détection compte.*repart de zéro/
-      : /id="analysis-confirmations-help">Checks are 10 min apart\. The first detection counts.*count resets/);
+      ? /La période est glissante.*repart de zéro.*toutes les 10 min/s
+      : /rolling window.*resets the count.*every 10 min/s);
     const preview = {}, controls = {};
     const section = { querySelector: (key) => key === "[data-rule-preview]" ? preview : null };
     panel.shadowRoot.querySelector = (key) => key === "[data-rule-condition-section]" ? section : null;
     panel._captureRuleDraft = () => panel._editingRule;
     panel._configureSelect = (key, options, value, change) => { controls[key] = { options, value, change }; };
-    panel._refreshRuleConditionSection = () => assert.fail("changing the delay must preserve focus");
+    panel._refreshRuleConditionSection = () => assert.fail("changing repetitions must preserve focus");
     panel._hydrateRuleEditorControls();
     const timing = controls["rule-analysis-confirmations"];
-    assert.equal(timing.options[2].label, fr ? "20 min · 3 vérifications" : "20 min · 3 checks");
+    assert.equal(timing.options[2].label, fr ? "3 fois de suite" : "3 times in a row");
     timing.change("3");
     assert.match(preview.innerHTML, fr
       ? /cumul sur 1 h.*3 détections consécutives dans le même sens, soit 20 min après la première.*toutes les 10 min/
@@ -937,7 +938,7 @@ test("the selector and live preview count the first detection in a one-hour wind
   }
 });
 
-test("the advanced alert timing selector preserves all 12 numeric confirmation counts", () => {
+test("the main anomaly repetition selector preserves all 12 numeric confirmation counts", () => {
   for (const language of ["fr", "en"]) {
     const fr = language === "fr";
     const panel = historyPanel(language, "anomaly", {
@@ -950,9 +951,9 @@ test("the advanced alert timing selector preserves all 12 numeric confirmation c
     const preview = () => renderRulePreview(rule, panel._t, "m³", language);
     const html = panel._renderRuleEditor();
     const [main, advanced] = html.split('<ha-expansion-panel class="rule-advanced"');
-    assert.doesNotMatch(main, /rule-analysis-confirmations/);
-    assert.doesNotMatch(advanced, /rule-analysis-step/);
-    assert.match(advanced, /ha-select id="rule-analysis-confirmations".*rule-analysis-regular/s);
+    assert.match(main, /ha-select id="rule-analysis-confirmations"/);
+    assert.doesNotMatch(advanced, /rule-analysis-step|rule-analysis-confirmations/);
+    assert.match(advanced, /rule-analysis-regular/);
     assert.doesNotMatch(advanced, /rule-analysis-parts/);
     panel.shadowRoot.querySelector = (key) => key === "#rule-analysis-confirmations" ? controls[key.slice(1)] : null;
     panel._refreshRuleConditionSection = () => assert.fail("changing frequency must keep the selector mounted");
@@ -960,8 +961,8 @@ test("the advanced alert timing selector preserves all 12 numeric confirmation c
     const timing = controls["rule-analysis-confirmations"];
     assert.equal(timing.value, "10");
     assert.deepEqual(timing.options.map((o) => o.value), Array.from({ length: 12 }, (_, i) => String(i + 1)));
-    assert.equal(timing.options[0].label, fr ? "Sans délai · 1 vérification" : "No delay · 1 check");
-    assert.equal(timing.options[9].label, fr ? "3 h · 10 vérifications" : "3 h · 10 checks");
+    assert.equal(timing.options[0].label, fr ? "1 fois" : "Once");
+    assert.equal(timing.options[9].label, fr ? "10 fois de suite" : "10 times in a row");
     assert.match(preview(), fr ? /10 détections consécutives.*3 h après la première/ : /10 consecutive matches.*3 h after the first detection/);
     timing.change("1");
     assert.equal(serializeRuleDraft(rule).analysis.confirmations, 1);
@@ -985,8 +986,8 @@ test("24 hour anomalies always use a rolling four-hour schedule", () => {
   panel._refreshRuleConditionSection = () => assert.fail("changing frequency must keep the selector mounted");
   hydrateAnalysis(panel);
   const label = (n) => controls["rule-analysis-confirmations"].options[n - 1].label;
-  assert.equal(label(1), "Sans délai · 1 vérification");
-  assert.equal(label(3), "8 h · 3 vérifications");
+  assert.equal(label(1), "1 fois");
+  assert.equal(label(3), "3 fois de suite");
   assert.match(renderRulePreview(rule, panel._t), /3 détections consécutives, soit 8 h après la première.*toutes les 4 h/);
   assert.equal(controls["rule-analysis-step"], undefined);
   assert.doesNotMatch(ruleToYaml(serializeRuleDraft(rule)), /evaluation_interval/);
@@ -1023,7 +1024,7 @@ test("draft edits update the summary in place and preserve the original numeric 
   assert.match(preview.innerHTML, /3 détections consécutives dans le même sens, soit 8 h après la première/);
   assert.match(margins.textContent, /20 %/);
   const markup = panel._renderRuleEditor();
-  assert.match(markup, /ha-select id="rule-analysis-confirmations"[^>]+label="Délai après la première détection"/);
+  assert.match(markup, /ha-select id="rule-analysis-confirmations"[^>]+label="Répétition"/);
   assert.doesNotMatch(markup, /ha-input [^>]*id="rule-analysis-confirmations"/);
 });
 
@@ -1093,6 +1094,72 @@ test("history help toggles without touching the draft or stacking listeners", ()
   assert.equal(help.hidden, true);
   assert.equal(button["aria-expanded"], "false");
   assert.deepEqual(panel._editingRule, before);
+});
+
+test("an empty attribute choice cannot become a state-only rule on save, test or YAML switch", async () => {
+  const panel = historyPanel("fr", "value");
+  const rule = panel._editingRule;
+  Object.assign(rule, { operator: "unchanged", value: "", _inactivityAttribute: true });
+  panel._ruleEditorMode = "visual";
+  panel._captureRuleDraft = () => rule;
+  panel._refreshRuleEditor = panel._updateRuleTestDisplay = () => {};
+  panel._call = panel._api.testRule = () => assert.fail("Incomplete rules must stay in the editor");
+  const error = panel._t("rules.inactivity_attribute_required");
+  await panel._saveRule();
+  assert.equal(panel._ruleEditorError, error);
+  await panel._testRule();
+  assert.equal(panel._ruleTestResult.request_error, error);
+  await panel._switchRuleEditor();
+  assert.equal(panel._ruleEditorMode, "visual");
+  assert.equal(panel._ruleEditorError, error);
+  rule.attribute = "temperature";
+  await panel._switchRuleEditor();
+  assert.equal(panel._ruleEditorMode, "yaml");
+  assert.match(panel._ruleYaml, /attribute: "temperature"/);
+  assert.doesNotMatch(panel._ruleYaml, /_inactivity/);
+});
+
+test("custom instability summaries combine rule, entity, device and pack values without filling blank overrides", () => {
+  for (const language of ["fr", "en"]) {
+    const panel = historyPanel(language, "value");
+    const fr = language === "fr";
+    const pack = {
+      enabled: true, occurrences: 5, window: 3600, recovery: 1800,
+      device_overrides: { dev: { recovery: 600 } },
+      entity_overrides: { "sensor.temperature": { window: 900 } },
+      source_packs: { unavailable: { occurrences: 42 } },
+    };
+    panel._hass = { entities: { "sensor.temperature": { device_id: "dev" } } };
+    panel._config = { automatic: { flapping: pack } };
+    const rule = panel._editingRule;
+    rule.flapping_enabled = true;
+    const html = panel._renderRuleEditor();
+    assert.match(html, fr
+      ? /Détecter les instabilités.*Alerter après 5 occurrences en 15 min\. Résoudre après 10 min sans nouvelle occurrence\./s
+      : /Detect instability.*Alert after 5 occurrences within 15 min\. Resolve after 10 min with no new occurrence\./s);
+    const preview = {}, summary = {};
+    const section = { querySelector: (key) => ({ "[data-rule-preview]": preview, "[data-instability-summary]": summary })[key] };
+    panel.shadowRoot.querySelector = (key) => key === "[data-rule-condition-section]" ? section : null;
+    panel._captureRuleDraft = () => rule;
+    const update = () => panel._handleRuleInput({ target: { closest: () => true } });
+    rule.flapping_occurrences = 6;
+    update();
+    assert.match(summary.textContent, /6 occurrences.*15 min.*10 min/);
+    const saved = serializeRuleDraft(rule);
+    assert.equal(saved.flapping_window, null);
+    assert.equal(saved.flapping_recovery, null);
+    assert.match(ruleToYaml(saved), /flapping_occurrences: 6/);
+    rule.entity_ids.push("sensor.other");
+    update();
+    assert.equal(summary.textContent, panel._t("rules.instability_per_entity"));
+    Object.assign(rule, { flapping_window: 3600, flapping_recovery: 1800 });
+    update();
+    assert.match(summary.textContent, /6 occurrences.*1 h.*30 min/);
+    rule.entity_ids.pop();
+    pack.device_overrides.dev.enabled = false;
+    update();
+    assert.equal(summary.textContent, panel._t("automatic.monitoring_disabled"));
+  }
 });
 
 test("all rule types separate advanced conditions from message options around one live summary", () => {

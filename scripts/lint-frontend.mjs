@@ -36,6 +36,7 @@ const filenames = [
   "utils/permissions.js",
   "utils/escaping.js",
   "utils/formatting.js",
+  "utils/pack-settings.js",
   "utils/table-preferences.js",
   "utils/translations.js",
   "views/automatic.js",

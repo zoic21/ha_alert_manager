@@ -2,6 +2,7 @@ import { automaticPackToDraft, automaticDraftToPack, hydrateConfigurationYaml, r
 import { durationFieldValue, renderDurationControl } from "../components/duration-field.js";
 import { MAX_DURATION_SECONDS, MDI_PLUS } from "../utils/constants.js";
 import { esc } from "../utils/escaping.js";
+import { inheritedPackSetting, instabilitySummary } from "../utils/pack-settings.js";
 import { entityDisplayName } from "../utils/formatting.js";
 import { automaticDrawerOriginal, confirmConfigurationDiscard, renderConfigurationDrawer, renderConfigurationRemove, replaceConfigurationDrawer, revealAddedRow } from "../components/configuration-drawer.js";
 
@@ -44,6 +45,36 @@ function formatSetting(value, field, t) {
   return `${value ?? ""}${field.unit ? ` ${field.unit}` : ""}`;
 }
 
+// Keep storage and YAML in percentage points. Bind the input to the actual
+// recovery level, using the inherited trigger threshold for sparse exceptions.
+function batteryLevels(pack, row, kind, hass) {
+  const read = (key) => row[key] ?? inheritedPackSetting(pack, key, row.target_id, kind, "", hass?.entities, hass?.devices).value;
+  const threshold = read("threshold");
+  const margin = read("hysteresis") ?? 0;
+  // Avoid exposing floating-point noise for levels such as 14.9% + 0.3 points.
+  const recovery = Math.min(100, Number((threshold + margin).toFixed(12)));
+  return { threshold, recovery };
+}
+
+function batterySummary(levels, t) {
+  if (!Number.isFinite(levels.threshold) || !(levels.recovery >= levels.threshold)) return "";
+  return t(levels.recovery === levels.threshold ? "automatic.battery_above" : "automatic.battery_levels", levels);
+}
+
+function packSummary(id, pack, row, fields, t, { kind, sourceId, hass } = {}) {
+  if (id === "flapping") return instabilitySummary(pack, row, t, { kind, sourceId, hass, targetId: row.target_id });
+  const result = [];
+  for (const field of fields) {
+    if (field.id === "enabled" || (kind && row[field.id] == null)) continue;
+    if (id === "battery" && ["threshold", "hysteresis"].includes(field.id)) {
+      if (field.id === "threshold" || row.threshold == null) result.push(batterySummary(batteryLevels(pack, row, kind, hass), t));
+      continue;
+    }
+    result.push(`${t(`automatic.fields.${field.translation_key}.label`)}: ${formatSetting(row[field.id], field, t)}`);
+  }
+  return result.join(" · ");
+}
+
 export function renderAutomatic(context) {
   const { availablePacks, draft, t } = context;
   return `<ha-card id="settings-section-automatic" outlined class="panel settings-card automatic-section settings-scroll-section">
@@ -51,7 +82,8 @@ export function renderAutomatic(context) {
     ${availablePacks.map((pack) => {
       const settings = draft[pack.id];
       const name = t(`packs.${pack.translation_key || pack.id}.name`);
-      const summary = [pack.uses_delay === false ? "" : `${t("automatic.pack_delay")}: ${formatSetting(settings.delay, { unit: "s" }, t)}`, ...settingFields(pack).map((field) => `${t(`automatic.fields.${field.translation_key}.label`)}: ${formatSetting(settings[field.id], field, t)}`)].filter(Boolean).join(" · ");
+      const delay = pack.uses_delay === false ? "" : `${t("automatic.pack_delay")}: ${formatSetting(settings.delay, { unit: "s" }, t)}`;
+      const summary = [delay, packSummary(pack.id, settings, settings, settingFields(pack), t)].filter(Boolean).join(" · ");
       return `<section class="category-card automatic-pack-row"><div class="category-header"><h2>${esc(name)}</h2><ha-icon-button data-action="open-automatic-configuration" data-pack-id="${esc(pack.id)}" aria-label="${esc(t("settings.configure_aria", { name }))}" title="${esc(t("buttons.configuration", { count: totalExceptions(settings) }))}"><ha-icon icon="mdi:cog"></ha-icon></ha-icon-button><ha-switch id="auto-${pack.id}-enabled" aria-label="${esc(t("automatic.aria_enable", { name }))}" ${settings.enabled ? "checked" : ""}></ha-switch></div>
         <small>${esc(summary)}</small>${pack.available === false ? `<small>${esc(t("automatic.unavailable_pack"))}</small>` : ""}</section>`;
     }).join("")}</div>${renderAutomaticConfigurationDrawer(context)}</ha-card>`;
@@ -62,27 +94,20 @@ export function renderAutomaticPanel() {
   return renderAutomatic(automaticContext(this));
 }
 
-// Presentation-only counterpart of the backend field resolver; values are always
-// validated and evaluated on the server. Missing fields remain missing in drafts.
-export function inheritedPackSetting(draft, fieldId, targetId, kind, sourceId, entities = {}, devices = {}) {
-  let value = draft[fieldId];
-  let origin = "pack";
-  const source = sourceId ? draft.source_packs?.[sourceId] : null;
-  if (source?.[fieldId] != null && !(fieldId === "enabled" && value === false)) { value = source[fieldId]; origin = "source"; }
-  const deviceId = kind === "entity_overrides" ? entities[targetId]?.device_id : targetId;
-  const parentId = devices[deviceId]?.parent_device_id;
-  const targets = [["device_overrides", parentId], ["device_overrides", deviceId]];
-  if (kind === "entity_overrides") targets.push([kind, targetId]);
-  for (const [key, id] of targets) {
-    if (!id) continue;
-    for (const [scope, prefix] of [[draft, ""], [source, "source_"]]) {
-      // Exclude the field currently edited: its inherited value is its parent.
-      if (key === kind && id === targetId && scope === (sourceId ? source : draft)) continue;
-      const row = scope?.[key]?.find((row) => row.target_id === id);
-      if (row && Object.hasOwn(row, fieldId) && !(fieldId === "enabled" && value === false)) { value = row[fieldId]; origin = `${prefix}${key === "device_overrides" ? "device" : "entity"}`; }
+// Resolve inheritance against the current draft once per render or input event.
+// Index the rows by target without copying their values or filling sparse fields.
+function indexedPack(draft, sourceId) {
+  const index = (scope) => {
+    const settings = { ...scope };
+    for (const key of EXCEPTION_FIELDS) {
+      settings[key] = Object.fromEntries((scope[key] ?? []).map((row) => [row.target_id, row]));
     }
-  }
-  return { value, origin };
+    return settings;
+  };
+  const pack = index(draft);
+  const source = draft.source_packs?.[sourceId];
+  if (source) pack.source_packs = { [sourceId]: index(source) };
+  return pack;
 }
 
 function targetWarning(pack, row, kind, config, hass, sourceId) {
@@ -103,10 +128,17 @@ function targetWarning(pack, row, kind, config, hass, sourceId) {
   return null;
 }
 
-function renderSetting(field, value, id, attributes, t, sparse = false, disabled = false) {
+function renderSetting(field, value, id, attributes, t, sparse = false, disabled = false, levels) {
+  if (levels && field.id === "hysteresis") {
+    value = value == null ? "" : levels.recovery;
+    field = { ...field, unit: "%", minimum: levels.threshold };
+    attributes["data-battery-level"] = value;
+    if (sparse) attributes.placeholder = levels.recovery;
+  }
+  if (levels && sparse && field.id === "threshold") attributes.placeholder = levels.threshold;
   if (disabled) attributes = { ...attributes, disabled: "" };
   const label = t(`automatic.fields.${field.translation_key}.label`);
-  const help = !sparse && ["backup_check_offsite", "monitor_stopped_apps", "hysteresis", "device_threshold"].includes(field.translation_key)
+  const help = !sparse && ["backup_check_offsite", "monitor_stopped_apps", "device_threshold"].includes(field.translation_key)
     ? `<small>${esc(t(`automatic.fields.${field.translation_key}.help`))}</small>` : "";
   const attrs = Object.entries(attributes).map(([key, value]) => `${key}="${esc(value)}"`).join(" ");
   if (usesPackSwitch(field, sparse)) {
@@ -133,12 +165,10 @@ function exceptionSettings(field, row) {
     || !row.target_id || setting.entity_domains.includes(row.target_id.split(".")[0]));
 }
 
-function exceptionSummary(row, fields, blocked, t) {
-  const enabled = row.enabled !== false && !blocked;
-  return [t(enabled ? "automatic.monitoring_enabled" : "automatic.monitoring_disabled"),
-    ...(enabled ? fields.filter((field) => field.id !== "enabled" && row[field.id] != null)
-      .map((field) => `${t(`automatic.fields.${field.translation_key}.label`)}: ${formatSetting(row[field.id], field, t)}`) : []),
-  ].join(" · ");
+function exceptionSummary(packId, pack, row, field, blocked, t, sourceId, hass) {
+  if (row.enabled === false || blocked) return t("automatic.monitoring_disabled");
+  const summary = packSummary(packId, pack, row, exceptionSettings(field, row), t, { kind: field.id, sourceId, hass });
+  return [t("automatic.monitoring_enabled"), summary].filter(Boolean).join(" · ");
 }
 
 export function renderPackField(pack, field, config, context) {
@@ -150,7 +180,7 @@ export function renderPackField(pack, field, config, context) {
   if (exclusionField(field)) return `<section class="field full"><span class="field-label">${esc(t(`automatic.fields.${field.translation_key}.label`))} (${rows.length})</span><ha-selector id="auto-${pack.id}-${field.id}-exclusions" aria-label="${esc(t(`automatic.fields.${field.translation_key}.label`))}"></ha-selector><small>${esc(t(`automatic.fields.${field.translation_key}.help`))}</small></section>`;
   return `<section class="field full pack-map-field"><div class="configuration-section-heading"><span class="field-label">${esc(t(`automatic.fields.${field.translation_key}.label`))} (${rows.length})</span><ha-button appearance="plain" data-action="add-pack-map-row" data-pack-id="${pack.id}" data-field-id="${field.id}"><ha-svg-icon slot="start" path="${MDI_PLUS}"></ha-svg-icon>${esc(t("buttons.add"))}</ha-button></div>
     ${rows.length ? rows.map((row, index) => {
-      const parent = inheritedPackSetting(draft[pack.id], "enabled", row.target_id, field.id, sourceId, hass?.entities, hass?.devices);
+      const parent = inheritedPackSetting(config, "enabled", row.target_id, field.id, sourceId, hass?.entities, hass?.devices);
       const parentBlocked = parent.value === false;
       const warning = (parentBlocked ? parent.origin.includes("device") ? "automatic.blocked_device" : "automatic.blocked_source" : null) ?? targetWarning(sourceId ? context.availablePacks.find((item) => item.id === sourceId) ?? pack : pack, row, field.id, { ...context.config, automatic: draft }, hass, sourceId);
       const blocked = parentBlocked || ["automatic.blocked_source", "automatic.blocked_global", "automatic.blocked_label"].includes(warning);
@@ -160,10 +190,12 @@ export function renderPackField(pack, field, config, context) {
       const title = name || row.target_id || t("automatic.new_exception");
       const expanded = configurationDrawer?.expandedExceptions?.has(row) ?? !row.target_id;
       const settings = exceptionSettings(field, row);
-      const renderField = (setting) => renderSetting(setting, row[setting.id], `auto-${pack.id}-${field.id}-${index}-${setting.id}`, { "data-pack-setting": pack.id, "data-pack-field": field.id, "data-pack-index": index, "data-setting-id": setting.id }, t, true, blocked || (setting.id !== "enabled" && row.enabled === false));
+      const levels = pack.id === "battery" ? batteryLevels(config, row, field.id, hass) : undefined;
+      const summary = exceptionSummary(pack.id, config, row, field, blocked, t, sourceId, hass);
+      const renderField = (setting) => renderSetting(setting, row[setting.id], `auto-${pack.id}-${field.id}-${index}-${setting.id}`, { "data-pack-setting": pack.id, "data-pack-field": field.id, "data-pack-index": index, "data-setting-id": setting.id }, t, true, blocked || (setting.id !== "enabled" && row.enabled === false), levels);
       return `<div class="pack-map-row automatic-exception" data-exception-index="${index}">
-        <ha-expansion-panel left-chevron data-pack-exception="${field.id}" data-pack-index="${index}" header="${esc(title)}" secondary="${esc(exceptionSummary(row, settings, blocked, t))}" ${expanded ? "expanded" : ""}>
-          <div slot="header" class="automatic-exception-header"><div>${esc(title)}</div><div class="automatic-exception-summary">${esc(exceptionSummary(row, settings, blocked, t))}</div></div>
+        <ha-expansion-panel left-chevron data-pack-exception="${field.id}" data-pack-index="${index}" header="${esc(title)}" secondary="${esc(summary)}" ${expanded ? "expanded" : ""}>
+          <div slot="header" class="automatic-exception-header"><div>${esc(title)}</div><div class="automatic-exception-summary">${esc(summary)}</div></div>
           <div slot="icons" class="automatic-exception-actions">
             ${settings.filter((setting) => setting.id === "enabled").map(renderField).join("")}
             ${renderConfigurationRemove(t("buttons.remove"), "remove-pack-map-row", { "data-pack-id": pack.id, "data-field-id": field.id, "data-index": index })}
@@ -191,11 +223,23 @@ export function renderAutomaticConfigurationDrawer(context) {
   // Keep the side-by-side inputs together before the full-width switches.
   if (!sourceId) fields.sort((a, b) => Number(a.type === "boolean") - Number(b.type === "boolean"));
   const title = t(`packs.${pack.translation_key || pack.id}.name`);
+  const levels = pack.id === "battery" ? batteryLevels(settings, settings) : undefined;
+  const summary = levels ? batterySummary(levels, t)
+    : pack.id === "flapping" && scope ? instabilitySummary(settings, scope, t, { sourceId }) : "";
+  const config = indexedPack(settings, sourceId);
+  const renderDefault = (field) => {
+    const control = renderSetting(field, scope[field.id], `auto-${pack.id}-${field.id}`, { "data-pack-default": pack.id, "data-setting-id": field.id }, t, Boolean(sourceId), false, levels);
+    if ((levels && field.id === "hysteresis") || (pack.id === "flapping" && field.id === "recovery")) {
+      return `${control}<div role="status" data-pack-summary>${esc(summary)}</div>`;
+    }
+    return control;
+  };
   const content = `<div class="fields configuration-drawer-fields automatic-configuration-fields">
     ${!exceptions.length || exclusionOnly(pack) ? "" : `<ha-expansion-panel left-chevron class="field full automatic-exceptions-help" header="${esc(t("automatic.exceptions_help"))}"><small>${esc(t("automatic.inheritance_help"))}</small></ha-expansion-panel>`}
     ${sourceField(pack) ? `<div class="field full"><span class="field-label">${esc(t("automatic.source_context"))}</span><ha-selector id="auto-${pack.id}-source-context"></ha-selector></div>` : ""}
     ${sourceId ? `<div class="field full switch-field-row"><span class="field-label">${esc(t("automatic.source_enabled"))}</span><ha-switch id="auto-${pack.id}-source-enabled" aria-label="${esc(t("automatic.source_enabled"))}" ${scope && scope.enabled !== false ? "checked" : ""}></ha-switch></div>` : `<div class="field full"><span class="field-label">${esc(t("automatic.labels"))}</span><ha-selector id="auto-${pack.id}-labels"></ha-selector></div>`}
-    ${scope ? `<div class="automatic-pack-settings">${fields.map((field) => renderSetting(field, scope[field.id], `auto-${pack.id}-${field.id}`, { "data-pack-default": pack.id, "data-setting-id": field.id }, t, Boolean(sourceId))).join("")}</div>` + exceptions.map((field) => renderPackField(pack, field, settings, context)).join("") : ""}
+    ${scope ? `<div class="automatic-pack-settings">${fields.map(renderDefault).join("")}</div>`
+      + exceptions.map((field) => renderPackField(pack, field, config, context)).join("") : ""}
     ${pack.id === "system_health" ? `<section class="full automatic-pack-help">
       <h3 class="field-label">${esc(t("automatic.system_health_help.title"))}</h3>
       <ul>
@@ -214,9 +258,36 @@ export function ensureAutomaticDraft() {
 }
 export function resetAutomaticDraft() { this._automaticDirty = false; this._automaticMapDraft = null; this._ensureAutomaticDraft(); }
 
+function captureBatteryLevel(input, row, pack, hass) {
+  const kind = input.dataset.packField;
+  const { threshold, recovery } = batteryLevels(pack, row, kind, hass);
+  if (!Number.isFinite(threshold)) return;
+  const raw = String(input.value ?? "");
+  // An unchanged field may represent a capped margin, or an inherited setting.
+  // Never replace either with an explicit override when editing another field.
+  if (raw !== input.dataset.batteryLevel) {
+    if (raw !== "") row.hysteresis = Number((Number(raw) - threshold).toFixed(12));
+    else if (kind) delete row.hysteresis;
+    else row.hysteresis = null;
+  } else if (raw && Number(input.min) !== threshold) {
+    input.value = String(recovery);
+  }
+  input.min = threshold;
+  if (kind && row.threshold == null) {
+    const trigger = input.closest?.(".pack-settings-values")?.querySelector?.('[data-setting-id="threshold"]');
+    if (trigger) trigger.placeholder = String(threshold);
+  }
+  if (kind && !raw) {
+    input.placeholder = String(input.dataset.batteryLevel ? batteryLevels(pack, row, kind, hass).recovery : recovery);
+  }
+  input.dataset.batteryLevel = String(input.value ?? "");
+}
+
 export function captureAutomaticMapValues() {
   if (!this._automaticMapDraft || this._configurationDrawer?.mode === "yaml") return;
   const sourceId = this._configurationDrawer?.sourceId ?? "";
+  let defaultRecovery;
+  const recoveryFields = [];
   this.shadowRoot.querySelectorAll("[data-pack-setting], [data-pack-default]").forEach((input) => {
     if (input.disabled || input.hasAttribute?.("disabled")) return;
     if (input.tagName?.toLowerCase() === "ha-switch") return;
@@ -224,11 +295,33 @@ export function captureAutomaticMapValues() {
     const scope = scopeFor(this._automaticMapDraft[input.dataset.packSetting ?? input.dataset.packDefault], sourceId);
     const row = input.dataset.packField ? scope?.[input.dataset.packField]?.[Number(input.dataset.packIndex)] : scope;
     if (!row) return;
+    if (input.dataset.batteryLevel !== undefined) {
+      if (input.dataset.packField) recoveryFields.push({ input, row });
+      else defaultRecovery = input;
+      return;
+    }
     const value = durationFieldValue(input);
     if (value === "" && input.dataset.packDefault && !sourceId) row[input.dataset.settingId] = null;
     else if (value === "") delete row[input.dataset.settingId];
     else row[input.dataset.settingId] = input.type === "text" ? value : Number(value);
   });
+  // Read every trigger threshold before converting recovery levels back to margins.
+  const id = this._configurationDrawer?.id ?? defaultRecovery?.dataset.packDefault;
+  if (id !== "battery" && id !== "flapping") return;
+  const draft = this._automaticMapDraft[id];
+  if (defaultRecovery) captureBatteryLevel(defaultRecovery, draft, draft, this._hass);
+  const pack = indexedPack(draft, sourceId);
+  for (const { input, row } of recoveryFields) captureBatteryLevel(input, row, pack, this._hass);
+  const summary = this.shadowRoot.querySelector?.("[data-pack-summary]");
+  if (!summary) return;
+  const t = (key, vars) => this._t(key, vars);
+  const text = id === "battery" ? batterySummary(batteryLevels(draft, draft), t)
+    : instabilitySummary(draft, scopeFor(draft, sourceId), t, { sourceId });
+  if (summary.textContent !== text) summary.textContent = text;
+  // Parent edits can also change the effective settings of collapsed exceptions.
+  for (const expansion of this.shadowRoot.querySelectorAll("[data-pack-exception]")) {
+    expansion._refreshSummary?.(pack);
+  }
 }
 export function captureAutomaticConfigurationValues() {
   this._ensureAutomaticDraft();
@@ -242,7 +335,7 @@ export function captureAutomaticConfigurationValues() {
     for (const field of [{ id: "delay", type: "number" }, ...settingFields(pack)]) {
       if (!["number", "text"].includes(field.type)) continue;
       const input = this.shadowRoot.querySelector(`#auto-${pack.id}-${field.id}`);
-      if (!input || !scope) continue;
+      if (!input || !scope || input.dataset?.batteryLevel !== undefined) continue;
       const value = durationFieldValue(input);
       if (value === "" && this._configurationDrawer?.sourceId) delete scope[field.id];
       else scope[field.id] = field.type === "text" ? value : value === "" ? null : Number(value);
@@ -374,16 +467,20 @@ export function hydrateAutomaticControls() {
           drawer.expandedExceptions ??= new WeakSet();
           if (expansion.expanded || expansion.hasAttribute("expanded")) drawer.expandedExceptions.add(row);
           if (expansion._automaticExpansionHandler) expansion.removeEventListener("expanded-changed", expansion._automaticExpansionHandler);
+          expansion._refreshSummary = (settings) => {
+            const text = exceptionSummary(pack.id, settings, row, field, monitoring?.disabled, (key, vars) => this._t(key, vars), drawer.sourceId, this._hass);
+            if (expansion.secondary === text) return;
+            expansion.secondary = text;
+            const summary = expansion.querySelector(".automatic-exception-summary");
+            if (summary) summary.textContent = text;
+          };
           expansion._automaticExpansionHandler = (event) => {
             if (event.target !== expansion) return;
             if (event.detail.expanded) drawer.expandedExceptions.add(row);
             else {
               drawer.expandedExceptions.delete(row);
               captureAutomaticMapValues.call(this);
-              const blocked = expansion.querySelector("ha-switch[data-pack-setting]")?.disabled;
-              expansion.secondary = exceptionSummary(row, exceptionSettings(field, row), blocked, (key) => this._t(key));
-              const summary = expansion.querySelector(".automatic-exception-summary");
-              if (summary) summary.textContent = expansion.secondary;
+              expansion._refreshSummary(draft);
             }
           };
           expansion.addEventListener("expanded-changed", expansion._automaticExpansionHandler);

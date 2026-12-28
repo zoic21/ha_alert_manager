@@ -3,7 +3,7 @@ import { automaticPackToDraft } from "../frontend-src/components/configuration-y
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { handleAutomaticAction, hydrateAutomaticControls, renderAutomatic } from "../frontend-src/views/automatic.js";
+import { handleAutomaticAction, hydrateAutomaticControls, renderAutomatic, renderAutomaticConfigurationDrawer } from "../frontend-src/views/automatic.js";
 import {
   renderBackupRestoreDialog, renderConfigBackups,
 } from "../frontend-src/components/config-backups.js";
@@ -428,6 +428,28 @@ test("automatic rendering is pure and places defaults with sparse exceptions", (
   assert.match(markup, /data-action="remove-pack-map-row"/);
   assert.doesNotMatch(markup, /data-action="inherit-pack-row"/);
   assert.doesNotMatch(markup, /automatic.inherited_value/);
+});
+
+test("instability previews inherit pack defaults, then source and target settings without changing exceptions", () => {
+  const packs = automaticPacks();
+  const config = { automatic: automaticConfig() };
+  const pack = config.automatic.flapping;
+  pack.device_overrides = { dev: { window: 1200 } };
+  pack.source_packs.unavailable = {
+    occurrences: 4, device_overrides: { dev: { window: 600 } },
+    entity_overrides: { "sensor.a": { recovery: 60 } },
+  };
+  const draft = { flapping: automaticPackToDraft(packs.find((p) => p.id === "flapping"), pack) };
+  const before = structuredClone(draft);
+  const markup = renderAutomaticConfigurationDrawer({
+    availablePacks: packs, config, draft, configurationDrawer: { kind: "automatic", id: "flapping", sourceId: "unavailable" },
+    hass: { entities: { "sensor.a": { device_id: "dev" } } },
+    t: (key, args) => key.startsWith("duration.") ? `${args.count} ${key[9]}`
+      : key === "automatic.instability_summary" ? `${args.count} times in ${args.window}, quiet for ${args.recovery}` : key,
+  });
+  assert.match(markup, /data-pack-summary>4 times in 1 h, quiet for 30 m/);
+  assert.match(markup, /secondary="automatic.monitoring_enabled · 4 times in 10 m, quiet for 1 m"/);
+  assert.deepEqual(draft, before);
 });
 
 test("flapping source contexts share one drawer without an ordinary delay", () => {
@@ -921,7 +943,7 @@ test("pack exceptions summarize escaped targets and explicit values, with compac
   assert.doesNotMatch(header, /\bexpanded\b/);
   assert.match(header, /header="NAS &lt;test&gt; &quot;home&quot;"/);
   assert.match(markup, /slot="header" class="automatic-exception-header"><div>NAS &lt;test&gt; &quot;home&quot;<\/div><div class="automatic-exception-summary">/);
-  assert.match(header, /secondary="automatic.monitoring_enabled · automatic.fields.trigger_delay.label: 5 automatic.minutes_short · automatic.fields.threshold.label: 12 %"/);
+  assert.match(header, /secondary="automatic.monitoring_enabled · automatic.fields.trigger_delay.label: 5 automatic.minutes_short · automatic.battery_levels"/);
   assert.match(markup, /automatic.fields.device_overrides.label \(1\)/);
   assert.match(markup, /automatic.exceptions_help/);
   assert.match(markup, /<ha-expansion-panel[^>]*data-pack-exception="device_overrides"[^>]*>\s*<div slot="header" class="automatic-exception-header"><div>[^<]*<\/div><div class="automatic-exception-summary">[^<]*<\/div><\/div>\s*<div slot="icons" class="automatic-exception-actions">/);

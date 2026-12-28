@@ -23,7 +23,7 @@ use current labels. On resolution, their IDs, names, colors and icons are saved 
 history and retained across restarts, even if a label is later edited or deleted.
 Older history entries retain only the label information originally recorded.
 
-A clickable previous-occurrence count opens History filtered to the same stable alert ID. The filter can be changed or cleared. Flapping alerts also show their count/threshold and retained occurrence times in the timeline.
+A clickable previous-occurrence count opens History filtered to the same stable alert ID. The filter can be changed or cleared. Instability alerts also show their count/threshold and retained occurrence times in the timeline.
 
 ### Alert icons and colors
 
@@ -37,7 +37,7 @@ The dashboard card, Overview, alert details and new [Companion notifications](co
 | Low battery | `mdi:battery-low` | Amber |
 | Integration error | `mdi:puzzle-remove-outline` | Red |
 | Automation or script error | `mdi:script-text-outline` | Purple |
-| Flapping | `mdi:pulse` | Pink |
+| Instability | `mdi:pulse` | Pink |
 | Available update | `mdi:update` | Blue |
 | Custom rule | `mdi:format-list-checks` | Red |
 | Coherence | `mdi:check-network-outline` | Red |

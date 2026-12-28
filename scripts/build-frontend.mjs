@@ -14,6 +14,7 @@ const sourceNames = [
   "utils/escaping.js",
   "utils/table-preferences.js",
   "utils/formatting.js",
+  "utils/pack-settings.js",
   "utils/translations.js",
   "api/alert-manager-api.js",
   "components/duration-field.js",

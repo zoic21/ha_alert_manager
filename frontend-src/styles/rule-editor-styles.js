@@ -158,7 +158,8 @@ export const ruleEditorStyles = `
   .rule-flapping-settings[hidden] {
     display: none;
   }
-  .rule-flapping-settings {
+  .rule-flapping-settings,
+  .rule-flapping-settings > .field:first-child {
     grid-column: 1 / -1;
   }
   .rule-values-field {
@@ -356,6 +357,8 @@ export const ruleEditorStyles = `
     display: flex;
     align-items: flex-start;
     gap: 12px;
+  }
+  .rule-preview, [data-pack-summary]:not(:empty), [data-instability-summary]:not(:empty) {
     padding: 12px 14px;
     border-radius: var(--ha-border-radius-lg, 12px);
     background-color: var(--ha-color-fill-primary-quiet-resting, color-mix(in srgb, var(--primary-color) 10%, transparent));
@@ -393,7 +396,6 @@ export const ruleEditorStyles = `
     grid-template-columns: repeat(2, minmax(0, 1fr));
     align-items: start;
   }
-  .analysis-detection > .analysis-reference_mode, .analysis-detection:has(.analysis-reference_mode) > .field:last-child,
   .analysis-settings > .analysis-confirmations:only-child, .analysis-regular > small:only-child,
   .analysis-measure > .analysis-target, .analysis-grid > .full { grid-column: 1 / -1; }
   .analysis-regular { align-items: center; }

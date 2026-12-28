@@ -36,7 +36,7 @@ export const responsiveStyles = `
   }
 
   @container (max-width: 440px) {
-    .analysis-direction, .analysis-sensitivity {
+    .analysis-detection:has(.analysis-reference_mode) > .field {
       grid-column: 1 / -1;
     }
     .sequence-comparison, .sequence-timing, .sequence-duration-bounds {

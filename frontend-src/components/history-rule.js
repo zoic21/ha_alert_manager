@@ -51,22 +51,13 @@ export function historySettings(rule, read = () => undefined) {
   return config;
 }
 
-// The first check starts the confirmation delay.
-export function confirmationTiming(count, step, duration) {
-  return { count, delay: duration((count - 1) * step) };
-}
-
 function resizeAnomalyWindow(draft, before) {
   const config = draft.analysis;
-  const step = anomalyInterval(config.window);
-  const delay = (config.confirmations - 1) * anomalyInterval(before.window);
-  const keepDelay = delay % step === 0 && delay / step < historyConfirmations.length;
-  config.confirmations = keepDelay ? 1 + delay / step : 1;
   const parts = config.window * (config.parts ?? 1) / before.window;
   const regular = config.parts > 1;
   const keepParts = regular && Number.isInteger(parts) && parts >= 2 && parts <= 12;
   if (config.metric === "change") config.parts = keepParts ? parts : 1;
-  draft._timingReset = !keepDelay || (regular && !keepParts);
+  draft._timingReset = regular && !keepParts;
 }
 
 function analysisControls(rule, settings) {
@@ -97,10 +88,6 @@ export function hydrateAnalysis(panel, onPreviewChange) {
   const period = rule.source === "period";
   const duration = (seconds) => panel._durationText(seconds);
   const t = (id, args) => panel._t(`rules.analysis.${id}`, args);
-  const repetitions = (count) => {
-    if (period) return count === 1 ? t("once") : t("repeat_option", { count });
-    return count === 1 ? t("none") : t("confirmation_option", confirmationTiming(count, anomalyInterval(settings.window), duration));
-  };
   const bindSwitch = (name, checked, apply) => {
     const selector = `#rule-analysis-${name}`;
     const toggle = panel.shadowRoot?.querySelector?.(selector);
@@ -119,6 +106,7 @@ export function hydrateAnalysis(panel, onPreviewChange) {
     };
   };
   bindSwitch("regular", settings.parts > 1, (draft, enabled) => {
+    delete draft._timingReset;
     draft.analysis.parts = enabled ? (choices.parts.includes(4) ? 4 : choices.parts.at(-1)) : 1;
   });
   bindSwitch("threshold", !comparisonFreeRule(rule.source, rule.operator), (draft, enabled) => {
@@ -130,7 +118,7 @@ export function hydrateAnalysis(panel, onPreviewChange) {
     const current = settings[name] ?? values[0];
     const options = values.map((value) => ({
       value: String(value),
-      label: name === "confirmations" ? repetitions(value)
+      label: name === "confirmations" ? (value === 1 ? t("once") : t("repeat_option", { count: value }))
         : name === "window" && value === 86400 ? t("hours_24")
         : name === "window" ? duration(value)
         : name === "reference_mode" ? t(referenceLabel(value, settings))
@@ -156,7 +144,7 @@ export function hydrateAnalysis(panel, onPreviewChange) {
       }
       if (!period && name === "window") resizeAnomalyWindow(draft, settings);
       panel._ruleDirty = true;
-      if (name === "confirmations" || name === "parts") {
+      if (name === "metric" || name === "parts") {
         delete draft._timingReset;
         const notice = panel.shadowRoot?.querySelector?.("[data-timing-reset]");
         if (notice) notice.hidden = true;
@@ -192,8 +180,7 @@ export function analysisMargins(config, unit, t) {
 }
 
 function analysisSelect(name, t, label = name) {
-  const description = label === "confirmations" ? ' aria-describedby="analysis-confirmations-help"' : "";
-  return `<div class="field analysis-${name}"><ha-select id="rule-analysis-${name}" data-field="rule-analysis-${name}" label="${esc(t(`rules.analysis.${label}`))}"${description}></ha-select></div>`;
+  return `<div class="field analysis-${name}"><ha-select id="rule-analysis-${name}" data-field="rule-analysis-${name}" label="${esc(t(`rules.analysis.${label}`))}"></ha-select></div>`;
 }
 
 export function renderAnalysisFields({ rule, t, renderTextField, renderNumberField, comparison, unit }) {
@@ -217,10 +204,11 @@ export function renderAnalysisFields({ rule, t, renderTextField, renderNumberFie
       ${select("metric")}${select("window", period ? "slice" : "window")}
       ${config.target_state !== undefined ? renderTextField("rule-analysis-target_state", label("target_state"), config.target_state, true, "name", "analysis-target", true) : ""}
     </div>`;
+  const repeat = `<div class="analysis-grid analysis-settings">${select("confirmations", "repeat")}</div>`;
   if (period) {
     const fields = `${measure}
       <div class="analysis-grid analysis-detection">${comparison}</div>
-      <div class="analysis-grid analysis-settings">${select("confirmations", "repeat")}</div>`;
+      ${repeat}`;
     return { fields, help, advanced: "" };
   }
   const limits = referenceLimits(config.reference_mode, config.window);
@@ -236,14 +224,7 @@ export function renderAnalysisFields({ rule, t, renderTextField, renderNumberFie
   </div>`;
   const regular = config.parts > 1;
   const margins = custom ? `<small data-analysis-margins>${esc(analysisMargins(config, unit, t))}</small>` : "";
-  const confirmationHelp = t("rules.analysis.confirmations_help", {
-    interval: durationText.call({ _t: t }, anomalyInterval(config.window)),
-  });
   const advanced = `
-      <div class="analysis-grid analysis-settings">
-        ${select("confirmations")}
-      </div>
-      <small id="analysis-confirmations-help">${esc(confirmationHelp)}</small>
       ${rule._timingReset ? `<small data-timing-reset role="status">${esc(label("timing_reset"))}</small>` : ""}
       ${choices.parts?.length ? toggle("regular", "require_regular", regular) : ""}
       ${regular ? `<div class="analysis-grid analysis-regular">
@@ -260,8 +241,10 @@ export function renderAnalysisFields({ rule, t, renderTextField, renderNumberFie
       <small>${esc(label("advanced_help"))}</small>` : ""}`;
   const fields = `${measure}
     <div class="analysis-grid analysis-detection">
-      ${select("reference_mode")}${select("direction")}${select("sensitivity")}${referencePeriods}
-    </div>`;
+      ${select("reference_mode")}${referencePeriods}
+      ${select("direction")}${select("sensitivity")}
+    </div>
+    ${repeat}`;
   return { fields, advanced, margins, help };
 }
 

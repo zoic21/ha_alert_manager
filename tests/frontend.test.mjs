@@ -3094,7 +3094,7 @@ test("attribute input follows the selected rule source without rerendering", () 
   assert.match(panel._renderRuleEditor(), /class="field rule-attribute-field" >/);
   assert.equal(refreshes, 0);
   source.listener({ detail: { value: "unchanged" } });
-  assert.match(panel._renderRuleEditor(), /class="field rule-attribute-field" hidden/);
+  assert.doesNotMatch(panel._renderRuleEditor(), /id="rule-attribute"/);
   assert.equal(panel._editingRule.attribute, "");
 });
 

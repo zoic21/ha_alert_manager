@@ -989,9 +989,14 @@ export const settingsStyles = `
     grid-template-columns: repeat(2, minmax(0, 1fr));
     align-items: center;
   }
+  .automatic-pack-settings > [data-pack-summary],
+  .automatic-pack-settings:has(> [data-pack-summary]) > .pack-setting-field:first-child,
   .automatic-pack-settings > .pack-setting-field:only-of-type,
   .automatic-pack-settings > ha-switch {
     grid-column: 1 / -1;
+  }
+  .automatic-pack-settings:has(> [data-pack-summary]) > .pack-setting-field:first-child > .field-label {
+    min-height: 0;
   }
   .automatic-pack-settings > ha-switch::part(base) {
     width: 100%;

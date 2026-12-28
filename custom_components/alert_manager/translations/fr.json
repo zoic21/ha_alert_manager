@@ -90,12 +90,12 @@
           "validation": "Chaque ligne doit contenir une automatisation ou un script et un nombre entier valide."
         },
         "flapping_enabled": {
-          "label": "Analyser le flapping"
+          "label": "Détecter les instabilités"
         },
         "flapping_entity_overrides": {
           "duplicate": "Une entité ne peut avoir qu’une seule configuration particulière.",
           "empty": "Aucune configuration particulière par entité.",
-          "help": "Les valeurs de l’entité sont prioritaires sur la configuration globale. Désactivez l’interrupteur pour ignorer son flapping.",
+          "help": "Les réglages de l’entité sont prioritaires. Désactivez la surveillance pour ignorer ses instabilités.",
           "label": "Configurations particulières par entité",
           "validation": "Chaque ligne doit contenir une entité et des valeurs valides."
         },
@@ -104,26 +104,25 @@
         },
         "flapping_recovery": {
           "help": "Résolution après ce délai sans occurrence. Chaque occurrence relance le délai.",
-          "label": "Délai avant retour à la normale"
+          "label": "Résoudre après une période sans occurrence"
         },
         "flapping_source_packs": {
-          "help": "Activez la détection de flapping pour chaque pack source. Les valeurs vides héritent de la configuration particulière de l’entité, puis de la configuration globale.",
+          "help": "Sélectionnez les packs à surveiller. Les champs vides utilisent les réglages hérités.",
           "label": "Packs surveillés",
           "validation": "Chaque surcharge doit être vide ou contenir un nombre valide."
         },
         "flapping_window": {
-          "label": "Fenêtre de détection"
+          "label": "Sur une durée de"
         },
         "device_threshold": {
           "label": "Seuil d’entités indisponibles par appareil",
           "help": "Le délai démarre quand ce pourcentage des entités surveillées de l’appareil est atteint. Chaque alerte active reste ouverte tant que son entité est indisponible. À 0 %, le seuil est désactivé."
         },
         "threshold": {
-          "label": "Seuil de batterie faible"
+          "label": "Alerter à ce niveau ou en dessous"
         },
         "hysteresis": {
-          "label": "Hystérésis de résolution (points)",
-          "help": "Avec un seuil de 15 % et une marge de 5 points, l’alerte se résout à 20 %. Avec 0, elle se résout dès que le niveau dépasse le seuil."
+          "label": "Retour à la normale"
         },
         "monitoring": {
           "label": "Surveillance"
@@ -221,7 +220,10 @@
       "hours_short": "h",
       "minutes_short": "min",
       "monitor_target": "Surveiller",
-      "blocked_device": "Surveillance désactivée pour cet appareil."
+      "blocked_device": "Surveillance désactivée pour cet appareil.",
+      "instability_summary": "Alerter après {count} occurrences en {window}. Résoudre après {recovery} sans nouvelle occurrence.",
+      "battery_levels": "Alerter à {threshold} % ou moins. Résoudre à partir de {recovery} %.",
+      "battery_above": "Alerter à {threshold} % ou moins. Résoudre dès que le niveau dépasse {threshold} %."
     },
     "buttons": {
       "add": "Ajouter",
@@ -724,7 +726,7 @@
       },
       "flapping": {
         "description": "Détecte les anomalies qui apparaissent et disparaissent fréquemment, même avant leur activation normale.",
-        "name": "Flapping / Instabilité"
+        "name": "Instabilité"
       },
       "battery": {
         "description": "Utilise le pourcentage de batterie en priorité. À défaut, l’appareil déclenche l’alerte en signalant une batterie faible.",
@@ -799,10 +801,8 @@
       "editor_information_help": "Identifiez la règle et choisissez les entités surveillées.",
       "editor_trigger": "Déclenchement",
       "editor_trigger_help": "Ajoutez une temporisation et personnalisez le message exposé.",
-      "flapping_enabled": "Activer la détection de flapping",
-      "flapping_help": "Compte les occurrences de cette règle. Valeurs vides : réglages de l’entité, puis réglages globaux du flapping.",
-      "flapping_inherit_help": "Laissez vide pour hériter de la valeur par défaut.",
-      "flapping_title": "Flapping / Instabilité",
+      "flapping_enabled": "Détecter les instabilités",
+      "flapping_help": "Laissez les champs vides pour utiliser les réglages de l’entité, de l’appareil ou du pack.",
       "empty": "Aucune règle personnalisée.",
       "empty_filtered": "Aucune règle ne correspond à la recherche et aux filtres.",
       "entities": "Entités",
@@ -827,8 +827,8 @@
       "source_state": "Valeur",
       "source_state_variation": "Variation depuis une condition",
       "inactivity_scope": "Surveiller",
-      "inactivity_entity": "Toute l’entité",
-      "inactivity_value": "L’état ou un attribut",
+      "inactivity_entity": "État et tous les attributs",
+      "inactivity_value": "État uniquement",
       "source_unchanged": "Sans changement",
       "status": "Statut",
       "status_active": "Actif",
@@ -939,7 +939,6 @@
         "count": "Nombre de passages dans un état",
         "target_state": "État recherché",
         "parts": "Intervalle",
-        "none": "Sans délai · 1 vérification",
         "parts_help": "Au moins une hausse par intervalle.",
         "reference_mode": "Comparer avec",
         "require_threshold": "Ajouter un seuil fixe",
@@ -971,11 +970,8 @@
         "min_percent": "Écart relatif min.",
         "min_absolute": "Écart absolu min.",
         "deviations": "Facteur de dispersion",
-        "confirmations": "Délai après la première détection",
-        "confirmation_option": "{delay} · {count} vérifications",
         "require_regular": "Exiger une augmentation régulière",
-        "recorder_help": "L’intervalle entre deux vérifications correspond à un sixième de la période, avec un minimum de 5 min. La règle laisse 5 min à Home Assistant pour enregistrer les données.",
-        "confirmations_help": "Les vérifications sont espacées de {interval}. La première détection compte dans le total. Si la condition n’est plus remplie, le décompte repart de zéro.",
+        "recorder_help": "La période est glissante. Chaque vérification porte sur les dernières mesures disponibles, avec 5 min de décalage pour l’enregistrement des données. Si une vérification échoue, la série repart de zéro.",
         "simulate": "Simuler",
         "help_change": "Quantité enregistrée par un compteur pendant la période. Home Assistant tient compte des remises à zéro.",
         "help_delta": "À chaque vérification, la valeur au début de la période est soustraite à la valeur de fin. Les remises à zéro ne sont pas corrigées.",
@@ -1017,7 +1013,7 @@
         "period_unit": "périodes",
         "threshold": "Seuil",
         "parts_five": "Au moins une hausse toutes les 5 min.",
-        "timing_reset": "Certains réglages ne conviennent plus à cette période. Vérifiez le délai après la première détection et les hausses régulières.",
+        "timing_reset": "L’intervalle choisi pour les hausses régulières ne convient plus à cette période. L’option a été désactivée.",
         "hours_24": "24 h",
         "time_slot_24h": "Même heure les jours précédents",
         "day_type_24h": "Même heure · semaine/week-end",
@@ -1137,7 +1133,10 @@
         "intervals": "{condition} sur chacune des {count} tranches consécutives de {duration}",
         "observed_duration": "Durée totale observée · {duration}",
         "interval_24h": "24 h"
-      }
+      },
+      "inactivity_attribute": "Un attribut spécifique",
+      "inactivity_attribute_required": "Sélectionnez l’attribut à surveiller.",
+      "instability_per_entity": "Les réglages d’instabilité varient selon l’entité."
     },
     "settings": {
       "discard_confirm": "Abandonner les modifications non enregistrées de ce volet ?",

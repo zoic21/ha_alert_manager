@@ -734,17 +734,20 @@ test("No change groups both saved forms without changing their target, delay or 
     const saved = rule({ operator: "unchanged", attribute, value: "", condition_template: "{{ true }}" });
     const { controls, draft } = conditionEditor(saved);
     assert.equal(controls["rule-source"].value, "unchanged");
-    assert.equal(controls["rule-inactivity"].value, "value");
+    const scope = attribute ? "attribute" : "value";
+    assert.equal(controls["rule-inactivity"].value, scope);
+    assert.deepEqual(controls["rule-inactivity"].options.map(({ value }) => value), ["value", "entity", "attribute"]);
     assert.ok(controls["rule-operator"].options.every(({ value }) => value !== "unchanged"));
     for (const mobile of [true, false]) {
       const html = renderRuleConditionSection({
         rule: draft, mobile, t, renderTextField: () => "", renderNumberField: () => "",
       });
       assert.match(html, /"unchanged" aria-current="true"/);
-      assert.match(html, /id="rule-inactivity"[\s\S]*id="rule-attribute"/);
+      assert.match(html, /id="rule-inactivity"/);
+      assert.equal(html.includes('id="rule-attribute"'), Boolean(attribute));
       assert.doesNotMatch(html, /id="rule-operator"/);
     }
-    controls["rule-inactivity"].change("value");
+    controls["rule-inactivity"].change(scope);
     assert.deepEqual(serializeRuleDraft(draft), serializeRuleDraft(saved));
     controls["rule-inactivity"].change("entity");
     assert.equal(controls["rule-inactivity"].value, "entity");
@@ -759,6 +762,23 @@ test("No change groups both saved forms without changing their target, delay or 
     assert.equal(draft.operator, "equals");
     assert.equal(controls["rule-source"].value, "value");
   }
+});
+
+test("No change requires an explicit attribute only while monitoring a specific attribute", () => {
+  const { controls, draft } = conditionEditor(rule({ source: "unchanged" }));
+  controls["rule-inactivity"].change("attribute");
+  assert.equal(controls["rule-inactivity"].value, "attribute");
+  assert.deepEqual(validateRuleDraft(draft), { valid: false, errorKey: "rules.inactivity_attribute_required" });
+  draft.attribute = "temperature";
+  assert.equal(validateRuleDraft(draft).valid, true);
+  const saved = serializeRuleDraft(draft);
+  assert.equal(saved.attribute, "temperature");
+  assert.equal(saved.source, "value");
+  assert.equal(saved.operator, "unchanged");
+  assert.equal("_inactivityAttribute" in saved, false);
+  controls["rule-inactivity"].change("value");
+  assert.equal(validateRuleDraft(draft).valid, true);
+  assert.equal(serializeRuleDraft(draft).attribute, null);
 });
 
 test("history defaults follow sensor classes only on entry and compatible settings survive a mode change", () => {

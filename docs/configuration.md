@@ -21,7 +21,7 @@ Open **Configuration → Automatic monitoring** to enable and configure the pack
 | UniFi | A UniFi network `device_tracker` remains away from `home`. |
 | Available updates | An update remains available for 5 minutes by default. Existing delay settings are preserved. |
 | Automation and script errors | Home Assistant rejects the configuration or an execution finishes with an error. |
-| Flapping / instability | The same anomaly recurs within a detection window. |
+| Instability | The same anomaly recurs within a detection window. |
 
 ### Unavailable entities
 
@@ -41,9 +41,9 @@ One alert follows each automation or script. Shared alerts, history, events and 
 
 The **Low batteries** pack monitors entities with `device_class: battery`. A monitored percentage sensor takes priority over a binary warning on the same Home Assistant device. The threshold applies only to percentages. For a binary sensor, `on` means low and `off` means normal.
 
-**Recovery hysteresis** (`hysteresis`) adds a margin in percentage points to the threshold. With a 15% threshold and a 5-point margin, a battery at 15% or below must still meet the trigger delay. A rise to 16% during that delay cancels the pending alert. Once active, the same alert stays open and keeps any acknowledgement until the level reaches 20%. The recovery level is capped at 100%.
+Choose **Alert at or below** and **Recovery level**. With levels of 15% and 20%, a battery at 15% or below must still meet the trigger delay. A rise to 16% during that delay cancels the pending alert. Once active, the alert stays open and keeps any acknowledgement until the level reaches 20%. Set both levels to the same value to resolve as soon as the battery rises above the trigger.
 
-New installations use 5 points. Existing configurations and older YAML exports without this setting keep 0, so alerts resolve as soon as the level exceeds the threshold. Set a margin from 0 to 100 for the pack, a device or an individual percentage sensor. Binary warnings ignore it.
+Changing the trigger moves the recovery level by the same amount, up to 100%. The pack, devices and individual percentage sensors store the difference in percentage points (`hysteresis` in YAML). A sensor that inherits a 5-point margin and has a 25% trigger recovers at 30%. Clear an exception field to inherit its setting. New installations use 5 points. Existing configurations and older YAML exports without this setting keep 0. Binary warnings ignore these levels.
 
 If no usable percentage is available, the pack uses the binary warning. An existing low percentage alert stays open while the level is `unknown` or `unavailable`, so a second warning does not appear. Sensors without a shared device cannot be paired.
 
@@ -70,7 +70,7 @@ Use **Excluded integration entries** to silence one account or device while keep
 
 A setup retry keeps the original detection time. If the error changes while pending, the new delay is measured from that time. A successful load clears a setup failure. Excluding, disabling or removing the entry ends monitoring without a recovery notification. Disabled and ignored entries and Alert Manager itself are skipped.
 
-This pack supports notification labels. It monitors configuration entries directly, so device and entity exceptions and flapping detection do not apply. In events, the source key `integration_errors:<entry_id>` identifies the entry. It does not create an entity in Home Assistant.
+This pack supports notification labels. It monitors configuration entries directly, so device and entity exceptions and instability detection do not apply. In events, the source key `integration_errors:<entry_id>` identifies the entry. It does not create an entity in Home Assistant.
 
 ### Home Assistant backups
 
@@ -94,7 +94,7 @@ An explicit startup failure still raises an immediate alert. If both signals ref
 
 If a custom rule already checks these sensors, verify the selected apps and delay, then disable that rule to avoid duplicate notifications. Custom rules remain independent.
 
-The backups and system health packs support notification labels. They use internal source keys beginning with `backups:` and `system_health:`, create no Home Assistant entities and do not participate in flapping detection.
+The backups and system health packs support notification labels. They use internal source keys beginning with `backups:` and `system_health:`, create no Home Assistant entities and do not participate in instability detection.
 
 ### Delays, exclusions and overrides
 
@@ -112,15 +112,15 @@ The available-updates pack supports entity exclusions only. Remove an exclusion 
 
 Exceptions collapse to summaries with monitoring and delete controls. Disabling an exception hides its parameters without clearing their values. The main Save button saves page settings and pack activation; each drawer has its own Save button. An unfinished drawer does not block saving the page, and editing it does not reveal the general Save button.
 
-**Configure this monitoring** in an automatic alert's details opens its target and flapping source as an unsaved draft. Missing or no-longer-applicable targets remain available for correction or removal.
+**Configure this monitoring** in an automatic alert's details opens its target and instability source as an unsaved draft. Missing or no-longer-applicable targets remain available for correction or removal.
 
 Disabling a target cancels its timers, queued notifications and reminders without a recovery notification; retained history indicates that monitoring was disabled. Changing a pending delay retains the original observation time. Compatible active and acknowledged alerts keep their identity.
 
-### Flapping and instability
+### Instability
 
-Flapping can detect repeated short anomalies that clear before the normal trigger delay. It is disabled by default. The defaults are **5 occurrences within 1 hour**, followed by recovery after **30 minutes without another occurrence**.
+The **Instability** pack detects repeated short anomalies that clear before the normal trigger delay. It is disabled by default. Choose the number of occurrences, the window and the quiet period required for recovery. The summary updates as you edit. By default, five occurrences within one hour trigger an alert. It resolves after 30 minutes without another occurrence.
 
-Unavailable entities and connectivity are the preselected sources; their source packs must be enabled. Settings can be adjusted at pack level, per source pack, per device, per entity or per custom rule. Custom rules participate through their flapping option.
+Unavailable entities and connectivity are the preselected sources. Enable their source packs to monitor them. You can override the defaults by source pack, device or entity. For a custom rule, enable **Detect instability** under **Message and options**. Leave individual fields empty to inherit the corresponding settings. The YAML keys `flapping` and `flapping_*` stay the same.
 
 An instability alert is separate from its source alert. Its details retain the count/threshold and show occurrence times in the always-visible timeline, including in resolved history. Evidence follows the detector's bounded rolling window rather than providing an unlimited event log.
 
@@ -206,7 +206,7 @@ Coherence settings control scheduling, ESPHome scanning, optional reporting of r
 
 ## YAML editing
 
-Each pack drawer offers **YAML mode** in its three-dot menu. Its `pack` mapping contains the complete configuration, including sparse `device_overrides`, `entity_overrides` and source-specific flapping exceptions. Both editors use backend validation. Duplicate targets, unknown keys and invalid settings block saving. Notification profiles have their own YAML editor.
+Each pack drawer offers **YAML mode** in its three-dot menu. Its `pack` mapping contains the complete configuration, including sparse `device_overrides`, `entity_overrides` and source-specific instability exceptions. Both editors use backend validation. Duplicate targets, unknown keys and invalid settings block saving. Notification profiles have their own YAML editor.
 
 Switching preserves unsaved values and list order; closing a modified editor asks for confirmation. Desktop drawers can be resized; details and diagnostics remain read-only. Duration fields use Home Assistant's hours/minutes/seconds selector; YAML stores seconds.
 
@@ -224,9 +224,9 @@ If a known field in the saved configuration has an invalid value at startup, the
 
 ### Migration from earlier configurations
 
-Older configurations, version-1 YAML and backups convert shared trigger delays into explicit pack defaults and per-entity delays into pack exceptions, including disabled packs. Battery thresholds, consecutive failed-cycle counts and source-priority flapping values retain their behavior.
+Older configurations, version-1 YAML and backups convert shared trigger delays into explicit pack defaults and per-entity delays into pack exceptions, including disabled packs. Battery thresholds, consecutive failed-cycle counts and source-priority instability values retain their behavior.
 
-Direct entity/device exclusions become disabled exceptions in compatible packs while preserving applicable thresholds and delays. Unsupported target kinds and entity domains are removed, including from configurations already migrated to 2.4 and flapping source-pack exceptions. Automation/script errors accept only `automation` and `script` entities, battery accepts `sensor` and `binary_sensor` entities, connectivity accepts `binary_sensor` entities, UniFi accepts `device_tracker` entities, and available updates accepts only `update` entities. Automation/script errors and available updates do not accept device exceptions. Integration errors, Home Assistant backups and system health do not accept device or entity exceptions. Device classes and integration ownership are not used for destructive cleanup because they may be unknown at startup or change later. Global label exclusions remain unchanged; no Home Assistant labels or registry entries are created or modified. Missing targets remain in exception maps so they stay excluded if they return. Invalid source data leaves the original configuration recoverable.
+Direct entity/device exclusions become disabled exceptions in compatible packs while preserving applicable thresholds and delays. Unsupported target kinds and entity domains are removed, including from configurations already migrated to 2.4 and instability source-pack exceptions. Automation/script errors accept only `automation` and `script` entities, battery accepts `sensor` and `binary_sensor` entities, connectivity accepts `binary_sensor` entities, UniFi accepts `device_tracker` entities, and available updates accepts only `update` entities. Automation/script errors and available updates do not accept device exceptions. Integration errors, Home Assistant backups and system health do not accept device or entity exceptions. Device classes and integration ownership are not used for destructive cleanup because they may be unknown at startup or change later. Global label exclusions remain unchanged; no Home Assistant labels or registry entries are created or modified. Missing targets remain in exception maps so they stay excluded if they return. Invalid source data leaves the original configuration recoverable.
 
 ## Runtime diagnostics
 

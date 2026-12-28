@@ -90,40 +90,39 @@
           "validation": "Each row must contain an automation or script and a valid whole number."
         },
         "flapping_enabled": {
-          "label": "Analyze flapping"
+          "label": "Detect instability"
         },
         "flapping_entity_overrides": {
           "duplicate": "An entity can have only one custom configuration.",
           "empty": "No entity-specific configuration.",
-          "help": "Entity values take precedence over the global configuration. Turn the switch off to ignore its flapping.",
+          "help": "Entity settings take priority. Turn off monitoring to ignore instability for this entity.",
           "label": "Entity-specific configurations",
           "validation": "Each row must contain an entity and valid values."
         },
         "flapping_occurrences": {
-          "label": "Number of occurrences"
+          "label": "Occurrences"
         },
         "flapping_recovery": {
           "help": "Resolves after this time without occurrences. Each occurrence restarts the timer.",
-          "label": "Delay before returning to normal"
+          "label": "Resolve after no occurrences for"
         },
         "flapping_source_packs": {
-          "help": "Enable flapping detection for each automatic source pack. Empty values inherit the entity-specific configuration, then the global configuration.",
+          "help": "Select the packs to monitor. Empty fields use the inherited settings.",
           "label": "Monitored packs",
           "validation": "Each override must be empty or contain a valid number."
         },
         "flapping_window": {
-          "label": "Detection window"
+          "label": "Within"
         },
         "device_threshold": {
           "label": "Unavailable entities threshold per device",
           "help": "The delay starts when this percentage of the device’s monitored entities is unavailable. Each active alert stays open while its entity is unavailable. Set to 0% to disable the threshold."
         },
         "threshold": {
-          "label": "Low battery threshold"
+          "label": "Alert at or below"
         },
         "hysteresis": {
-          "label": "Recovery hysteresis (points)",
-          "help": "With a 15% threshold and a 5-point margin, the alert resolves at 20%. Set to 0 to resolve as soon as the level rises above the threshold."
+          "label": "Recovery level"
         },
         "monitoring": {
           "label": "Monitoring"
@@ -221,7 +220,10 @@
       "hours_short": "h",
       "minutes_short": "min",
       "monitor_target": "Monitor",
-      "blocked_device": "Monitoring is disabled for this device."
+      "blocked_device": "Monitoring is disabled for this device.",
+      "instability_summary": "Alert after {count} occurrences within {window}. Resolve after {recovery} with no new occurrence.",
+      "battery_levels": "Alert at {threshold}% or lower. Resolve at {recovery}% or higher.",
+      "battery_above": "Alert at {threshold}% or lower. Resolve as soon as the level exceeds {threshold}%."
     },
     "buttons": {
       "add": "Add",
@@ -724,7 +726,7 @@
       },
       "flapping": {
         "description": "Detects anomalies that repeatedly appear and disappear, even before their normal activation.",
-        "name": "Flapping / Instability"
+        "name": "Instability"
       },
       "battery": {
         "description": "Uses the battery percentage when available. Otherwise, the device’s low battery signal triggers the alert.",
@@ -799,10 +801,8 @@
       "editor_information_help": "Identify the rule and select the monitored entities.",
       "editor_trigger": "Trigger",
       "editor_trigger_help": "Add a delay and customize the exposed message.",
-      "flapping_enabled": "Enable flapping detection",
-      "flapping_help": "Counts this rule’s occurrences. Empty values inherit entity settings, then global flapping settings.",
-      "flapping_inherit_help": "Leave empty to inherit the default value.",
-      "flapping_title": "Flapping / Instability",
+      "flapping_enabled": "Detect instability",
+      "flapping_help": "Leave fields empty to use the entity, device or pack settings.",
       "empty": "No custom rules.",
       "empty_filtered": "No rules match the search and filters.",
       "entities": "Entities",
@@ -827,8 +827,8 @@
       "source_state": "Value",
       "source_state_variation": "Change since a condition was met",
       "inactivity_scope": "Monitor",
-      "inactivity_entity": "Entire entity",
-      "inactivity_value": "State or one attribute",
+      "inactivity_entity": "State and all attributes",
+      "inactivity_value": "State only",
       "source_unchanged": "No change",
       "status": "Status",
       "status_active": "Active",
@@ -939,7 +939,6 @@
         "count": "Number of entries into a state",
         "target_state": "Target state",
         "parts": "Interval",
-        "none": "No delay · 1 check",
         "parts_help": "At least one increase per interval.",
         "reference_mode": "Compare with",
         "require_threshold": "Add a fixed threshold",
@@ -971,11 +970,8 @@
         "min_percent": "Min. relative gap",
         "min_absolute": "Min. absolute gap",
         "deviations": "Spread multiplier",
-        "confirmations": "Delay after first detection",
-        "confirmation_option": "{delay} · {count} checks",
         "require_regular": "Require regular increases",
-        "recorder_help": "The time between checks is one sixth of the window, with a minimum of 5 min. The rule allows 5 min for Home Assistant to record the data.",
-        "confirmations_help": "Checks are {interval} apart. The first detection counts toward the total. If a check no longer meets the condition, the count resets.",
+        "recorder_help": "Each check uses the latest rolling window, allowing 5 min for Home Assistant to save the data. A failed check resets the count.",
         "simulate": "Simulate",
         "help_change": "Amount recorded by a meter during the selected period. Home Assistant accounts for meter resets.",
         "help_delta": "Each check subtracts the value at the start of the period from the value at the end. Meter resets are not corrected.",
@@ -1017,7 +1013,7 @@
         "period_unit": "periods",
         "threshold": "Threshold",
         "parts_five": "At least one increase every 5 min.",
-        "timing_reset": "Some settings no longer fit this window. Review the delay after first detection and regular increases.",
+        "timing_reset": "The regular increase interval no longer fits this period. The option has been turned off.",
         "hours_24": "24 h",
         "time_slot_24h": "Same time on previous days",
         "day_type_24h": "Same time · weekday or weekend",
@@ -1137,7 +1133,10 @@
         "intervals": "{condition} in each of {count} consecutive {duration} intervals",
         "observed_duration": "Total observation time · {duration}",
         "interval_24h": "24 h"
-      }
+      },
+      "inactivity_attribute": "One specific attribute",
+      "inactivity_attribute_required": "Select the attribute to monitor.",
+      "instability_per_entity": "Instability settings vary by entity."
     },
     "settings": {
       "discard_confirm": "Discard unsaved changes in this drawer?",

@@ -12,7 +12,7 @@ Select the rule type next to **Condition**. The eight choices are grouped by pur
 
 For example, **Current value** can alert when a fridge stays above 9.5 °C for 40 uninterrupted minutes. **Period analysis** can alert when its average exceeds 9.5 °C over an hour, even if it cooled down briefly. **Unusual behavior** compares a measurement with its history.
 
-Expand the rule name to edit its name, entities or labels. **Advanced settings** holds optional fields such as the attribute, additional Jinja condition and minimum evaluation interval. For every rule type, expand **Message and options** below the summary to edit the alert message, control when it updates or configure flapping detection if available. Changes to the switch in the editor take effect when you save.
+Expand the rule name to edit its name, entities or labels. **Advanced settings** holds optional fields such as the attribute, additional Jinja condition and minimum evaluation interval. For every rule type, expand **Message and options** below the summary to edit the alert message, control when it updates or configure instability detection if available. Changes to the switch in the editor take effect when you save.
 
 For period analysis and unusual behavior, choose the measurement and window first. In **Period analysis**, choose a threshold for each interval and the number of consecutive matches. Use **Unusual behavior** to compare with past measurements, optionally requiring a fixed threshold as well. Use **Compare with** to choose the reference. Under **Alert when**, choose **Higher than usual**, **Lower than usual** or **Either direction**. These options compare the measurement with its usual range, so a change from the previous reading alone does not trigger an alert. Select **Custom** sensitivity to edit the minimum gaps and spread multiplier under **Advanced settings**. The collapsed row keeps all three values visible. Select **Simulate** next to **Save** to see the results at the top of the editor.
 
@@ -85,7 +85,13 @@ attribute comparisons omit the unit.
 
 Value comparisons include equality, inequality, contains/not contains, above/below and between/outside a range. Text comparisons can use several values.
 
-Under **No change**, choose **Entire entity** to restart the timer whenever the state or any attribute changes (`source: unchanged`). Choose **State or one attribute** to ignore unrelated changes (`source: value` with `operator: unchanged`). Leave the attribute empty to track the state alone. For example, a fridge sensor reporting a new battery level restarts the whole-entity timer, while a timer tracking its temperature state keeps running.
+Under **No change**, choose what restarts the timer.
+
+- **State only** ignores attribute updates.
+- **State and all attributes** restarts the timer whenever the state or any attribute changes (`source: unchanged`).
+- **One specific attribute** shows a required selector. Only changes to the chosen attribute restart the timer.
+
+The first and third choices use `source: value` with `operator: unchanged`. For example, a fridge sensor reporting a new battery level restarts the whole-entity timer, while a timer tracking its temperature state keeps running.
 
 For **Current value**, **Change since a condition was met**, **Transition** and **Sequence**, an omitted or empty `attribute` targets the state; a populated `attribute` targets that attribute. Missing attributes never fall back to the state. Nested paths are supported; wildcard paths such as `data.*.key` are limited to regular comparisons.
 
@@ -148,13 +154,13 @@ Checks use a rolling window. The time between checks is one sixth of the window 
 
 A two-hour check at 10:05 covers 08:00–10:00. The next check at 10:25 covers 08:20–10:20. A 24-hour window is checked every four hours.
 
-**Delay after first detection** in **Advanced settings** shows the wait and the total number of matching checks, including the first. New rules in the visual editor default to **No delay · 1 check**, which triggers the alert on the first match.
+Set **Repetition** to the number of consecutive matching checks needed to open an alert. **Once** is the default. The preview shows the check frequency and how long it takes to confirm a match. Checks use overlapping windows.
 
-For example, a one-hour analysis window means a check every 10 minutes. With **20 min · 3 checks**, a first match at 10:05 must still match at 10:15 and 10:25. The alert triggers at 10:25. A non-matching check resets the count. For unusual behavior, all matches must be on the same side of the usual range.
+For example, a one-hour window means a check every 10 minutes. With **3 times in a row** (`analysis.confirmations: 3`), a first match at 10:05 must still match at 10:15 and 10:25. The alert triggers at 10:25. A non-matching check resets the count. All matches must be on the same side of the usual range.
 
-In the editor, changing the analysis window recalculates the frequency and keeps compatible delays and meter subdivisions. The editor warns when it resets an incompatible setting. `analysis.confirmations` counts matching checks from 1 to 12, including the first. The 20-minute delay above uses `confirmations: 3`.
+Changing the analysis window keeps the repetition count (1–12, including the first match) and recalculates the frequency. The editor keeps compatible meter intervals and warns when it resets an incompatible interval.
 
-For **Meter total**, optionally turn on **Require regular increases**. Choose an **Interval** within the analysis window. A two-hour window with a 30-minute interval requires a positive increase in each of four half-hours (`analysis.parts: 4`). A single large draw fails this check. Several separate draws can pass it even if water did not flow continuously. Turning this off uses `parts: 1`. This option works independently of **Add a fixed threshold** in unusual behavior rules. A five-minute window cannot be subdivided.
+For **Meter total**, you can turn on **Require regular increases** in **Advanced settings**. Choose an **Interval** within the analysis window. A two-hour window with a 30-minute interval requires a positive increase in each of four half-hours (`analysis.parts: 4`). A single large draw fails this check. Several separate draws can pass it even if water did not flow continuously. Turning this off uses `parts: 1`. This option works independently of **Add a fixed threshold** in unusual behavior rules. A five-minute window cannot be subdivided.
 
 For windows shorter than 24 hours, **Unusual behavior** defaults to the previous 7–90 complete periods (default 30). For a two-hour window, the references are consecutive two-hour periods even though the rule checks every 20 minutes. At least seven complete values are needed. The reference excludes the current window and the entire confirmation sequence.
 
@@ -307,7 +313,7 @@ Switch between the visual editor and YAML from the rule editor's menu. Unsaved c
 
 Use the canonical sources in the table above for new YAML. Imports migrate earlier source names: `state`/`attribute` to `value`, variation names to `value_variation`, transition names to `value_transition`, and `none` to `jinja`.
 
-Rules can also opt into [flapping detection](configuration.md#flapping-and-instability) when repeated short anomalies matter even though they do not last long enough to become ordinary alerts.
+Rules can also opt into [instability detection](configuration.md#instability) when repeated short anomalies matter even though they do not last long enough to become ordinary alerts.
 
 ## Examples
 

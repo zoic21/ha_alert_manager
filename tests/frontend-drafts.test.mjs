@@ -51,9 +51,9 @@ for (const narrow of [false, true]) {
     control(p, "#auto-battery-enabled", { checked: false }).dispatchEvent(new Event("change"));
     control(p, "#auto-battery-delay", { value: "0" }).dispatchEvent(new Event("input"));
     control(p, "#auto-battery-threshold", { value: "27" }).dispatchEvent(new Event("input"));
-    control(p, "#auto-battery-hysteresis", { value: "0" }).dispatchEvent(new Event("input"));
+    const level = control(p, "#auto-battery-hysteresis", { value: "27", dataset: { packDefault: "battery", settingId: "hysteresis", batteryLevel: "32" } });
     const map = control(p, "#override", { value: "31", dataset: { packSetting: "battery", packField: "device_overrides", packIndex: "0", settingId: "threshold" } });
-    p.shadowRoot.controls.set("[data-pack-setting], [data-pack-default]", [map]);
+    p.shadowRoot.controls.set("[data-pack-setting], [data-pack-default]", [map, level]);
     map.dispatchEvent(new Event("input"));
     p.route = { path: "/alert-manager/rules" };
     p.route = { path: "/alert-manager/settings" };
@@ -65,7 +65,7 @@ for (const narrow of [false, true]) {
     const markup = p._renderAutomatic();
     assert.doesNotMatch(markup, /auto-battery-enabled[^>]*checked/);
     assert.match(markup, /auto-battery-threshold[^>]*value="27"/);
-    assert.match(markup, /auto-battery-hysteresis[^>]*value="0"/);
+    assert.match(markup, /auto-battery-hysteresis[^>]*value="27"/);
     assert.match(markup, /value="31"[^>]*data-pack-setting/);
     let sent;
     p._call = async (message) => { sent = message.config.automatic; return null; };
@@ -339,7 +339,7 @@ test("declining a native swipe close remounts a rule with its draft", async () =
   assert.equal(renders, 1);
 });
 
-const { inheritedPackSetting } = await import("../frontend-src/views/automatic.js");
+const { inheritedPackSetting } = await import("../frontend-src/utils/pack-settings.js");
 const { alertDetailsItems } = await import("../frontend-src/components/alert-table.js");
 
 test("sparse inherited values show device origins and source overrides without freezing parents", () => {
@@ -531,7 +531,7 @@ test("entry selector keeps missing IDs removable and saves only unique entry IDs
   assert.deepEqual(p._config.automatic.integration_errors.excluded_entries, ["missing"]);
 });
 
-test("battery thresholds and recovery margins apply only to percentage sensors", async () => {
+test("battery trigger and recovery levels apply only to percentage sensors", async () => {
   const { renderAutomaticConfigurationDrawer } = await import("../frontend-src/views/automatic.js");
   const pack = automaticPacks().find((item) => item.id === "battery");
   const draft = { battery: { enabled: true, delay: 0, threshold: 15, hysteresis: 5,
@@ -543,11 +543,81 @@ test("battery thresholds and recovery margins apply only to percentage sensors",
   assert.match(html, /auto-battery-entity_overrides-0-delay/);
   assert.doesNotMatch(html, /auto-battery-entity_overrides-0-threshold/);
   assert.match(html, /auto-battery-entity_overrides-1-threshold/);
-  assert.match(html, /auto-battery-hysteresis"[^>]*value="5" min="0" max="100"/);
-  assert.equal(html.match(/automatic\.fields\.hysteresis\.help/g)?.length, 1);
-  assert.match(html, /auto-battery-device_overrides-0-hysteresis"[^>]*value="3"/);
+  assert.match(html, /auto-battery-hysteresis"[^>]*value="20" min="15" max="100"/);
+  assert.match(html, /data-pack-summary>automatic.battery_levels/);
+  assert.match(html, /data-battery-level="20"/);
+  assert.match(html, /auto-battery-device_overrides-0-hysteresis"[^>]*value="18"/);
   assert.doesNotMatch(html, /auto-battery-entity_overrides-0-hysteresis/);
-  assert.match(html, /auto-battery-entity_overrides-1-hysteresis"[^>]*value="0"/);
+  assert.match(html, /auto-battery-entity_overrides-1-hysteresis"[^>]*value="15"/);
+});
+
+test("battery levels round-trip capped and fractional margins without materializing inherited fields", async () => {
+  const p = panel();
+  p._hass.entities = { "sensor.a": { device_id: "dev" } };
+  p._hass.devices = { dev: { parent_device_id: "parent" } };
+  const saved = p._config.automatic.battery;
+  Object.assign(saved, {
+    threshold: 95, hysteresis: 20,
+    device_overrides: { parent: { threshold: 14.9 }, dev: { hysteresis: 0.3 } },
+    entity_overrides: { "sensor.a": { delay: 30 } },
+  });
+  p._configurationDrawer = { kind: "automatic", id: "battery" };
+  p._ensureAutomaticDraft();
+  const draft = p._automaticMapDraft.battery;
+  const level = { value: "100", min: 95, dataset: { packDefault: "battery", settingId: "hysteresis", batteryLevel: "100" } };
+  const trigger = { value: "95", dataset: { packDefault: "battery", settingId: "threshold" } };
+  const sensor = { value: "", min: 14.9, dataset: { packSetting: "battery", settingId: "hysteresis", packField: "entity_overrides", packIndex: "0", batteryLevel: "" } };
+  const summary = {};
+  p._t = (key, vars = {}) => `${key} ${vars.threshold} ${vars.recovery}`;
+  p.shadowRoot.controls.set("[data-pack-summary]", summary);
+  p.shadowRoot.controls.set("[data-pack-setting], [data-pack-default]", [sensor, level, trigger]);
+  p._captureAutomaticConfigurationValues();
+  assert.equal(draft.hysteresis, 20, "a displayed 100% must not reduce the saved margin");
+  assert.equal(sensor.placeholder, "15.2");
+  assert.deepEqual(draft.entity_overrides, [{ target_id: "sensor.a", delay: 30 }]);
+  assert.equal(summary.textContent, "automatic.battery_levels 95 100");
+  trigger.value = "15";
+  p._captureAutomaticConfigurationValues();
+  assert.equal(level.value, "35");
+  assert.equal(Number(level.min), 15);
+  level.value = "15";
+  sensor.value = "15.5";
+  p._captureAutomaticConfigurationValues();
+  assert.equal(summary.textContent, "automatic.battery_above 15 15");
+  assert.equal(draft.entity_overrides[0].hysteresis, 0.6);
+  sensor.value = "";
+  p._captureAutomaticConfigurationValues();
+  assert.equal(sensor.placeholder, "15.2");
+  assert.equal(draft.hysteresis, 0);
+  assert.deepEqual(draft.entity_overrides[0], { target_id: "sensor.a", delay: 30 });
+  level.value = "23";
+  let sent;
+  p._call = async (message) => { sent = message.config.automatic.battery; return null; };
+  await p._saveAutomatic();
+  assert.deepEqual(sent, { ...saved, threshold: 15, hysteresis: 8 });
+});
+
+test("battery exceptions follow changes to pack and device thresholds and keep their own margin", () => {
+  const p = panel();
+  p._hass.entities = { "sensor.a": { device_id: "dev" } };
+  p._configurationDrawer = { kind: "automatic", id: "battery" };
+  p._config.automatic.battery.hysteresis = 5;
+  p._config.automatic.battery.entity_overrides = { "sensor.a": { hysteresis: 2 } };
+  p._ensureAutomaticDraft();
+  const trigger = { value: "25", dataset: { packSetting: "battery", settingId: "threshold", packField: "device_overrides", packIndex: "0" } };
+  const level = { value: "22", min: 20, dataset: { packSetting: "battery", settingId: "hysteresis", packField: "entity_overrides", packIndex: "0", batteryLevel: "22" } };
+  const parent = { value: "24", min: 15, dataset: { packDefault: "battery", settingId: "hysteresis", batteryLevel: "20" } };
+  p.shadowRoot.controls.set("[data-pack-setting], [data-pack-default]", [level, trigger, parent]);
+  p._captureAutomaticConfigurationValues();
+  assert.equal(level.value, "27");
+  assert.equal(Number(level.min), 25);
+  assert.deepEqual(p._automaticMapDraft.battery.entity_overrides[0], { target_id: "sensor.a", hysteresis: 2 });
+  trigger.value = "";
+  level.value = "";
+  p._captureAutomaticConfigurationValues();
+  assert.equal(level.placeholder, "24");
+  assert.equal(Number(level.min), 15);
+  assert.deepEqual(p._automaticMapDraft.battery.entity_overrides[0], { target_id: "sensor.a" });
 });
 
 test("the unavailable device percentage is a pack setting only", async () => {
