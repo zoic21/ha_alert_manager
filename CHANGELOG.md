@@ -5,6 +5,52 @@ Development, beta and release-candidate entries summarize user-facing changes. I
 implementation details, cosmetic adjustments, temporary experiments and changes reverted
 before a stable release are intentionally omitted.
 
+## 2.19.0-dev.2 — December 28, 2026
+
+### English
+
+Development prerelease.
+
+**If you use custom sensitivity, save a copy of your settings before updating.**
+When Alert Manager loads or imports an **Unusual behavior** rule, it replaces
+**Custom** with **Normal** and removes the three custom values. **High** and
+**Low** stay unchanged. Use **Simulate** to check how often the rule would alert.
+
+- **Simpler anomaly rules.** Choose High, Normal or Low. Existing fixed
+  thresholds and regular increases still apply. The summary shows them
+  and you can edit them in YAML.
+- **Side panels open over the page.** Opening, resizing or closing a panel
+  leaves the settings and the custom rules table in place.
+- **Shorter pack settings.** The explanation above the exceptions is gone.
+  You can still add and edit exceptions.
+
+If you are upgrading from 2.18, also review your **Period analysis** rules.
+Each repetition now checks a separate interval. Six 20-minute intervals
+cover two hours.
+
+### Français
+
+Préversion de développement.
+
+**Si vous utilisez une sensibilité personnalisée, conservez une copie de vos
+réglages avant la mise à jour.** Au chargement ou à l’import d’une règle
+« Anomalie », Alert Manager remplace « Personnalisée » par « Normale » et
+supprime les trois valeurs personnalisées. Les niveaux « Élevée » et « Faible »
+restent inchangés. Utilisez « Simuler » pour vérifier la fréquence des alertes.
+
+- **Règles d’anomalie simplifiées.** Choisissez une sensibilité élevée,
+  normale ou faible. Les seuils fixes et les hausses régulières déjà configurés
+  restent actifs. Ils apparaissent dans le résumé et se modifient en YAML.
+- **Volets en superposition.** Les réglages et le tableau des règles
+  personnalisées restent en place à l’ouverture, au redimensionnement et
+  à la fermeture d’un volet.
+- **Configuration des packs allégée.** Le texte d’aide au-dessus des exceptions
+  disparaît. Vous pouvez toujours ajouter et modifier des exceptions.
+
+Si vous venez de la version 2.18, vérifiez aussi vos règles « Sur une période ».
+Chaque répétition porte désormais sur une tranche distincte. Six tranches
+de 20 min couvrent deux heures.
+
 ## 2.19.0-dev.1 — December 28, 2026
 
 ### English
