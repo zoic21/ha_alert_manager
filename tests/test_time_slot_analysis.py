@@ -154,13 +154,18 @@ def test_rolling_anomaly_preserves_threshold_parts_and_confirmation(
 def test_confirmations_each_use_their_own_slot_and_direction():
     rule = slot_rule(confirmations=2, window=300)
     plan = make_plan(rule, NOW)
+    replay = make_plan(rule, NOW, days=7)
     rows = series(plan, "mean", lambda dt: 100 if dt.minute == 55 else 10)
     rows[-1]["mean"] = 16
     assert not analyze(rule, plan, rows)["match"]  # first slot normal
+    assert not analyze(rule, replay, rows)["episodes"]
     rows[-2]["mean"] = 50
     assert not analyze(rule, plan, rows)["match"]  # down then up
+    assert not analyze(rule, replay, rows)["episodes"]
     rows[-2]["mean"] = 130
     assert analyze(rule, plan, rows)["match"]
+    (episode,) = analyze(rule, replay, rows)["episodes"]
+    assert episode["confirmation_values"] == [130, 16]
 
 
 def test_earlier_days_only_and_no_fallback_to_unrelated_hours():

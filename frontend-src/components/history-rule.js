@@ -320,11 +320,83 @@ function renderLatestMeasurement(item, tr, fmt) {
     </div>`;
 }
 
+export function sortAnalysisEpisodes(button, t) {
+  const panel = button.closest(".analysis-episodes");
+  const list = panel.querySelector(".analysis-rows");
+  const key = button.dataset.sort;
+  const ascending = button.dataset.order === "desc";
+  const rows = Array.from(list.children);
+  rows.sort((a, b) => {
+    const x = a.dataset[key], y = b.dataset[key];
+    // Open alerts have no final duration. Keep them after completed alerts.
+    if ((x === "") !== (y === "")) return x === "" ? 1 : -1;
+    return (ascending ? x - y : y - x) || b.dataset.start - a.dataset.start;
+  });
+  list.append(...rows);
+  for (const control of panel.querySelectorAll("[data-sort]")) {
+    const selected = control === button;
+    control.dataset.order = selected ? (ascending ? "asc" : "desc") : "";
+    control.setAttribute("aria-pressed", String(selected));
+    const icon = control.querySelector("ha-icon");
+    icon.setAttribute("icon", ascending ? "mdi:arrow-up" : "mdi:arrow-down");
+    icon.hidden = !selected;
+    control.querySelector(".analysis-order").textContent = selected ? t(`table.sort.${control.dataset.order}`) : "";
+  }
+}
+
+function renderAnalysisEpisodes(item, { t, tr, fmt, slot, bounds, date, day, shortDay, clock, step }) {
+  if (!item.episodes.length) return "";
+  const sort = (key, text, title = text) => {
+    const selected = key === "start";
+    return `<ha-button type="button" appearance="plain" size="s" data-action="sort-analysis-episodes"
+      data-sort="${key}" data-order="${selected ? "desc" : ""}" aria-pressed="${selected}" title="${title}">
+      <span>${text}</span><ha-icon icon="mdi:arrow-down" aria-hidden="true" ${selected ? "" : "hidden"}></ha-icon>
+      <span class="analysis-order">${selected ? esc(t("table.sort.desc")) : ""}</span>
+    </ha-button>`;
+  };
+  const rows = item.episodes.map((event) => {
+    const start = event.start * 1000;
+    const end = event.end == null ? null : event.end * 1000;
+    const duration = end == null ? "" : event.end - event.start;
+    const sameDay = end != null && day.format(start) === day.format(end);
+    const times = end == null ? clock.format(start) : sameDay
+      ? `${clock.format(start)} – ${clock.format(end)}`
+      : `${clock.format(start)} – ${date.format(end)}`;
+    const line = `<div class="analysis-episode-line" slot="header">
+      <span title="${esc(date.format(start))}">${esc(shortDay.format(start))}</span>
+      <small>${esc(times)}</small>
+      <span>${end == null ? `<small title="${tr("open")}">${tr("ongoing")}</small>` : esc(durationText.call({ _t: t }, duration))}</span>
+      <strong>${fmt(event.value)}</strong>
+    </div>`;
+    const checks = event.confirmation_values;
+    const series = checks?.length && step ? `<small>${tr("checks")}</small><ol class="analysis-checks">
+      ${checks.map((value, i) => {
+        const time = start - (checks.length - 1 - i) * step * 1000;
+        const label = day.format(time) === day.format(start) ? clock.format(time) : date.format(time);
+        return `<li><small>${esc(label)}</small> ${fmt(value)}</li>`;
+      }).join("")}
+    </ol>` : "";
+    const details = series + slot(event) + bounds(event.band);
+    return `<div class="analysis-episode" data-start="${esc(event.start)}" data-duration="${esc(duration)}" data-value="${esc(event.value)}">
+      ${details ? `<ha-expansion-panel>${line}<div class="analysis-episode-details">${details}</div></ha-expansion-panel>` : line}
+    </div>`;
+  }).join("");
+  return `<ha-expansion-panel class="analysis-episodes" expanded header="${tr("episodes")}">
+    ${item.count > item.episodes.length ? `<small>${tr("limited")}</small>` : ""}
+    <div class="analysis-episode-line analysis-columns" role="group" aria-label="${esc(t("table.sort.title"))}">
+      ${sort("start", tr("date"))}<span>${tr("times")}</span>
+      ${sort("duration", tr("active_duration"), esc(t("history.duration")))}${sort("value", tr("at_trigger"), tr("observed"))}
+    </div>
+    <div class="analysis-rows">${rows}</div>
+  </ha-expansion-panel>`;
+}
+
 export function renderAnalysisResult(result, { t, language, timeZone, rule }) {
   const tr = (key, vars) => esc(t(`rules.analysis.${key}`, vars));
   const formatter = (options) => new Intl.DateTimeFormat(language || undefined, { timeZone: timeZone || undefined, ...options });
   const date = formatter({ dateStyle: "short", timeStyle: "short" });
   const day = formatter({ dateStyle: "medium" });
+  const shortDay = formatter({ day: "numeric", month: "short" });
   const clock = formatter({ timeStyle: "short" });
   const weekday = formatter({ weekday: "long" });
   const num = new Intl.NumberFormat(language || undefined, { maximumFractionDigits: 5 });
@@ -344,6 +416,11 @@ export function renderAnalysisResult(result, { t, language, timeZone, rule }) {
   const summary = !result.results.some((item) => item.valid) ? tr("insufficient")
     : count ? label("summary", { count }) : tr("no_alerts");
   const partial = multiple && result.results.some((item) => item.error || item.missing || item.learning);
+  const step = result.evaluation_interval;
+  const repetition = result.confirmations > 1 && step
+    ? tr(rule?.source === "anomaly" ? "anomaly_confirmations" : "period_confirmations", {
+      count: result.confirmations, interval: durationText.call({ _t: t }, step),
+    }) : "";
   const cards = result.results.map((item) => {
     if (item.error) return `<ha-alert alert-type="warning"><code>${esc(item.entity_id)}</code> · ${esc(t(`errors.${item.error}`))}</ha-alert>`;
     const litres = periodInLitres(rule, item.unit);
@@ -377,10 +454,7 @@ export function renderAnalysisResult(result, { t, language, timeZone, rule }) {
           <ha-icon icon="mdi:history" aria-hidden="true"></ha-icon>${label("slot_days", { count: item.reference_count })}
         </small>` : ""}
       </div>
-      ${item.episodes.length ? `<ha-expansion-panel class="analysis-episodes" header="${tr("episodes")}">
-        ${item.count > item.episodes.length ? `<small>${tr("limited")}</small>` : ""}
-        ${item.episodes.map((event) => `<div class="analysis-episode"><strong>${showDate(event.start)} → ${event.end ? showDate(event.end) : tr("open")}</strong><div>${tr("observed")} ${fmt(event.value)}</div>${slot(event)}${bounds(event.band)}</div>`).join("")}
-      </ha-expansion-panel>` : ""}
+      ${renderAnalysisEpisodes(item, { t, tr, fmt, slot, bounds, date, day, shortDay, clock, step })}
     </div>`;
     if (!multiple) return details;
     const status = !item.valid ? "mdi:help-circle-outline" : item.count ? "mdi:alert-outline" : "mdi:check-circle-outline";
@@ -394,6 +468,7 @@ export function renderAnalysisResult(result, { t, language, timeZone, rule }) {
     <div><strong>${summary}</strong><span><ha-icon icon="mdi:calendar-range" aria-hidden="true"></ha-icon>${label("last_days", { count: result.history_days })}</span></div>
   </div>
   <div class="rule-test-entities">
+    ${repetition ? `<small class="analysis-repetition">${repetition}</small>` : ""}
     ${partial ? `<ha-alert alert-type="warning">${tr("incomplete")}</ha-alert>` : ""}
     ${cards}
   </div>`;

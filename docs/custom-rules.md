@@ -193,7 +193,9 @@ The summary counts all simulated alerts. If the rule monitors several entities, 
 
 - **Partial history** shows how many checks could be analyzed. Expand it to see which checks were skipped because data was missing or the rule was still learning.
 - **Latest time slot** shows the last measurement and the number of comparable days. For an anomaly with a learned range, the marker shows where the reading falls relative to the lower bound, median and upper bound. An out-of-range reading alone may not trigger the rule. Direction, thresholds and consecutive detections still apply.
-- **Simulated alert details** lists up to 100 recent episodes, including trigger values, expected ranges and recovery times.
+- **Simulated alert details** lists up to 100 recent alerts. Sort by date, duration or measurement at activation. Expand a row to see the consecutive checks that triggered the alert and, for anomalies, the expected range at activation.
+
+The duration starts when the last required check confirms the alert. For example, six consecutive 20-minute intervals from 08:00 to 10:00 trigger an alert at 10:05. If the next check clears it at 10:25, the list shows 20 minutes of active time. The measurement at activation is the value of the sixth interval.
 
 Missing or incomplete windows cannot open or clear an alert. Check the entity's Recorder inclusion, statistics support and retention if the preview shows gaps. Very busy raw histories are split into bounded reads. If Recorder still truncates a response, use a statistical measurement or a shorter reference history. Monitoring checks the most recent closed window on startup or resume. It does not send missed historical notifications.
 

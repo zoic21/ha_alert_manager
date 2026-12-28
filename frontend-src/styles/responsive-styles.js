@@ -18,6 +18,27 @@ export const responsiveStyles = `
     .analysis-summary + .rule-test-entities .rule-test-entity-header ha-icon { grid-row: span 2; }
     .analysis-reading { padding: 12px; }
     .analysis-value { font-size: 23px; }
+    .analysis-episode-line {
+      grid-template-columns: minmax(0, 1.22fr) minmax(0, .8fr) minmax(100px, 1.32fr);
+      gap: 0 5px;
+      min-height: 48px;
+      font-size: var(--ha-font-size-s, 13px);
+    }
+    .analysis-columns { min-height: 44px; }
+    .analysis-columns ha-button { --ha-button-height: 44px; }
+    /* Fit the sort arrow in the space reserved for the row chevrons. */
+    .analysis-episodes:has(.analysis-episode ha-expansion-panel) .analysis-columns ha-button:last-child[aria-pressed="true"] {
+      margin-inline-end: -18px;
+    }
+    .analysis-columns > span { display: none; }
+    .analysis-episode-line > small {
+      grid-column: 1;
+      grid-row: 2;
+      font-size: var(--ha-font-size-xs, 12px);
+    }
+    .analysis-episode-line > span:nth-child(3), .analysis-episode-line > strong { grid-row: 1 / 3; }
+    .analysis-episode-line > span:nth-child(3) { grid-column: 2; }
+    .analysis-episode-line > strong { grid-column: 3; }
     .analysis-grid { gap: 10px; }
     .analysis-measure > .analysis-metric,
     .analysis-detection:has([data-delta-direction]) > .field { grid-column: 1 / -1; }
@@ -29,6 +50,8 @@ export const responsiveStyles = `
     .rule-condition-heading ha-button { max-width: 100%; }
   }
   @container (max-width: 350px) {
+    .analysis-episode-line { padding-inline: 4px; font-size: 12px; }
+    .analysis-episodes:has(.analysis-episode ha-expansion-panel) .analysis-columns { padding-inline-end: 36px; }
     .analysis-ticks { font-size: 13px; }
     .analysis-ticks small { font-size: 12px; }
     .fields.rule-condition-fields, .analysis-grid {

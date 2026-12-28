@@ -1,4 +1,5 @@
 import { newSequenceStep } from "../components/rule-editor.js";
+import { sortAnalysisEpisodes } from "../components/history-rule.js";
 import { revealAddedRow } from "../components/configuration-drawer.js";
 import { confirmDiscard } from "../components/confirmation-dialog.js";
 import { filterValues, labelMetadata, nativeLabelBadges } from "../components/alert-table.js";
@@ -540,6 +541,10 @@ export function replaceRule(rule) {
 }
 
 export async function handleRulesAction(action, button) {
+  if (action === "sort-analysis-episodes") {
+    sortAnalysisEpisodes(button, (key) => this._t(key));
+    return true;
+  }
   if (action === "new-rule") {
     if (this._ruleDirty && !await confirmDiscard(this, "rules.discard_confirm")) return true;
     this._clearRuleTestResult();

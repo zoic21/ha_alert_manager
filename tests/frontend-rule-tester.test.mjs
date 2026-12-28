@@ -280,7 +280,7 @@ for (const language of ["en", "fr"]) {
 const { AlertManagerApi } = await import("../frontend-src/api/transport.js");
 const { normalizeRuleDraft, serializeRuleDraft, captureRuleDraftFromForm } =
   await import("../frontend-src/components/rule-editor.js");
-const { hydrateAnalysis, analysisSummary, renderAnalysisResult } = await import("../frontend-src/components/history-rule.js");
+const { hydrateAnalysis, analysisSummary, renderAnalysisResult, sortAnalysisEpisodes } = await import("../frontend-src/components/history-rule.js");
 const { ruleToYaml } = await import("../frontend-src/utils/formatting.js");
 
 function historyPanel(language, source, analysis = {}) {
@@ -689,6 +689,66 @@ test("historical results localize dates, warn about gaps and escape dynamic data
   assert.match(missing, /Trop de changements/);
   assert.match(missing, /sensor\.&lt;script&gt;/);
   assert.doesNotMatch(missing, /0 alerte|Aucune alerte|NaN|Invalid Date|analysis-track/);
+});
+
+test("the compact list separates the confirmation series from active time in both modes", () => {
+  const start = Date.UTC(2026, 11, 26, 14, 25) / 1000;
+  for (const language of ["fr", "en"]) {
+    for (const source of ["period", "anomaly"]) {
+      const period = source === "period";
+      const panel = historyPanel(language, source, { metric: "change", window: period ? 1200 : 3600, confirmations: 3 });
+      panel._hass = { config: { time_zone: "Europe/Paris" } };
+      const event = { start, end: start + 1200, value: 0.02, confirmation_values: [0.002, 0.01, 0.02] };
+      if (!period) event.band = [0.001, 0.0008, 0.0012];
+      const item = { start, end: start + 3600, valid: 20, count: 1, unit: "m³", value: 0, episodes: [event] };
+      const markup = panel._renderRuleTestResult({
+        history_days: 7, confirmations: 3, evaluation_interval: period ? 1200 : 600, results: [item],
+      });
+      assert.match(markup, /class="analysis-episodes" expanded/);
+      assert.match(markup, /data-sort="start".*data-sort="duration".*data-sort="value"/s);
+      assert.match(markup, /data-duration="1200"/);
+      assert.equal(markup.match(/<li><small>/g).length, 3);
+      assert.doesNotMatch(markup, /NaN|undefined|rules\.analysis\.|table\.(sort|columns)\./);
+      if (language === "en") {
+        assert.match(markup, period ? /3 consecutive intervals of 20 min/ : /3 consecutive anomalies.*10 min/);
+        assert.match(markup, /Active time.*At activation/s);
+      } else {
+        assert.match(markup, /Durée active.*Au déclenchement.*26 déc\..*15:25 – 15:45.*20 min/s);
+        if (period) {
+          assert.match(markup, /3 tranches consécutives de 20 min/);
+          assert.match(markup, /14:45<\/small> 2 L.*15:05<\/small> 10 L.*15:25<\/small> 20 L/s);
+        } else {
+          assert.match(markup, /3 anomalies consécutives dans le même sens, à 10 min/);
+          assert.match(markup, /15:05<\/small> 0,002 m³.*15:15<\/small> 0,01 m³.*15:25<\/small> 0,02 m³.*Médiane/s);
+        }
+      }
+    }
+  }
+});
+
+test("sorting a simulation uses numeric readings, leaves open durations last and retains row details", () => {
+  const row = (start, duration, value) => ({ dataset: { start, duration, value } });
+  const open = row("110", "", "2");
+  const short = row("100", "300", "10");
+  const long = row("90", "1200", "2");
+  const list = { children: [open, short, long], append(...rows) { this.children = rows; } };
+  const panel = { querySelector: () => list, querySelectorAll: () => controls };
+  const controls = ["start", "duration", "value"].map((sort) => ({
+    dataset: { sort, order: sort === "start" ? "desc" : "" }, closest: () => panel,
+    setAttribute() {}, querySelector() { return this; },
+  }));
+  const sortBy = (index) => sortAnalysisEpisodes(controls[index], (key) => key);
+  sortBy(1);
+  assert.deepEqual(list.children, [long, short, open]);
+  assert.equal(controls[1].textContent, "table.sort.desc");
+  sortBy(1);
+  assert.deepEqual(list.children, [short, long, open]);
+  assert.equal(controls[1].textContent, "table.sort.asc");
+  sortBy(2);
+  assert.deepEqual(list.children, [short, open, long]);
+  assert.equal(controls[1].hidden, true);
+  sortBy(0);
+  assert.deepEqual(list.children, [open, short, long]);
 });
 
 test("the simulation separates overall coverage from the latest reading and its reference days", () => {

@@ -257,6 +257,7 @@ def test_water_requires_six_separate_twenty_minute_totals_in_live_and_replay():
     assert result["match"] and result["value"] == pytest.approx(0.001)
     assert result["episodes"] == analyze(rule, replay, rows)["episodes"]
     assert result["episodes"][0]["start"] == now.timestamp()
+    assert result["episodes"][0]["confirmation_values"] == pytest.approx([0.001] * 6)
     # A large draw cannot compensate for one interval at or below the threshold.
     rows[5]["change"] = 1
     for value, expected in [(0.000225, False), (0.0001, False), (None, None)]:
@@ -389,10 +390,13 @@ def test_confirmation_replay_preserves_alert_over_gaps_and_limits_details():
     replay = evaluate(data, [1, 11, 12, None, 13, 9, 11, 13], first=1)
     assert replay["count"] == 2
     latest, previous = replay["episodes"]
+    assert previous["confirmation_values"] == [11, 12]
+    assert latest["confirmation_values"] == [11, 13]
     assert latest["start"] == 8 * HOUR + 300 and latest["end"] is None
     assert previous["start"] == 3 * HOUR + 300 and previous["end"] == 6 * HOUR + 300
     replay = evaluate(payload(), [12, 0] * 125)
     assert replay["count"] == 125 and len(replay["episodes"]) == 100
+    assert "confirmation_values" not in replay["episodes"][0]
 
 
 @pytest.fixture
@@ -456,6 +460,40 @@ def test_ws_preview_batches_targets_and_is_read_only(
     for invalid_days in (0, True, 31):
         with pytest.raises(ValueError, match="Invalid history range"):
             asyncio.run(manager.async_test_rule(data, history_days=invalid_days))
+
+
+@pytest.mark.parametrize("anomaly", [False, True])
+def test_preview_uses_draft_repetitions_and_reports_only_confirming_checks(
+    hass, entry, recorder, anomaly
+):
+    calls, values = recorder
+    values[:] = [10] * 30 + [21, 22, 10, 23, 24, None, 25, 26, 27, 10]
+    manager = AlertManager(hass, entry)
+    run = asyncio.run
+    run(manager.async_setup())
+    saved = run(manager.async_create_rule(payload(window=300, anomaly=anomaly)))
+
+    def simulate(count):
+        data = payload(window=300, anomaly=anomaly, confirmations=count)
+        result = run(manager.async_test_rule(data, rule_id=saved["id"]))
+        assert result["confirmations"] == count
+        assert result["evaluation_interval"] == 300
+        return result["results"][0]
+
+    # Neither a normal check nor a missing measurement can bridge two runs.
+    assert simulate(4)["count"] == 0
+    result = simulate(3)
+    assert result["count"] == 1
+    (episode,) = result["episodes"]
+    assert episode["confirmation_values"] == [25, 26, 27]
+    assert episode["value"] == 27
+    assert episode["start"] == NOW.timestamp() - 300
+    assert episode["end"] == NOW.timestamp()
+    assert simulate(1)["count"] == 2
+    assert len(calls) == 3
+    assert manager.rules[0].analysis == saved["analysis"]
+    assert not manager.records
+    run(manager.async_unload())
 
 
 async def tick(manager, hass):
@@ -745,6 +783,7 @@ def test_replay_matches_live_decisions_including_active_and_missing_windows(
                     "end": None,
                     "value": live["value"],
                     "band": live["band"],
+                    "confirmation_values": series[index - 1 : index + 1],
                 }
             )
         elif active and not live["match"]:

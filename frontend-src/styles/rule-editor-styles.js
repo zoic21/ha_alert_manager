@@ -394,6 +394,7 @@ export const ruleEditorStyles = `
   }
   .rule-test-result:has(.analysis-summary) {
     container-type: inline-size;
+    --reading-color: color-mix(in srgb, var(--primary-color) 75%, var(--primary-text-color));
     color: var(--primary-text-color);
     --input-fill-color: transparent;
     overflow-wrap: anywhere;
@@ -418,7 +419,7 @@ export const ruleEditorStyles = `
     font-size: var(--ha-font-size-l, 16px);
     font-weight: var(--ha-font-weight-medium, 500);
   }
-  .analysis-summary span, .analysis-results small {
+  .analysis-summary span, .analysis-results small, .analysis-repetition {
     margin: 0;
     color: var(--secondary-text-color);
     font-size: var(--ha-font-size-s, 13px);
@@ -476,9 +477,18 @@ export const ruleEditorStyles = `
     padding: 14px 16px;
     border: 1px solid var(--divider-color);
     border-radius: var(--ha-border-radius-xl, 16px);
-    --reading-color: color-mix(in srgb, var(--primary-color) 75%, var(--primary-text-color));
   }
   .analysis-reading strong, .analysis-coverage-heading strong { font-weight: var(--ha-font-weight-medium, 500); }
+  .analysis-reading:has(> .analysis-value) {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+  .analysis-reading:has(> .analysis-value) .analysis-line {
+    display: grid;
+    flex: 1 1 160px;
+    gap: 2px;
+  }
   .analysis-value {
     color: var(--reading-color);
     font-size: var(--ha-font-size-2xl, 26px);
@@ -524,9 +534,84 @@ export const ruleEditorStyles = `
     padding-top: 10px;
     margin-top: 4px;
   }
-  .analysis-episode {
-    padding-block: 8px;
-    border-top: 1px solid var(--divider-color);
+  .analysis-episodes {
+    --expansion-panel-content-padding: 0;
+    --expansion-panel-summary-padding: 0;
+    container-type: inline-size;
+  }
+  .analysis-episode-line {
+    display: grid;
+    grid-template-columns: .95fr 1.3fr 1.05fr 1.5fr;
+    align-items: center;
+    gap: 4px 8px;
+    padding: 5px 8px;
+    box-sizing: border-box;
+    min-width: 0;
+    min-height: 40px;
+    font-weight: var(--ha-font-weight-normal, 400);
+  }
+  .analysis-episode-line strong {
+    font-weight: var(--ha-font-weight-medium, 500);
+    color: var(--reading-color);
+    text-align: end;
+  }
+  .analysis-columns, .analysis-episode-details {
+    color: var(--secondary-text-color);
+    font-size: var(--ha-font-size-s, 13px);
+    background: color-mix(in srgb, var(--secondary-text-color) 7%, var(--card-background-color));
+    border-radius: var(--ha-border-radius-m, 10px);
+  }
+  .analysis-episodes:has(.analysis-episode ha-expansion-panel) .analysis-columns {
+    padding-inline-end: 40px;
+  }
+  .analysis-columns { padding-block: 0; }
+  .analysis-columns ha-button {
+    min-width: 0;
+    --ha-button-height: 40px;
+  }
+  .analysis-columns ha-button::part(base) {
+    justify-content: flex-start;
+    padding-inline: 0;
+    min-height: var(--ha-button-height);
+    height: auto;
+    color: var(--secondary-text-color);
+    font-size: inherit;
+  }
+  .analysis-columns ha-button[aria-pressed="true"]::part(base) { color: var(--reading-color); }
+  .analysis-columns ha-button::part(label) {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    line-height: 1.2;
+    white-space: normal;
+    text-align: start;
+  }
+  .analysis-columns ha-button:last-child::part(base) { justify-content: flex-end; }
+  .analysis-columns ha-button:last-child::part(label) { text-align: end; }
+  .analysis-columns ha-icon { --mdc-icon-size: 15px; flex: none; }
+  .analysis-columns ha-icon[hidden] { display: none; }
+  .analysis-order { position: absolute; clip-path: inset(50%); }
+  .analysis-episode + .analysis-episode { border-top: 1px solid var(--divider-color); }
+  .analysis-episode ha-expansion-panel::part(summary) { min-height: 44px; }
+  .analysis-episode-details {
+    display: grid;
+    gap: 4px;
+    margin-bottom: 8px;
+    padding: 8px;
+  }
+  .analysis-checks {
+    list-style: none;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(126px, 100%), 1fr));
+    gap: 4px 12px;
+    color: var(--primary-text-color);
+    margin: 0;
+    padding: 0;
+  }
+  .analysis-checks li {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
   }
   .rule-test-result:empty {
     display: none;

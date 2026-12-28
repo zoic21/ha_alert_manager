@@ -262,6 +262,8 @@ class _AnalysisMixin:
             raise ValueError("Recorder history unavailable") from err
         return {
             "history_days": days,
+            "confirmations": rule.analysis["confirmations"],
+            "evaluation_interval": rule.evaluation_interval,
             "results": [
                 {
                     "entity_id": entity,

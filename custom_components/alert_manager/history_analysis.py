@@ -530,6 +530,9 @@ def analyze(
                     "value": value,
                     "band": band,
                 }
+                if confirm > 1:
+                    # Preserve only the checks that opened this episode, oldest first.
+                    event["confirmation_values"] = values[first : i + 1]
                 if slot:
                     event.update(
                         window_start=start, window_end=end, reference_count=count
