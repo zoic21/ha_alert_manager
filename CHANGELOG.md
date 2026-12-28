@@ -5,6 +5,39 @@ Development, beta and release-candidate entries summarize user-facing changes. I
 implementation details, cosmetic adjustments, temporary experiments and changes reverted
 before a stable release are intentionally omitted.
 
+## 2.19.0-dev.4 — December 28, 2026
+
+### English
+
+Development prerelease.
+
+- **Compare simulated alerts on desktop and mobile.** Sort the compact list
+  by date, active time or measurement at activation.
+- **See which checks triggered the alert.** For period and anomaly rules
+  that require consecutive matches, expand an alert to see the time and
+  reading of each check. Active time starts when the last required check
+  confirms the alert.
+
+If you are upgrading from 2.18, review the consecutive intervals in your
+period rules. Save a copy of any custom sensitivity settings before updating.
+Since 2.19.0-dev.2, loading a rule replaces custom sensitivity with Normal.
+
+### Français
+
+Préversion de développement.
+
+- **Comparez les alertes simulées sur ordinateur et mobile.** Triez la liste
+  compacte par date, durée active ou mesure au déclenchement.
+- **Vérifiez les répétitions.** Pour les règles « Sur une période » et
+  « Anomalie » qui exigent plusieurs contrôles consécutifs, dépliez une alerte
+  pour voir l’heure et la mesure de chaque contrôle. La durée active commence
+  quand le dernier contrôle requis confirme l’alerte.
+
+Si vous venez de la version 2.18, vérifiez les tranches consécutives de vos
+règles « Sur une période ». Conservez une copie de vos réglages de sensibilité
+personnalisée avant la mise à jour. Depuis la 2.19.0-dev.2, le chargement
+d’une règle remplace cette sensibilité par « Normale ».
+
 ## 2.19.0-dev.3 — December 28, 2026
 
 ### English
