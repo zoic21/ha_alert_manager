@@ -5169,6 +5169,14 @@ function renderAnalysisCoverage(item, tr, num) {
   </ha-expansion-panel>`;
 }
 
+// Keep the two bounds readable even when the reading is far outside the interval.
+function renderRangeTrack(value, low, high, start = 15, end = 85) {
+  if (![value, low, high].every(Number.isFinite) || high <= low) return "";
+  const position = Math.max(0, Math.min(100, start + (end - start) * ((value - low) / (high - low))));
+  if (!Number.isFinite(position)) return "";
+  return `<div class="analysis-track" aria-hidden="true"><span style="--analysis-position: ${position}%"></span></div>`;
+}
+
 function renderLatestMeasurement(item, tr, fmt) {
   const { value, band } = item;
   const measure = band && item.unit && value != null ? `${fmt(value, false)} <span>${esc(item.unit)}</span>` : fmt(value);
@@ -5187,11 +5195,10 @@ function renderLatestMeasurement(item, tr, fmt) {
   </div>`;
   // A constant reference has a single expected value, not a plottable interval.
   if (high === low) return `${line}<small>${tr("median")} · ${fmt(median)}</small>`;
-  const position = Math.max(0, Math.min(100, 15 + 70 * ((value - low) / (high - low))));
   const tick = (label, v) => `<div><strong>${fmt(v, false)}</strong><small>${tr(label)}</small></div>`;
   return `${line}
     <div class="analysis-scale">
-      <div class="analysis-track" aria-hidden="true"><span style="--analysis-position: ${position}%"></span></div>
+      ${renderRangeTrack(value, low, high)}
       <div class="analysis-ticks">${tick("lower_bound", low)}${tick("median", median)}${tick("upper_bound", high)}</div>
     </div>`;
 }
@@ -5459,7 +5466,7 @@ function standardPreview(rule, unit, tr, duration, format) {
   return [condition, hold, details.length ? [details.join(" · ")] : []];
 }
 
-function renderRulePreview(rule, t, unit = "", language, stateLabel) {
+function renderRulePreview(rule, t, unit = "", language, stateLabel, { compact = false } = {}) {
   const format = (value) => Number.isFinite(Number(value))
     ? Number(value).toLocaleString(language || undefined, { maximumSignificantDigits: 16 }) : value;
   const tr = (key, vars) => t(`rules.preview.${key}`, vars);
@@ -5467,11 +5474,232 @@ function renderRulePreview(rule, t, unit = "", language, stateLabel) {
   const [condition, timing, details] = isAnalysisSource(rule.source)
     ? historyPreview(rule, unit, tr, duration, format, stateLabel) : standardPreview(rule, unit, tr, duration, format);
   if (!condition) return esc(tr("incomplete"));
-  const lines = details.map((detail) => {
+  const lines = compact ? "" : details.map((detail) => {
     const content = typeof detail === "string" ? esc(detail) : `<strong>${esc(detail.emphasis)}</strong>`;
     return `<small>${content}</small>`;
   }).join("");
   return `<div>${esc(condition)}${timing ? ` <strong>${esc(timing)}</strong>` : ""}.</div>${lines}`;
+}
+
+// Source: frontend-src/components/rule-test.js
+function ruleTestValue(value, unit = null) {
+  if (value === null || value === undefined) return null;
+  const rendered = typeof value === "object" ? JSON.stringify(value) : String(value);
+  return unit ? `${rendered} ${unit}` : rendered;
+}
+
+function ruleTestBoolean(value, t) {
+  if (value === null || value === undefined) return null;
+  return t(value ? "rules.test.true" : "rules.test.false");
+}
+
+function ruleTestDetail(label, value) {
+  if (value === null || value === undefined || value === "") return "";
+  return `<div class="alert-details-item"><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>`;
+}
+
+function ruleTestReason(result, t) {
+  if (!result.reason) return "";
+  const detail = result.error_detail ? ` (${result.error_detail})` : "";
+  return `${t(`rules.test.reasons.${result.reason}`)}${detail}`;
+}
+
+function renderSequenceDiagnostics(progress, t, formatDuration) {
+  return ruleTestDetail(t("rules.sequence_progress"), t("rules.sequence_position", { step: progress.step, total: progress.total }))
+    + ruleTestDetail(t("rules.sequence_status"), t(`rules.sequence_status_${progress.reason}`))
+    + ruleTestDetail(t("rules.test.comparison_result"), ruleTestBoolean(progress.matching, t))
+    + ruleTestDetail(t("rules.sequence_elapsed"), formatDuration(progress.elapsed))
+    + ruleTestDetail(t("rules.sequence_remaining"), progress.remaining === null ? null : formatDuration(progress.remaining))
+    + (progress.completed ?? []).map((step) => ruleTestDetail(t("rules.sequence_completed", { step: step.step }), formatDuration(step.seconds))).join("");
+}
+
+// The backend evaluates the draft. A match does not imply that a hold has elapsed.
+function ruleTestStatus(item) {
+  if (item.status === "error") return "error";
+  if (item.reason === "state_unavailable" || item.reason === "state_unknown") return "unavailable";
+  if (item.sequence) return "sequence";
+  if (item.reason === "transition_required") return "transition";
+  if (item.reason === "baseline_unavailable") return "baseline";
+  if (item.status !== "match") return item.status;
+  if (item.duration_reached === false) return "waiting";
+  if (item.duration_reached === null && item.duration > 0) return "unknown_duration";
+  return "match";
+}
+
+function renderTestSection(icon, label, content, summary = "", expanded = false) {
+  return `<ha-expansion-panel class="test-section"${expanded ? " expanded" : ""}>
+    <div slot="header" class="test-heading">
+      <ha-icon icon="mdi:${icon}" aria-hidden="true"></ha-icon>
+      <span>${esc(label)}</span>${summary ? `<small>${esc(summary)}</small>` : ""}
+    </div>
+    ${content}
+  </ha-expansion-panel>`;
+}
+
+function renderTestNotifications(item, t) {
+  const keys = ["notification_profiles", "notification_reminder_profiles", "notification_resolved_profiles"];
+  const names = (key) => (item[key] ?? []).map((profile) => profile.name).join(", ");
+  const rows = keys.map((key) => ruleTestDetail(t(`rules.test.${key}`), names(key))).join("");
+  if (!rows) return "";
+  return renderTestSection("bell-outline", t("rules.test.notifications"),
+    `<dl class="alert-details-list">${rows}</dl>`, names("notification_profiles"));
+}
+
+function renderTestDiagnostics(item, unit, { t, formatDuration }) {
+  const detail = (key, value) => ruleTestDetail(t(`rules.test.${key}`), value);
+  const expected = Array.isArray(item.comparison_value)
+    ? item.comparison_value.join(" / ") : item.comparison_value;
+  const rows = [
+    detail("entity", item.entity_id),
+    detail("source", item.source && t(`rules.source_${item.source}`)),
+    detail("attribute", item.attribute),
+    detail("current_state", ruleTestValue(item.state, item.unit)),
+    VARIATION_RULE_SOURCES.has(item.source) ? "" : detail("extracted_value", ruleTestValue(item.raw_value ?? item.value, unit)),
+    detail("condition", item.operator && [t(`operators.${item.operator}`), expected].join(" ").trim()),
+    detail("comparison_result", ruleTestBoolean(item.comparison_result, t)),
+    detail("jinja_result", ruleTestBoolean(item.jinja_result, t)),
+    detail("baseline", ruleTestValue(item.baseline, unit)),
+    detail("current_value", ruleTestValue(item.current_value, unit)),
+    detail("variation", ruleTestValue(item.variation, unit)),
+    detail("unchanged", item.unchanged_seconds == null ? null : formatDuration(item.unchanged_seconds)),
+    detail("duration_reached", ruleTestBoolean(item.duration_reached, t)),
+    detail("final_result", ruleTestBoolean(item.final_result, t)),
+    detail("delay", formatDuration(item.duration)),
+    item.sequence ? renderSequenceDiagnostics(item.sequence, t, formatDuration) : "",
+  ];
+  return renderTestSection("code-tags", t("rules.test.details"), `<dl class="alert-details-list">${rows.join("")}</dl>`);
+}
+
+function renderTestRange(item, value, number) {
+  if (!RANGE_RULE_OPERATORS.has(item.operator) || !Array.isArray(item.comparison_value)
+      || item.comparison_result == null || value == null || typeof value === "object" || value === "") return "";
+  const [low, high] = item.comparison_value.map(Number);
+  // Fit outliers on the scale without crowding the two labels on a phone.
+  const current = Number(value);
+  const extent = Math.max(high, current) - Math.min(low, current);
+  const width = Math.max(26, 70 * (high - low) / extent);
+  const start = current < low ? 85 - width : 15;
+  const end = start + width;
+  const track = renderRangeTrack(current, low, high, start, end);
+  if (!track) return "";
+  return `<div class="test-range ${item.operator === "outside" ? "outside" : "between"}" aria-hidden="true"
+    style="--start: ${start}%; --end: ${end}%">
+    ${track}
+    <div class="analysis-ticks"><small>${esc(number.format(low))}</small><small>${esc(number.format(high))}</small></div>
+  </div>`;
+}
+
+function renderTestComparison(item, { t, formatDuration, rule, language, sequenceStepSummary }, unit, format) {
+  const lines = [];
+  if (item.sequence) {
+    const { step, total, reason, remaining } = item.sequence;
+    const position = reason === "disabled" ? "" : t("rules.sequence_position", { step, total });
+    lines.push(`<strong>${esc([position, t(`rules.sequence_status_${reason}`)].filter(Boolean).join(" · "))}</strong>`);
+    const current = rule?.steps?.[step - 1];
+    if (current && item.operator && reason !== "disabled" && reason !== "completed") {
+      lines.push(`<div>${esc(sequenceStepSummary(current, t, unit))}</div>`);
+    }
+    if (remaining != null) {
+      lines.push(`<small>${esc(t("rules.sequence_remaining"))} ${esc(formatDuration(remaining))}</small>`);
+    }
+  }
+  if (item.unchanged_seconds != null) {
+    lines.push(`<strong>${esc(t("rules.test.unchanged_elapsed", { duration: formatDuration(item.unchanged_seconds) }))}</strong>`);
+  }
+  if (VARIATION_RULE_SOURCES.has(item.source) && item.current_value != null) {
+    const measure = (key, value) => `<div><small>${esc(t(`rules.test.${key}`))}</small>${esc(ruleTestValue(format(value), unit))}</div>`;
+    lines.push(`<div class="test-variation">
+      ${item.baseline == null ? "" : `${measure("baseline", item.baseline)}<ha-icon icon="mdi:arrow-right" aria-hidden="true"></ha-icon>`}
+      ${measure("current_value", item.current_value)}
+    </div>`);
+  }
+  if (item.source !== "jinja" && item.jinja_result != null && item.status === "no_match") {
+    const check = (key, ok) => `<div class="test-check">
+      <ha-icon icon="mdi:${ok ? "check-circle-outline" : "minus-circle-outline"}" aria-hidden="true"></ha-icon>
+      ${esc(t(`rules.test.${key}_${ok ? "met" : "unmet"}`))}
+    </div>`;
+    if (item.comparison_result != null) lines.push(check("comparison", item.comparison_result));
+    lines.push(check("extra", item.jinja_result));
+  }
+  if (item.reason) lines.push(`<div class="test-reason">${esc(ruleTestReason(item, t))}</div>`);
+  // A single sequence step cannot trigger the whole rule.
+  if (item.source && item.source !== "value_sequence") {
+    const tested = {
+      ...rule, source: item.source, attribute: item.attribute,
+      operator: item.operator, value: item.comparison_value, duration: item.duration,
+    };
+    const preview = renderRulePreview(tested, t, unit, language, undefined, { compact: true });
+    lines.push(`<div class="test-trigger">
+      <ha-icon icon="mdi:${item.duration ? "timer-outline" : "bell-outline"}" aria-hidden="true"></ha-icon>
+      <div>${preview}</div>
+    </div>`);
+  }
+  return lines.join("");
+}
+
+function renderTestEntity(item, context, multiple, number) {
+  const { t } = context;
+  const status = ruleTestStatus(item);
+  const variation = VARIATION_RULE_SOURCES.has(item.source);
+  const numeric = (value) => typeof value === "number" || (typeof value === "string" && value.trim() && Number.isFinite(Number(value)));
+  const format = (value) => numeric(value) && !TEXT_RULE_OPERATORS.has(item.operator)
+    ? number.format(Number(value)) : ruleTestValue(value);
+  // The entity's unit belongs to its state, not to an arbitrary attribute or a Jinja result.
+  const unit = item.attribute || item.source === "jinja" ? "" : item.unit;
+  const value = variation ? item.variation : item.source === "jinja" ? ruleTestBoolean(item.jinja_result, t)
+    : item.raw_value ?? item.value ?? (TRANSITION_RULE_SOURCES.has(item.source) && !item.attribute ? item.state : null);
+  const label = item.name || item.entity_id;
+  const source = variation ? t("rules.test.variation") : item.attribute ? t("conditions.sources.attribute", { attribute: item.attribute })
+    : item.source && t(`rules.source_${item.source}`);
+  const display = Array.isArray(value) ? value.map(format).join(" · ") : format(value);
+  const reading = display == null || display === "" ? "" : `<strong class="analysis-value${String(display).length > 12 ? " test-text" : ""}">
+    ${variation && value > 0 ? "+" : ""}${esc(display)}${unit ? ` <span>${esc(unit)}</span>` : ""}
+  </strong>`;
+  const header = multiple ? "" : `<div class="test-heading">
+    <div><strong>${esc(label)}</strong><small>${esc(source)}</small></div>${reading}
+  </div>`;
+  const content = `<div class="test-body">
+    <div class="analysis-reading">
+      ${header}
+      ${renderTestRange(item, value, number)}
+      ${renderTestComparison(item, context, unit, format)}
+    </div>
+    ${renderTestNotifications(item, t)}
+    ${item.message ? renderTestSection("message-text-outline", t("rules.test.generated_message"),
+      `<div class="test-message">${esc(item.message)}</div>`, "", true) : ""}
+    ${item.message_error ? `<ha-alert alert-type="error">${esc(t("rules.test.message_error", { error: item.message_error }))}</ha-alert>` : ""}
+    ${renderTestDiagnostics(item, unit, context)}
+  </div>`;
+  if (!multiple) return content;
+  const icon = status === "match" ? "check-circle" : status === "no_match" ? "minus-circle-outline"
+    : status === "error" || status === "unavailable" ? "alert-outline" : "clock-outline";
+  return `<ha-expansion-panel outlined class="test-entity">
+    <div slot="header" class="test-heading">
+      <ha-icon icon="mdi:${icon}" aria-hidden="true"></ha-icon>
+      <div><strong>${esc(label)}</strong><small>${esc(t(`rules.test.status_${status}`))}</small></div>
+      ${reading}
+    </div>
+    ${content}
+  </ha-expansion-panel>`;
+}
+
+function renderInstantRuleTest(result, context) {
+  const { t, language } = context;
+  const items = result.results ?? [];
+  if (!items.length) return `<ha-alert alert-type="warning" role="status">${esc(t("rules.test.title_error"))}</ha-alert>`;
+  const multiple = items.length > 1;
+  const number = new Intl.NumberFormat(language || undefined, { maximumSignificantDigits: 16 });
+  const status = multiple ? "summary" : ruleTestStatus(items[0]);
+  const matched = items.filter((item) => ruleTestStatus(item) === "match").length;
+  const summary = multiple ? t(matched ? "rules.test.summary_matches" : "rules.test.summary", { total: items.length, matched })
+    : t(status === "no_match" ? "rules.test.conclusion_no_match" : `rules.test.status_${status}`);
+  const icon = status === "unavailable" || status === "error" ? "alert-outline" : "flask-outline";
+  return `<div class="test-summary" role="status">
+    <ha-icon icon="mdi:${icon}" aria-hidden="true"></ha-icon>
+    <div><strong>${esc(summary)}</strong><small>${esc(t("rules.test.dry_run"))}</small></div>
+  </div>
+  ${result.enabled === false ? `<small class="test-disabled">${esc(t("rules.test.disabled_notice"))}</small>` : ""}
+  <div class="rule-test-entities">${items.map((item) => renderTestEntity(item, context, multiple, number)).join("")}</div>`;
 }
 
 // Source: frontend-src/components/rule-editor.js
@@ -5762,118 +5990,14 @@ function clearRuleEditorError() {
     this.shadowRoot?.querySelector?.(".rule-editor-error")?.remove?.();
 }
 
-function ruleTestValue(value, unit = null) {
-    if (value === null || value === undefined) return null;
-    const rendered = typeof value === "object" ? JSON.stringify(value) : String(value);
-    return unit ? `${rendered} ${unit}` : rendered;
-}
-
-function ruleTestBoolean(value, t) {
-    if (value === null || value === undefined) return null;
-    return t(value ? "rules.test.true" : "rules.test.false");
-}
-
-function ruleTestDetail(label, value) {
-    if (value === null || value === undefined || value === "") return "";
-    return `<div class="alert-details-item"><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>`;
-}
-
-function ruleTestReason(result, t) {
-    if (!result.reason) return "";
-    const detail = result.error_detail ? ` (${result.error_detail})` : "";
-    return `${t(`rules.test.reasons.${result.reason}`)}${detail}`;
-}
-
-function ruleTestCondition(result, t) {
-    if (!result.operator) return null;
-    const expected = ruleTestValue(result.comparison_value);
-    return expected === null
-      ? t(`operators.${result.operator}`)
-      : `${t(`operators.${result.operator}`)} ${expected}`;
-}
-
-function ruleTestConclusion(result, t, formatDuration) {
-    if (result.status === "error") return t("rules.test.conclusion_error");
-    if (result.status === "indeterminate") {
-      return t("rules.test.conclusion_indeterminate");
-    }
-    if (result.status === "no_match") return t("rules.test.conclusion_no_match");
-    return Number(result.duration) === 0
-      ? t("rules.test.conclusion_immediate")
-      : t("rules.test.conclusion_pending", {
-        duration: formatDuration(result.duration),
-      });
-}
-
 function renderRuleTestResult(result, context) {
     if (!result) return "";
-    const { t, formatDuration } = context;
+    const { t } = context;
     if (result.request_error) {
       return `<ha-alert class="rule-test-summary" alert-type="error" role="alert"><strong>${esc(t("rules.test.title_error"))}</strong><div>${esc(result.request_error)}</div></ha-alert>`;
     }
     if (result.history_days) return renderAnalysisResult(result, context);
-    const alertType = result.error_count === result.total
-      ? "error"
-      : result.indeterminate_count > 0 || result.error_count > 0
-      ? "warning"
-      : result.matched_count > 0 ? "success" : "info";
-    const summary = t("rules.test.summary", {
-      matched: result.matched_count,
-      total: result.total,
-    });
-    const items = (result.results ?? []).map((item) => {
-      const variation = VARIATION_RULE_SOURCES.has(item.source);
-      const statusIcon = item.status === "match"
-        ? "mdi:check-circle"
-        : item.status === "no_match"
-        ? "mdi:close-circle-outline"
-        : item.status === "indeterminate"
-        ? "mdi:help-circle-outline"
-        : "mdi:alert-circle";
-      const statusLabel = t(`rules.test.status_${item.status}`);
-      const reason = ruleTestReason(item, t);
-      const unchanged = item.unchanged_seconds === null
-        || item.unchanged_seconds === undefined
-        ? null
-        : t("rules.test.unchanged_elapsed", {
-          duration: formatDuration(item.unchanged_seconds),
-        });
-      const messageError = item.message_error
-        ? t("rules.test.message_error", { error: item.message_error })
-        : null;
-      return `<ha-expansion-panel outlined class="rule-test-entity">
-        <div slot="header" class="rule-test-entity-header"><ha-icon icon="${statusIcon}"></ha-icon><code>${esc(item.entity_id)}</code><span>${esc(statusLabel)}</span></div>
-        <div class="rule-test-details">
-          <dl class="alert-details-list">
-          ${ruleTestDetail(t("rules.test.entity"), item.name)}
-          ${ruleTestDetail(t("rules.test.source"), t(`rules.source_${item.source}`))}
-          ${ruleTestDetail(t("rules.test.attribute"), item.attribute)}
-          ${ruleTestDetail(t("rules.test.current_state"), ruleTestValue(item.state, item.source === "value" && !item.attribute ? item.unit : null))}
-          ${variation ? "" : ruleTestDetail(t("rules.test.extracted_value"), ruleTestValue(item.raw_value ?? item.value, item.source !== "jinja" ? item.unit : null))}
-          ${ruleTestDetail(t("rules.test.condition"), ruleTestCondition(item, t))}
-          ${ruleTestDetail(t("rules.test.comparison_result"), ruleTestBoolean(item.comparison_result, t))}
-          ${ruleTestDetail(t("rules.test.jinja_result"), ruleTestBoolean(item.jinja_result, t))}
-          ${ruleTestDetail(t("rules.test.baseline"), ruleTestValue(item.baseline, item.unit))}
-          ${ruleTestDetail(t("rules.test.current_value"), ruleTestValue(item.current_value, item.unit))}
-          ${ruleTestDetail(t("rules.test.variation"), ruleTestValue(item.variation, item.unit))}
-          ${ruleTestDetail(t("rules.test.unchanged"), unchanged)}
-          ${ruleTestDetail(t("rules.test.duration_reached"), ruleTestBoolean(item.duration_reached, t))}
-          ${ruleTestDetail(t("rules.test.final_result"), ruleTestBoolean(item.final_result, t))}
-          ${ruleTestDetail(t("rules.test.delay"), formatDuration(item.duration))}
-          ${ruleTestDetail(t("rules.test.reason"), reason)}
-          ${item.sequence ? renderSequenceDiagnostics(item.sequence, t, formatDuration) : ""}
-          ${["notification_profiles", "notification_reminder_profiles", "notification_resolved_profiles"].map((key) => ruleTestDetail(
-            t(`rules.test.${key}`),
-            item[key]?.length ? item[key].map((profile) => profile.name).join(", ") : "-",
-          )).join("")}
-          </dl>
-          ${item.message ? `<ha-alert class="rule-test-message" alert-type="info"><strong>${esc(t("rules.test.generated_message"))}</strong><div>${esc(item.message)}</div></ha-alert>` : ""}
-          ${messageError ? `<ha-alert class="rule-test-message" alert-type="error">${esc(messageError)}</ha-alert>` : ""}
-          <p class="rule-test-conclusion">${esc(ruleTestConclusion(item, t, formatDuration))}</p>
-        </div>
-      </ha-expansion-panel>`;
-    }).join("");
-    return `<ha-alert class="rule-test-summary" alert-type="${alertType}" role="status">${esc(summary)}</ha-alert><div class="rule-test-entities">${items}</div>`;
+    return renderInstantRuleTest(result, { ...context, sequenceStepSummary });
 }
 
 function renderRuleTestResultPanel(result = this._ruleTestResult) {
@@ -6955,15 +7079,6 @@ function hydrateSequenceEditor() {
     this._configureSelect(`sequence-${index}-operator`, ruleComparisonOptions((key) => this._t(key)), step.operator, (value) => change("operator", value));
     this._configureSelect(`sequence-${index}-mode`, ["at_least", "less_than", "between"].map((value) => ({ value, label: this._t(`rules.sequence_${value}`) })), step.duration_mode ?? "at_least", (value) => change("duration_mode", value));
   });
-}
-
-function renderSequenceDiagnostics(progress, t, formatDuration) {
-  return ruleTestDetail(t("rules.sequence_progress"), t("rules.sequence_position", { step: progress.step, total: progress.total }))
-    + ruleTestDetail(t("rules.sequence_status"), t(`rules.sequence_status_${progress.reason}`))
-    + ruleTestDetail(t("rules.test.comparison_result"), ruleTestBoolean(progress.matching, t))
-    + ruleTestDetail(t("rules.sequence_elapsed"), formatDuration(progress.elapsed))
-    + ruleTestDetail(t("rules.sequence_remaining"), progress.remaining === null ? null : formatDuration(progress.remaining))
-    + (progress.completed ?? []).map((step) => ruleTestDetail(t("rules.sequence_completed", { step: step.step }), formatDuration(step.seconds))).join("");
 }
 
 function ruleComparisonOptions(t) {
@@ -12269,7 +12384,7 @@ const ruleEditorStyles = `
     padding-block: 8px;
     min-width: 0;
   }
-  .rule-test-result:has(.analysis-summary) {
+  .rule-test-result:has(.analysis-summary, .test-summary) {
     container-type: inline-size;
     --reading-color: color-mix(in srgb, var(--primary-color) 75%, var(--primary-text-color));
     color: var(--primary-text-color);
@@ -12501,7 +12616,7 @@ const ruleEditorStyles = `
   .rule-test-summary {
     display: block;
   }
-  .rule-test-summary strong, .rule-test-message strong {
+  .rule-test-summary strong {
     display: block;
     margin-bottom: 4px;
   }
@@ -12526,15 +12641,101 @@ const ruleEditorStyles = `
     white-space: normal;
     overflow-wrap: anywhere;
   }
-  .rule-test-details {
-    padding: 4px 0 12px;
+  .test-summary, .test-heading, .test-trigger, .test-check, .test-variation {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    gap: 10px;
+    line-height: 1.4;
   }
-  .rule-test-message {
-    margin: 4px 16px 0;
+  .test-summary > ha-icon, .test-entity > .test-heading > ha-icon {
+    flex: none;
+    padding: 10px;
+    border-radius: 50%;
+    background: color-mix(in srgb, var(--primary-color) 10%, var(--card-background-color));
+    color: var(--reading-color);
+    --mdc-icon-size: 20px;
   }
-  .rule-test-conclusion {
-    margin: 4px 16px 0;
+  .test-summary strong, .test-heading strong {
+    font-weight: var(--ha-font-weight-medium, 500);
   }
+  .test-summary strong { font-size: var(--ha-font-size-l, 16px); }
+  .test-summary small, .test-disabled, .test-body small, .test-heading small {
+    display: block;
+    margin: 2px 0 0;
+    font-size: var(--ha-font-size-s, 13px);
+    font-weight: var(--ha-font-weight-normal, 400);
+    color: var(--secondary-text-color);
+    line-height: 1.4;
+  }
+  .test-disabled { margin-top: 8px; }
+  .test-heading > div, .test-heading > span { flex: 1; min-width: 0; }
+  .test-heading > .analysis-value { max-width: 48%; text-align: end; }
+  .test-heading > .test-text { font-size: var(--ha-font-size-m, 14px); }
+  .test-heading > small { max-width: 55%; text-align: end; }
+  .test-range {
+    --band: color-mix(in srgb, var(--primary-color) 55%, var(--card-background-color));
+    --middle: var(--band);
+    --sides: var(--divider-color);
+  }
+  .test-range.outside { --middle: var(--divider-color); --sides: var(--band); }
+  .test-range .analysis-track {
+    background: linear-gradient(to right, var(--sides) var(--start),
+      var(--middle) var(--start) var(--end), var(--sides) var(--end));
+  }
+  .test-range .analysis-ticks { grid-template-columns: 1fr; }
+  .test-range .analysis-ticks small {
+    grid-area: 1 / 1;
+    width: 26%;
+    margin-left: calc(var(--start) - 13%);
+  }
+  .test-range .analysis-ticks small:last-child { margin-left: calc(var(--end) - 13%); }
+  .test-trigger, .test-check, .test-reason {
+    font-size: var(--ha-font-size-m, 14px);
+  }
+  .test-trigger { align-items: flex-start; }
+  .test-trigger:not(:first-child) {
+    border-top: 1px solid var(--divider-color);
+    padding-top: 10px;
+    margin-top: 2px;
+  }
+  :is(.test-trigger, .test-section, .test-check, .test-variation) ha-icon {
+    --mdc-icon-size: 18px;
+    flex: none;
+    color: var(--secondary-text-color);
+  }
+  .test-check ha-icon[icon="mdi:check-circle-outline"],
+  .test-heading ha-icon[icon="mdi:check-circle"] {
+    color: color-mix(in srgb, var(--success-color) 74%, var(--primary-text-color));
+  }
+  :is(.test-summary, .test-heading) ha-icon[icon="mdi:alert-outline"] {
+    color: color-mix(in srgb, var(--warning-color) 65%, var(--primary-text-color));
+    background: color-mix(in srgb, var(--warning-color) 12%, var(--card-background-color));
+  }
+  .test-variation > div, .test-message {
+    background: color-mix(in srgb, var(--secondary-text-color) 7%, var(--card-background-color));
+    border-radius: var(--ha-border-radius-m, 10px);
+    padding: 10px 12px;
+  }
+  .test-variation > div { flex: 1; min-width: 0; }
+  .test-variation small { margin: 0 0 3px; }
+  .test-message { margin: 0 0 10px 28px; white-space: pre-wrap; line-height: 1.5; }
+  .test-entity, .test-section {
+    --expansion-panel-content-padding: 0;
+    --expansion-panel-summary-padding: 0 12px;
+    min-width: 0;
+  }
+  .test-entity > .test-heading { padding-block: 9px; }
+  .test-entity > .test-heading > ha-icon { padding: 6px; }
+  .test-entity .test-body { margin-inline: 12px; }
+  .test-entity .analysis-value { font-size: var(--ha-font-size-m, 14px); }
+  .test-body .analysis-reading { margin-bottom: 6px; min-width: 0; }
+  .test-entity .analysis-reading { border: 0; padding: 4px 0 0; }
+  .test-section { --expansion-panel-summary-padding: 0; }
+  .test-section::part(summary), .test-entity::part(summary) { background: transparent; }
+  .test-section + .test-section { border-top: 1px solid var(--divider-color); }
+  .test-section > .test-heading { min-height: 44px; padding-block: 3px; }
+  .test-section .alert-details-item { padding-inline: 0; }
   .action-spacer {
     flex: 1;
   }
@@ -12630,6 +12831,17 @@ const responsiveStyles = `
     .analysis-measure { grid-template-columns: minmax(282px, 1fr) minmax(0, 1fr); }
   }
   @container (max-width: 495px) {
+    .test-summary, .test-heading, .test-variation { gap: 8px; }
+    .test-summary > ha-icon { padding: 8px; }
+    .test-summary strong { font-size: var(--ha-font-size-m, 14px); }
+    .test-message { margin-inline-start: 0; }
+    .test-variation > div { padding: 8px; }
+    .test-entity { --expansion-panel-summary-padding: 0 8px; }
+    .test-section .alert-details-item {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 2px;
+    }
+    .test-section .alert-details-item dd { text-align: start; }
     .analysis-summary > div, .analysis-coverage-heading > div {
       flex-direction: column;
       align-items: flex-start;
@@ -12945,7 +13157,7 @@ const responsiveStyles = `
 
   /* Small screens */
   @media (max-width: 700px) {
-    .rule-test-result:has(.analysis-summary) { padding: 12px; }
+    .rule-test-result:has(.analysis-summary, .test-summary) { padding: 12px; }
     main {
       padding: 12px;
     }

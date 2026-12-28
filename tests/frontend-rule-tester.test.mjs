@@ -175,8 +175,10 @@ test("test action sends the current unsaved draft and scrolls only the editor fo
   assert.equal(request.rule.condition_template, "{{ true }}");
   assert.equal(request.rule.message, "Draft {{ value }}");
   assert.deepEqual(scrollOptions, { top: 0, behavior: "smooth" });
-  assert.match(resultContainer.innerHTML, /<ha-alert/);
-  assert.match(resultContainer.innerHTML, /<ha-expansion-panel outlined/);
+  assert.match(resultContainer.innerHTML, /class="test-summary" role="status"/);
+  assert.match(resultContainer.innerHTML, /<ha-expansion-panel class="test-section">/);
+  assert.doesNotMatch(resultContainer.innerHTML, /class="test-entity"/);
+  assert.match(resultContainer.innerHTML, /18\.2/);
   assert.equal(panel._editingRule.value, "18.5");
 });
 
@@ -200,8 +202,13 @@ test("multi-entity results stay compact and use Home Assistant components", () =
     formatDuration(value) { return `${value}s`; },
   });
 
-  assert.equal((markup.match(/<ha-expansion-panel/g) ?? []).length, 3);
-  assert.match(markup, /<ha-alert class="rule-test-summary"/);
+  assert.equal((markup.match(/<ha-expansion-panel outlined class="test-entity">/g) ?? []).length, 3);
+  assert.equal((markup.match(/<ha-expansion-panel class="test-section">/g) ?? []).length, 3);
+  assert.match(markup, /class="test-summary" role="status"/);
+  assert.match(markup, /rules\.test\.summary_matches 3 2/);
+  assert.match(markup, /rules\.test\.disabled_notice/);
+  assert.match(markup, /mdi:minus-circle-outline/);
+  assert.doesNotMatch(markup, /mdi:close-circle/);
   assert.match(markup, /<ha-icon icon="mdi:check-circle"/);
   assert.match(markup, /<dl class="alert-details-list">/);
   assert.doesNotMatch(markup, /<ha-card/);
@@ -264,16 +271,20 @@ for (const language of ["en", "fr"]) {
     assert.ok(markup.includes(strings.notification_profiles));
     assert.ok(markup.includes(strings.notification_reminder_profiles));
     assert.ok(markup.includes(strings.notification_resolved_profiles));
-    assert.match(markup, />-<\/dd>/);
+    assert.doesNotMatch(markup, />-<\/dd>/);
+    assert.equal(markup.split(strings.notifications).length - 1, 1);
     assert.doesNotMatch(markup, /rules.test.notification_preview/);
     const summary = markup.slice(0, markup.indexOf('<div class="rule-test-entities">'));
-    assert.equal(summary, `<ha-alert class="rule-test-summary" alert-type="success" role="status">${strings.summary.replace("{matched}", "1").replace("{total}", "2")}</ha-alert>`);
+    assert.ok(summary.includes(strings.summary_matches.replace("{matched}", "1").replace("{total}", "2")));
+    assert.ok(summary.includes(strings.dry_run));
+    assert.ok(summary.includes(strings.disabled_notice));
     assert.match(markup, /Phone &lt;test&gt;, Tablet &amp; family/);
     assert.match(markup, /Reminder &lt;phone&gt;/);
     assert.match(markup, /Resolved &amp; done/);
     assert.doesNotMatch(markup, /Phone <test>/);
     assert.match(markup, /600s/);
-    assert.equal((markup.match(/<ha-expansion-panel/g) ?? []).length, 2);
+    assert.equal((markup.match(/<ha-expansion-panel outlined class="test-entity">/g) ?? []).length, 2);
+    assert.equal((markup.match(/<ha-expansion-panel class="test-section">/g) ?? []).length, 3);
   });
 }
 
@@ -297,6 +308,102 @@ function historyPanel(language, source, analysis = {}) {
     source, analysis, ...(source === "anomaly" ? { operator: undefined, value: undefined } : {}),
   }));
   return panel;
+}
+
+for (const language of ["fr", "en"]) {
+  const fr = language === "fr";
+  function instant(item, draft = {}) {
+    const panel = historyPanel(language, item.source);
+    Object.assign(panel._editingRule, draft);
+    const markup = panel._renderRuleTestResult({
+      total: 1, enabled: true,
+      results: [{ entity_id: "sensor.indoor", name: "Indoor <test>", duration: 300, ...item }],
+    });
+    assert.doesNotMatch(markup, /rules\.(test|source_|preview|sequence_)|conditions\.sources|undefined|NaN|Infinity|<test>/);
+    assert.ok(markup.includes(panel._t("rules.test.dry_run")));
+    assert.match(markup, /Indoor &lt;test&gt;/);
+    assert.match(markup, /<ha-expansion-panel class="test-section">[^]*mdi:code-tags/);
+    return markup;
+  }
+
+  test(`instant ranges place the reading and rule above the preview and collapsed diagnostics (${language})`, () => {
+    const air = {
+      source: "value", state: "100", raw_value: "100", operator: "between",
+      comparison_value: ["20", "39"], comparison_result: false, final_result: false,
+      status: "no_match", message: "IQA <test>", notification_profiles: [{ name: "Loïc" }],
+    };
+    const html = instant(air);
+    const visible = html.split("mdi:code-tags")[0];
+    assert.match(visible, fr ? /Aucune alerte ne se déclencherait/ : /No alert would be triggered/);
+    assert.match(visible, /test-range between[^]*--analysis-position: 100%/);
+    assert.match(visible, fr ? /entre 20 et 39.*5 min/ : /between 20 and 39.*5 min/);
+    assert.match(visible, /Loïc[^]*class="test-section" expanded>[^]*IQA &lt;test&gt;/);
+    assert.doesNotMatch(visible, /sensor\.indoor|mdi:close-circle|\[&quot;20|>-<\/dd>/);
+    assert.match(html, /mdi:code-tags[^]*sensor\.indoor[^]*20 \/ 39/);
+    assert.match(instant({ ...air, operator: "outside", raw_value: "0" }), /test-range outside[^]*--analysis-position: 15%/);
+    assert.doesNotMatch(instant({ ...air, comparison_value: [20, 20] }), /test-range/);
+    assert.doesNotMatch(instant({ ...air, raw_value: [10, 25] }), /test-range/);
+    const text = instant({ ...air, operator: "equals", raw_value: "001", comparison_value: ["001", "<test>"] });
+    assert.match(text, /001[^]*&lt;test&gt;/);
+    assert.doesNotMatch(text, /test-range/);
+  });
+
+  test(`variation shows signed change, reference and current value or why it cannot be computed (${language})`, () => {
+    const sample = {
+      source: "value_variation", operator: "above", comparison_value: 4, unit: "°C",
+      status: "match", baseline: 3, current_value: 9.5, variation: 6.5,
+      comparison_result: true, jinja_result: true, final_result: true,
+    };
+    const markup = instant(sample, { condition_template: "{{ true }}" });
+    assert.match(markup, fr ? /\+6,5 <span>°C/ : /\+6\.5 <span>°C/);
+    assert.match(markup, /test-variation[^]*3 °C[^]*mdi:arrow-right[^]*9[,.]5 °C/);
+    const missing = instant({ ...sample, baseline: null, variation: null, comparison_result: null,
+      status: "indeterminate", reason: "baseline_unavailable" }, { condition_template: "{{ true }}" });
+    assert.match(missing, fr ? /Référence manquante/ : /No reference value/);
+    assert.doesNotMatch(missing, /mdi:arrow-right|\+6|0 °C/);
+    const blocked = instant({ ...sample, attribute: "power", status: "no_match",
+      jinja_result: false, final_result: false }, { condition_template: "{{ false }}" });
+    assert.match(blocked, fr ? /Comparaison vérifiée[^]*Condition Jinja non remplie/ : /Comparison matched[^]*Jinja condition not met/);
+    assert.doesNotMatch(blocked, /°C/);
+  });
+
+  test(`Jinja, message failures and unavailable readings keep distinct verdicts (${language})`, () => {
+    const item = { source: "jinja", status: "match", raw_value: "off", jinja_result: true };
+    const template = { condition_template: "{{ true }}" };
+    const message = instant({ ...item, message_error: "<test>" }, template);
+    assert.match(message, fr ? /Condition remplie/ : /Condition met/);
+    assert.match(message, /ha-alert alert-type="error"[^]*&lt;test&gt;/);
+    assert.doesNotMatch(message, /class="test-message"/);
+    const error = instant({ ...item, status: "error", jinja_result: null, reason: "condition_template_error", error_detail: "<test>" }, template);
+    assert.match(error, /mdi:alert-outline[^]*test-reason[^]*&lt;test&gt;/);
+    for (const reason of ["state_unknown", "state_unavailable"]) {
+      const unavailable = instant({ source: "value", operator: "below", comparison_value: 18, reason, status: "no_match" });
+      assert.match(unavailable, fr ? /Donnée indisponible/ : /Reading unavailable/);
+      assert.doesNotMatch(unavailable, /Aucune alerte ne se déclencherait|No alert would be triggered/);
+    }
+  });
+
+  test(`unchanged, transition and sequence tests report only observed progress (${language})`, () => {
+    for (const source of ["unchanged", "value"]) {
+      const sample = { source, operator: source === "value" ? "unchanged" : null, status: "match", raw_value: "off" };
+      const waiting = instant({ ...sample, duration_reached: false, unchanged_seconds: 120 });
+      assert.match(waiting, fr ? /Durée non atteinte[^]*Aucun changement depuis 2 min/ : /Duration not reached[^]*No change for 2 min/);
+      const unknown = instant({ ...sample, duration_reached: null, unchanged_seconds: null });
+      assert.match(unknown, fr ? /Durée inconnue/ : /Duration unknown/);
+      assert.match(instant({ ...sample, duration_reached: true, unchanged_seconds: 301 }), fr ? /Condition remplie/ : /Condition met/);
+    }
+    const edge = instant({ source: "value_transition", status: "indeterminate", reason: "transition_required", state: "on" },
+      { from_value: "off", to_value: "on" });
+    assert.match(edge, fr ? /Transition à observer[^]*off[^]*on/ : /Waiting for a transition[^]*off[^]*on/);
+    const progress = instant({
+      source: "value_sequence", status: "indeterminate", reason: "sequence_required", duration: 0,
+      operator: "above", comparison_value: "30", raw_value: 42, unit: "W",
+      sequence: { step: 2, total: 3, elapsed: 60, remaining: 120, matching: true, reason: "holding", completed: [{ step: 1, seconds: 12 }] },
+    }, { steps: [{}, { operator: "above", value: 30, duration: 180 }, {}] });
+    assert.match(progress, fr ? /Étape 2 sur 3[^]*30 W[^]*3 min[^]*2 min/ : /Step 2 of 3[^]*30 W[^]*3 min[^]*2 min/);
+    assert.match(progress, /mdi:code-tags[^]*12 s/);
+    assert.doesNotMatch(progress, /class="test-trigger"/);
+  });
 }
 
 test("the editor distinguishes a condition baseline from the change over a window", () => {

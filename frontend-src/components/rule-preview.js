@@ -111,7 +111,7 @@ function standardPreview(rule, unit, tr, duration, format) {
   return [condition, hold, details.length ? [details.join(" · ")] : []];
 }
 
-export function renderRulePreview(rule, t, unit = "", language, stateLabel) {
+export function renderRulePreview(rule, t, unit = "", language, stateLabel, { compact = false } = {}) {
   const format = (value) => Number.isFinite(Number(value))
     ? Number(value).toLocaleString(language || undefined, { maximumSignificantDigits: 16 }) : value;
   const tr = (key, vars) => t(`rules.preview.${key}`, vars);
@@ -119,7 +119,7 @@ export function renderRulePreview(rule, t, unit = "", language, stateLabel) {
   const [condition, timing, details] = isAnalysisSource(rule.source)
     ? historyPreview(rule, unit, tr, duration, format, stateLabel) : standardPreview(rule, unit, tr, duration, format);
   if (!condition) return esc(tr("incomplete"));
-  const lines = details.map((detail) => {
+  const lines = compact ? "" : details.map((detail) => {
     const content = typeof detail === "string" ? esc(detail) : `<strong>${esc(detail.emphasis)}</strong>`;
     return `<small>${content}</small>`;
   }).join("");

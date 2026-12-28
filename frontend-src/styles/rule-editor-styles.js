@@ -392,7 +392,7 @@ export const ruleEditorStyles = `
     padding-block: 8px;
     min-width: 0;
   }
-  .rule-test-result:has(.analysis-summary) {
+  .rule-test-result:has(.analysis-summary, .test-summary) {
     container-type: inline-size;
     --reading-color: color-mix(in srgb, var(--primary-color) 75%, var(--primary-text-color));
     color: var(--primary-text-color);
@@ -624,7 +624,7 @@ export const ruleEditorStyles = `
   .rule-test-summary {
     display: block;
   }
-  .rule-test-summary strong, .rule-test-message strong {
+  .rule-test-summary strong {
     display: block;
     margin-bottom: 4px;
   }
@@ -649,15 +649,101 @@ export const ruleEditorStyles = `
     white-space: normal;
     overflow-wrap: anywhere;
   }
-  .rule-test-details {
-    padding: 4px 0 12px;
+  .test-summary, .test-heading, .test-trigger, .test-check, .test-variation {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    gap: 10px;
+    line-height: 1.4;
   }
-  .rule-test-message {
-    margin: 4px 16px 0;
+  .test-summary > ha-icon, .test-entity > .test-heading > ha-icon {
+    flex: none;
+    padding: 10px;
+    border-radius: 50%;
+    background: color-mix(in srgb, var(--primary-color) 10%, var(--card-background-color));
+    color: var(--reading-color);
+    --mdc-icon-size: 20px;
   }
-  .rule-test-conclusion {
-    margin: 4px 16px 0;
+  .test-summary strong, .test-heading strong {
+    font-weight: var(--ha-font-weight-medium, 500);
   }
+  .test-summary strong { font-size: var(--ha-font-size-l, 16px); }
+  .test-summary small, .test-disabled, .test-body small, .test-heading small {
+    display: block;
+    margin: 2px 0 0;
+    font-size: var(--ha-font-size-s, 13px);
+    font-weight: var(--ha-font-weight-normal, 400);
+    color: var(--secondary-text-color);
+    line-height: 1.4;
+  }
+  .test-disabled { margin-top: 8px; }
+  .test-heading > div, .test-heading > span { flex: 1; min-width: 0; }
+  .test-heading > .analysis-value { max-width: 48%; text-align: end; }
+  .test-heading > .test-text { font-size: var(--ha-font-size-m, 14px); }
+  .test-heading > small { max-width: 55%; text-align: end; }
+  .test-range {
+    --band: color-mix(in srgb, var(--primary-color) 55%, var(--card-background-color));
+    --middle: var(--band);
+    --sides: var(--divider-color);
+  }
+  .test-range.outside { --middle: var(--divider-color); --sides: var(--band); }
+  .test-range .analysis-track {
+    background: linear-gradient(to right, var(--sides) var(--start),
+      var(--middle) var(--start) var(--end), var(--sides) var(--end));
+  }
+  .test-range .analysis-ticks { grid-template-columns: 1fr; }
+  .test-range .analysis-ticks small {
+    grid-area: 1 / 1;
+    width: 26%;
+    margin-left: calc(var(--start) - 13%);
+  }
+  .test-range .analysis-ticks small:last-child { margin-left: calc(var(--end) - 13%); }
+  .test-trigger, .test-check, .test-reason {
+    font-size: var(--ha-font-size-m, 14px);
+  }
+  .test-trigger { align-items: flex-start; }
+  .test-trigger:not(:first-child) {
+    border-top: 1px solid var(--divider-color);
+    padding-top: 10px;
+    margin-top: 2px;
+  }
+  :is(.test-trigger, .test-section, .test-check, .test-variation) ha-icon {
+    --mdc-icon-size: 18px;
+    flex: none;
+    color: var(--secondary-text-color);
+  }
+  .test-check ha-icon[icon="mdi:check-circle-outline"],
+  .test-heading ha-icon[icon="mdi:check-circle"] {
+    color: color-mix(in srgb, var(--success-color) 74%, var(--primary-text-color));
+  }
+  :is(.test-summary, .test-heading) ha-icon[icon="mdi:alert-outline"] {
+    color: color-mix(in srgb, var(--warning-color) 65%, var(--primary-text-color));
+    background: color-mix(in srgb, var(--warning-color) 12%, var(--card-background-color));
+  }
+  .test-variation > div, .test-message {
+    background: color-mix(in srgb, var(--secondary-text-color) 7%, var(--card-background-color));
+    border-radius: var(--ha-border-radius-m, 10px);
+    padding: 10px 12px;
+  }
+  .test-variation > div { flex: 1; min-width: 0; }
+  .test-variation small { margin: 0 0 3px; }
+  .test-message { margin: 0 0 10px 28px; white-space: pre-wrap; line-height: 1.5; }
+  .test-entity, .test-section {
+    --expansion-panel-content-padding: 0;
+    --expansion-panel-summary-padding: 0 12px;
+    min-width: 0;
+  }
+  .test-entity > .test-heading { padding-block: 9px; }
+  .test-entity > .test-heading > ha-icon { padding: 6px; }
+  .test-entity .test-body { margin-inline: 12px; }
+  .test-entity .analysis-value { font-size: var(--ha-font-size-m, 14px); }
+  .test-body .analysis-reading { margin-bottom: 6px; min-width: 0; }
+  .test-entity .analysis-reading { border: 0; padding: 4px 0 0; }
+  .test-section { --expansion-panel-summary-padding: 0; }
+  .test-section::part(summary), .test-entity::part(summary) { background: transparent; }
+  .test-section + .test-section { border-top: 1px solid var(--divider-color); }
+  .test-section > .test-heading { min-height: 44px; padding-block: 3px; }
+  .test-section .alert-details-item { padding-inline: 0; }
   .action-spacer {
     flex: 1;
   }

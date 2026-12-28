@@ -3,6 +3,17 @@ export const responsiveStyles = `
     .analysis-measure { grid-template-columns: minmax(282px, 1fr) minmax(0, 1fr); }
   }
   @container (max-width: 495px) {
+    .test-summary, .test-heading, .test-variation { gap: 8px; }
+    .test-summary > ha-icon { padding: 8px; }
+    .test-summary strong { font-size: var(--ha-font-size-m, 14px); }
+    .test-message { margin-inline-start: 0; }
+    .test-variation > div { padding: 8px; }
+    .test-entity { --expansion-panel-summary-padding: 0 8px; }
+    .test-section .alert-details-item {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 2px;
+    }
+    .test-section .alert-details-item dd { text-align: start; }
     .analysis-summary > div, .analysis-coverage-heading > div {
       flex-direction: column;
       align-items: flex-start;
@@ -318,7 +329,7 @@ export const responsiveStyles = `
 
   /* Small screens */
   @media (max-width: 700px) {
-    .rule-test-result:has(.analysis-summary) { padding: 12px; }
+    .rule-test-result:has(.analysis-summary, .test-summary) { padding: 12px; }
     main {
       padding: 12px;
     }

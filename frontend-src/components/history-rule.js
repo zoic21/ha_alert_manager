@@ -293,6 +293,14 @@ function renderAnalysisCoverage(item, tr, num) {
   </ha-expansion-panel>`;
 }
 
+// Keep the two bounds readable even when the reading is far outside the interval.
+export function renderRangeTrack(value, low, high, start = 15, end = 85) {
+  if (![value, low, high].every(Number.isFinite) || high <= low) return "";
+  const position = Math.max(0, Math.min(100, start + (end - start) * ((value - low) / (high - low))));
+  if (!Number.isFinite(position)) return "";
+  return `<div class="analysis-track" aria-hidden="true"><span style="--analysis-position: ${position}%"></span></div>`;
+}
+
 function renderLatestMeasurement(item, tr, fmt) {
   const { value, band } = item;
   const measure = band && item.unit && value != null ? `${fmt(value, false)} <span>${esc(item.unit)}</span>` : fmt(value);
@@ -311,11 +319,10 @@ function renderLatestMeasurement(item, tr, fmt) {
   </div>`;
   // A constant reference has a single expected value, not a plottable interval.
   if (high === low) return `${line}<small>${tr("median")} · ${fmt(median)}</small>`;
-  const position = Math.max(0, Math.min(100, 15 + 70 * ((value - low) / (high - low))));
   const tick = (label, v) => `<div><strong>${fmt(v, false)}</strong><small>${tr(label)}</small></div>`;
   return `${line}
     <div class="analysis-scale">
-      <div class="analysis-track" aria-hidden="true"><span style="--analysis-position: ${position}%"></span></div>
+      ${renderRangeTrack(value, low, high)}
       <div class="analysis-ticks">${tick("lower_bound", low)}${tick("median", median)}${tick("upper_bound", high)}</div>
     </div>`;
 }

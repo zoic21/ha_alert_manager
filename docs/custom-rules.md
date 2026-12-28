@@ -20,7 +20,11 @@ For **Period analysis**, choose a threshold for each interval and the number of 
 
 Each selected entity is evaluated independently and has its own alert. A configuration supports up to **500 rules**, with **50 entities per rule**. Rules can be enabled, disabled, duplicated and edited without writing an automation.
 
-The **Test** button evaluates the unsaved draft against current values. For each entity it shows the value read, comparison and Jinja results, rendered message, errors and the profiles that would notify a new alert. This preview does not save the rule, change alerts or timers, or send notifications. A compatible baseline is needed to test a variation; a current value cannot prove that a transition happened.
+**Test** evaluates the unsaved draft against current values. On desktop and mobile, the result opens above the rule. For several entities, expand a row to see its result. The preview does not save the rule, change alerts or timers, or send notifications.
+
+- Check the reading against the rule. A gauge shows numeric ranges, and a change shows the reference and current values when available. A missing reference or an unavailable reading is identified separately.
+- A condition can be met before the trigger delay has elapsed. For inactivity, check the observed duration. Transitions require an actual change and sequences show the observed step.
+- If an additional Jinja condition prevents a match, the result shows which check failed. **Message preview** shows the text even when the rule would not trigger. Expand **Notifications** to check the selected profiles and **Technical details** for the entity ID, raw state and individual checks.
 
 Home Assistant labels can be attached to a rule. They help organize rules and participate in [notification selection](configuration.md#labels-and-exceptions), alongside entity and device labels. They do **not** dynamically select the entities monitored by the rule.
 

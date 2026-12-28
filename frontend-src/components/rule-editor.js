@@ -1,3 +1,4 @@
+import { renderInstantRuleTest } from "./rule-test.js";
 import { ruleInstabilitySummary } from "../utils/pack-settings.js";
 import { renderRulePreview } from "./rule-preview.js";
 import { alignDeltaThreshold, analysisSummary, analysisUnit, deltaDirection, historySettings, hydrateAnalysis, periodInLitres, periodMetrics, historyStateLabel, renderAnalysisFields, renderAnalysisResult, scaleVolume } from "./history-rule.js";
@@ -296,118 +297,14 @@ export function clearRuleEditorError() {
     this.shadowRoot?.querySelector?.(".rule-editor-error")?.remove?.();
 }
 
-function ruleTestValue(value, unit = null) {
-    if (value === null || value === undefined) return null;
-    const rendered = typeof value === "object" ? JSON.stringify(value) : String(value);
-    return unit ? `${rendered} ${unit}` : rendered;
-}
-
-function ruleTestBoolean(value, t) {
-    if (value === null || value === undefined) return null;
-    return t(value ? "rules.test.true" : "rules.test.false");
-}
-
-function ruleTestDetail(label, value) {
-    if (value === null || value === undefined || value === "") return "";
-    return `<div class="alert-details-item"><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>`;
-}
-
-function ruleTestReason(result, t) {
-    if (!result.reason) return "";
-    const detail = result.error_detail ? ` (${result.error_detail})` : "";
-    return `${t(`rules.test.reasons.${result.reason}`)}${detail}`;
-}
-
-function ruleTestCondition(result, t) {
-    if (!result.operator) return null;
-    const expected = ruleTestValue(result.comparison_value);
-    return expected === null
-      ? t(`operators.${result.operator}`)
-      : `${t(`operators.${result.operator}`)} ${expected}`;
-}
-
-function ruleTestConclusion(result, t, formatDuration) {
-    if (result.status === "error") return t("rules.test.conclusion_error");
-    if (result.status === "indeterminate") {
-      return t("rules.test.conclusion_indeterminate");
-    }
-    if (result.status === "no_match") return t("rules.test.conclusion_no_match");
-    return Number(result.duration) === 0
-      ? t("rules.test.conclusion_immediate")
-      : t("rules.test.conclusion_pending", {
-        duration: formatDuration(result.duration),
-      });
-}
-
 export function renderRuleTestResult(result, context) {
     if (!result) return "";
-    const { t, formatDuration } = context;
+    const { t } = context;
     if (result.request_error) {
       return `<ha-alert class="rule-test-summary" alert-type="error" role="alert"><strong>${esc(t("rules.test.title_error"))}</strong><div>${esc(result.request_error)}</div></ha-alert>`;
     }
     if (result.history_days) return renderAnalysisResult(result, context);
-    const alertType = result.error_count === result.total
-      ? "error"
-      : result.indeterminate_count > 0 || result.error_count > 0
-      ? "warning"
-      : result.matched_count > 0 ? "success" : "info";
-    const summary = t("rules.test.summary", {
-      matched: result.matched_count,
-      total: result.total,
-    });
-    const items = (result.results ?? []).map((item) => {
-      const variation = VARIATION_RULE_SOURCES.has(item.source);
-      const statusIcon = item.status === "match"
-        ? "mdi:check-circle"
-        : item.status === "no_match"
-        ? "mdi:close-circle-outline"
-        : item.status === "indeterminate"
-        ? "mdi:help-circle-outline"
-        : "mdi:alert-circle";
-      const statusLabel = t(`rules.test.status_${item.status}`);
-      const reason = ruleTestReason(item, t);
-      const unchanged = item.unchanged_seconds === null
-        || item.unchanged_seconds === undefined
-        ? null
-        : t("rules.test.unchanged_elapsed", {
-          duration: formatDuration(item.unchanged_seconds),
-        });
-      const messageError = item.message_error
-        ? t("rules.test.message_error", { error: item.message_error })
-        : null;
-      return `<ha-expansion-panel outlined class="rule-test-entity">
-        <div slot="header" class="rule-test-entity-header"><ha-icon icon="${statusIcon}"></ha-icon><code>${esc(item.entity_id)}</code><span>${esc(statusLabel)}</span></div>
-        <div class="rule-test-details">
-          <dl class="alert-details-list">
-          ${ruleTestDetail(t("rules.test.entity"), item.name)}
-          ${ruleTestDetail(t("rules.test.source"), t(`rules.source_${item.source}`))}
-          ${ruleTestDetail(t("rules.test.attribute"), item.attribute)}
-          ${ruleTestDetail(t("rules.test.current_state"), ruleTestValue(item.state, item.source === "value" && !item.attribute ? item.unit : null))}
-          ${variation ? "" : ruleTestDetail(t("rules.test.extracted_value"), ruleTestValue(item.raw_value ?? item.value, item.source !== "jinja" ? item.unit : null))}
-          ${ruleTestDetail(t("rules.test.condition"), ruleTestCondition(item, t))}
-          ${ruleTestDetail(t("rules.test.comparison_result"), ruleTestBoolean(item.comparison_result, t))}
-          ${ruleTestDetail(t("rules.test.jinja_result"), ruleTestBoolean(item.jinja_result, t))}
-          ${ruleTestDetail(t("rules.test.baseline"), ruleTestValue(item.baseline, item.unit))}
-          ${ruleTestDetail(t("rules.test.current_value"), ruleTestValue(item.current_value, item.unit))}
-          ${ruleTestDetail(t("rules.test.variation"), ruleTestValue(item.variation, item.unit))}
-          ${ruleTestDetail(t("rules.test.unchanged"), unchanged)}
-          ${ruleTestDetail(t("rules.test.duration_reached"), ruleTestBoolean(item.duration_reached, t))}
-          ${ruleTestDetail(t("rules.test.final_result"), ruleTestBoolean(item.final_result, t))}
-          ${ruleTestDetail(t("rules.test.delay"), formatDuration(item.duration))}
-          ${ruleTestDetail(t("rules.test.reason"), reason)}
-          ${item.sequence ? renderSequenceDiagnostics(item.sequence, t, formatDuration) : ""}
-          ${["notification_profiles", "notification_reminder_profiles", "notification_resolved_profiles"].map((key) => ruleTestDetail(
-            t(`rules.test.${key}`),
-            item[key]?.length ? item[key].map((profile) => profile.name).join(", ") : "-",
-          )).join("")}
-          </dl>
-          ${item.message ? `<ha-alert class="rule-test-message" alert-type="info"><strong>${esc(t("rules.test.generated_message"))}</strong><div>${esc(item.message)}</div></ha-alert>` : ""}
-          ${messageError ? `<ha-alert class="rule-test-message" alert-type="error">${esc(messageError)}</ha-alert>` : ""}
-          <p class="rule-test-conclusion">${esc(ruleTestConclusion(item, t, formatDuration))}</p>
-        </div>
-      </ha-expansion-panel>`;
-    }).join("");
-    return `<ha-alert class="rule-test-summary" alert-type="${alertType}" role="status">${esc(summary)}</ha-alert><div class="rule-test-entities">${items}</div>`;
+    return renderInstantRuleTest(result, { ...context, sequenceStepSummary });
 }
 
 export function renderRuleTestResultPanel(result = this._ruleTestResult) {
@@ -1489,15 +1386,6 @@ function hydrateSequenceEditor() {
     this._configureSelect(`sequence-${index}-operator`, ruleComparisonOptions((key) => this._t(key)), step.operator, (value) => change("operator", value));
     this._configureSelect(`sequence-${index}-mode`, ["at_least", "less_than", "between"].map((value) => ({ value, label: this._t(`rules.sequence_${value}`) })), step.duration_mode ?? "at_least", (value) => change("duration_mode", value));
   });
-}
-
-function renderSequenceDiagnostics(progress, t, formatDuration) {
-  return ruleTestDetail(t("rules.sequence_progress"), t("rules.sequence_position", { step: progress.step, total: progress.total }))
-    + ruleTestDetail(t("rules.sequence_status"), t(`rules.sequence_status_${progress.reason}`))
-    + ruleTestDetail(t("rules.test.comparison_result"), ruleTestBoolean(progress.matching, t))
-    + ruleTestDetail(t("rules.sequence_elapsed"), formatDuration(progress.elapsed))
-    + ruleTestDetail(t("rules.sequence_remaining"), progress.remaining === null ? null : formatDuration(progress.remaining))
-    + (progress.completed ?? []).map((step) => ruleTestDetail(t("rules.sequence_completed", { step: step.step }), formatDuration(step.seconds))).join("");
 }
 
 function ruleComparisonOptions(t) {

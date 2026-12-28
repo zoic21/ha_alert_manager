@@ -26,6 +26,7 @@ const sourceNames = [
   "components/notification-profiles.js",
   "components/history-rule.js",
   "components/rule-preview.js",
+  "components/rule-test.js",
   "components/rule-editor.js",
   "views/overview.js",
   "views/history.js",
