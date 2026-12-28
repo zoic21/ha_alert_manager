@@ -5,6 +5,67 @@ Development, beta and release-candidate entries summarize user-facing changes. I
 implementation details, cosmetic adjustments, temporary experiments and changes reverted
 before a stable release are intentionally omitted.
 
+## 2.19.0-dev.1 — December 28, 2026
+
+### English
+
+Development prerelease.
+
+**Review your existing Period analysis rules after updating.** Each repetition
+now checks a separate, complete interval. Six 2-hour intervals cover 12 hours.
+To watch for sustained water use over 2 hours, choose 20 minutes, set the
+amount that must be exceeded in each interval and select 6 times in a row.
+If you import period rules from YAML, remove `analysis.parts`.
+
+- **Simpler thresholds.** Enter meter totals in litres for meters in m³.
+  For a drop of more than 2 °C, select the decrease and enter 2. Pick a
+  state, then set a duration or a whole number of entries. Existing sums
+  still work. New period rules no longer offer **Sum of values**.
+- **Fewer unwanted alerts.** In **Unavailable entities**, you can require a
+  percentage of monitored entities on a device to be unavailable before
+  starting alerts. Each active alert still clears when its own entity recovers.
+- **Clearer settings.** Set the battery recovery level directly. See how many
+  detections an unusual behavior rule needs, what restarts a no-change timer
+  and which instability settings apply.
+- **Navigation and layout.** The rules table fills the space again when the
+  editor closes. Non-admin users get the Home Assistant back button.
+
+**To try this version**, select `2.19.0-dev.1` in HACS, restart Home Assistant
+and refresh your browser or reopen the Companion app.
+
+### Français
+
+Préversion de développement.
+
+**Vérifiez vos règles « Sur une période » après la mise à jour.** Chaque
+répétition vérifie désormais une tranche complète et distincte. Six tranches
+de 2 h couvrent donc 12 h. Pour détecter une consommation d’eau répétée
+sur 2 h, choisissez 20 min, indiquez le volume à dépasser dans chaque tranche
+et sélectionnez « 6 fois de suite ». Si vous importez ces règles en YAML,
+retirez `analysis.parts`.
+
+- **Des seuils plus simples.** Pour un compteur en m³, saisissez le cumul en
+  litres. Pour une baisse de plus de 2 °C, choisissez « Diminue de plus de »
+  et saisissez 2. Sélectionnez un état, puis indiquez une durée ou un nombre
+  entier de passages. « Somme des valeurs » disparaît des choix pour les
+  nouvelles règles sur une période. Celles qui utilisent déjà cette mesure
+  la conservent.
+- **Moins d’alertes inutiles.** Dans « Entités indisponibles », vous pouvez
+  fixer le pourcentage d’entités surveillées qui doivent être indisponibles
+  sur un appareil avant de déclencher les alertes. Chaque alerte active se
+  résout dès que son entité redevient disponible.
+- **Des réglages plus lisibles.** Réglez directement le niveau de batterie
+  qui met fin à l’alerte. L’éditeur précise le nombre de détections nécessaires
+  pour une anomalie, ce qui relance le délai en cas d’absence de changement
+  et les réglages d’instabilité appliqués.
+- **Affichage et navigation.** Le tableau des règles reprend toute la largeur
+  à la fermeture du volet. Les utilisateurs sans droits d’administration
+  disposent de la flèche de retour de Home Assistant.
+
+**Pour tester**, sélectionnez `2.19.0-dev.1` dans HACS, redémarrez
+Home Assistant, puis actualisez le navigateur ou rouvrez l’application
+Companion.
+
 ## 2.18.0 — December 23, 2026
 
 ### English
