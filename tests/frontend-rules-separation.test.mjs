@@ -54,9 +54,7 @@ test("rule draft normalization is pure and handles legacy sources", () => {
 
 test("rules rendering consumes an explicit context without a panel instance", () => {
   const markup = renderRules({
-    editorOpen: true,
     editor: "<aside>editor</aside>",
-    editorWidth: 640,
     pageMessages: "<ha-alert>notice</ha-alert>",
     t: (key) => key === "rules.title" ? "<Rules>" : key,
     renderFacetFilter: (_kind, _facet, label, statuses) => (
@@ -64,8 +62,8 @@ test("rules rendering consumes an explicit context without a panel instance", ()
     ),
   });
 
-  assert.match(markup, /class="rules-layout has-editor"/);
-  assert.match(markup, /--rule-editor-width:640px/);
+  assert.match(markup, /class="rules-layout">/);
+  assert.doesNotMatch(markup, /has-editor|--rule-editor-width/);
   assert.match(markup, /&lt;Rules&gt;/);
   assert.match(markup, /<filters label="rules.status">active,inactive<\/filters>/);
   assert.match(markup, /<filters label="rules.filter_labels">/);
@@ -801,6 +799,7 @@ test("history defaults follow sensor classes only on entry and compatible settin
     assert.equal(draft.analysis.confirmations, 3);
     assert.equal(serializeRuleDraft(draft).evaluation_interval, undefined);
     assert.equal(draft.analysis.reference_mode, undefined);
+    assert.equal(draft.analysis.direction, "both");
     assert.equal("operator" in serializeRuleDraft(draft), false);
     assert.equal("parts" in draft.analysis, false);
     controls["rule-source"].change("period");
@@ -822,7 +821,7 @@ test("period and anomaly changes retain compatible controls only", () => {
   assert.equal(draft.analysis.window, 1200);
   controls["rule-source"].change("anomaly");
   assert.equal(draft.analysis.window, 900);
-  assert.equal(draft.analysis.parts, 1);
+  assert.equal("parts" in draft.analysis, false);
   assert.ok(!controls["rule-analysis-window"].options.some(({ value }) => value === "1200"));
 });
 
@@ -833,10 +832,13 @@ test("minimum, maximum and sum are offered only for anomalies and switch to aver
   controls["rule-source"].change("period");
   assert.deepEqual(metrics(), allowed);
   Object.assign(draft.analysis, { window: 3600, confirmations: 3 });
-  draft.operator = "below";
-  draft.value = "0";
   for (const metric of ["min", "max", "sum"]) {
+    draft.operator = "below";
+    draft.value = "0";
     controls["rule-source"].change("anomaly");
+    assert.equal(draft.analysis.direction, "down");
+    assert.equal("operator" in serializeRuleDraft(draft), false);
+    assert.equal("value" in serializeRuleDraft(draft), false);
     assert.deepEqual(metrics(), ["change", "delta", "sum", "mean", "min", "max", "duration", "count"]);
     controls["rule-analysis-metric"].change(metric);
     assert.equal(serializeRuleDraft(draft).analysis.metric, metric);
@@ -845,8 +847,8 @@ test("minimum, maximum and sum are offered only for anomalies and switch to aver
     assert.equal(controls["rule-analysis-metric"].value, "mean");
     const saved = serializeRuleDraft(draft);
     assert.deepEqual(saved.analysis, { metric: "mean", window: 3600, confirmations: 3 });
-    assert.equal(saved.operator, "below");
-    assert.equal(saved.value, "0");
+    assert.equal(saved.operator, "above");
+    assert.equal(saved.value, "");
   }
 });
 
@@ -919,14 +921,15 @@ test("period state measurements retain the raw state and clear thresholds with i
   assert.equal("target_state" in draft.analysis, false);
 });
 
-test("switching to anomaly keeps an entered zero threshold and does not turn aligned periods into slots", () => {
+test("switching to anomaly keeps the direction without applying a hidden threshold or time slot", () => {
   const { controls, draft } = conditionEditor(rule({
     source: "period", operator: "below", value: 0, analysis: { metric: "min", window: 3600 },
     evaluation_interval: 3600,
   }));
   controls["rule-source"].change("anomaly");
-  assert.equal(draft.operator, "below");
-  assert.equal(serializeRuleDraft(draft).value, "0");
+  assert.equal(draft.operator, "equals");
+  assert.equal(draft.value, "");
+  assert.doesNotMatch(ruleToYaml(serializeRuleDraft(draft)), /operator:|value:/);
   assert.equal(draft.analysis.direction, "down");
   assert.equal(draft.analysis.reference_mode, undefined);
   assert.equal(draft.evaluation_interval, 0);

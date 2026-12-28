@@ -306,7 +306,6 @@ export function replaceBottomSheetContent(sheet, markup, drawerSelector) {
 }
 
 export function replaceConfigurationDrawer(root, markup, revealSelector) {
-  root?.querySelector?.(".settings-page")?.classList?.toggle("has-editor", Boolean(markup));
   const currentBottomSheet = root?.querySelector?.(".side-drawer-bottom-sheet");
   const currentDrawer = currentBottomSheet?.querySelector?.(".configuration-drawer")
     ?? root?.querySelector?.(".configuration-drawer");

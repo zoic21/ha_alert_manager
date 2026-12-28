@@ -18,18 +18,12 @@ const RULES_TABLE_HYDRATED = Symbol("alert-manager-rules-table-hydrated");
 const RULES_FILTER_HYDRATED = Symbol("alert-manager-rules-filter-hydrated");
 const RULES_TABLE_EDITING_RULE = Symbol("alert-manager-rules-table-editing-rule");
 
-async function applyRuleTableEditorState(tablePage, editingRuleId, closing = false) {
+async function applyRuleTableEditorState(tablePage, editingRuleId) {
     const selectedId = editingRuleId ? String(editingRuleId) : null;
     tablePage[RULES_TABLE_EDITING_RULE] = selectedId;
     if (tablePage.updateComplete) await tablePage.updateComplete;
     if (tablePage[RULES_TABLE_EDITING_RULE] !== selectedId) return;
     const table = tablePage.shadowRoot?.querySelector?.("ha-data-table");
-    table?.style?.setProperty(
-      "width",
-      "var(--alert-manager-rule-table-width, 100%)",
-    );
-    // HA caches overflowing row widths in pixels until the next table update.
-    if (closing && !tablePage.narrow) table?.requestUpdate?.();
     if (table?.updateComplete) await table.updateComplete;
     if (tablePage[RULES_TABLE_EDITING_RULE] !== selectedId) return;
     table?.select?.(selectedId ? [selectedId] : [], true);
@@ -83,9 +77,9 @@ export function refreshRulesData() {
     this._refreshUiState();
 }
 
-export function syncRuleTableEditingHighlight(closing) {
+export function syncRuleTableEditingHighlight() {
     const tablePage = this.shadowRoot?.querySelector?.("[data-rules-table-page]");
-    if (tablePage) void applyRuleTableEditorState(tablePage, this._editingRule?.id, closing);
+    if (tablePage) void applyRuleTableEditorState(tablePage, this._editingRule?.id);
 }
 
 export function ruleTableColumns(context) {
@@ -335,8 +329,8 @@ function ruleFilterContext(panel, rows) {
 }
 
 export function renderRules(context) {
-    const { editorOpen, editor, editorWidth, pageMessages, t } = context;
-    return `<div class="rules-layout ${editorOpen ? "has-editor" : ""}" style="--rule-editor-width:${editorWidth}px">
+    const { editor, pageMessages, t } = context;
+    return `<div class="rules-layout">
       <hass-tabs-subpage-data-table
         id="panel-shell"
         data-rules-table-page
@@ -365,12 +359,9 @@ export function renderRules(context) {
 
 export function renderRulesPanel() {
     this._ensureRulesTableState();
-    const editorOpen = this._editingRule !== null;
     return renderRules({
-      editorOpen,
       ...ruleFilterContext(this, this._ruleTableRows()),
-      editor: editorOpen ? this._renderRuleEditor() : "",
-      editorWidth: this._ruleEditorWidth,
+      editor: this._editingRule ? this._renderRuleEditor() : "",
       pageMessages: this._renderPageMessages(),
     });
 }

@@ -209,10 +209,7 @@ test("rules table keeps name and activation visible and wires native controls", 
   assert.equal(typeof table.listeners["sorting-changed"], "function");
   assert.equal(typeof table.listeners["columns-changed"], "function");
   assert.equal(typeof table.listeners["row-click"], "function");
-  assert.equal(
-    table.shadowRoot.nativeTable.style.values.width,
-    "var(--alert-manager-rule-table-width, 100%)",
-  );
+  assert.equal(table.shadowRoot.nativeTable.style.values.width, undefined);
 
   table.listeners["search-changed"]({ detail: { value: "humidity" } });
   assert.equal(panel._tableState.rules.search, "humidity");
@@ -241,9 +238,12 @@ test("rules table keeps name and activation visible and wires native controls", 
   assert.equal(panel._editingRule.id, "inactive-rule");
 });
 
-test("rules content width is installed after the native table finishes rendering", async () => {
+test("rule selection waits for the native table and leaves its width to Home Assistant", async () => {
   const panel = new Panel();
   const table = tablePage();
+  const selected = [];
+  table.shadowRoot.nativeTable.select = (ids) => selected.push(ids);
+  panel._editingRule = rules()[0];
   let finishNativeRender;
   table.updateComplete = new Promise((resolve) => { finishNativeRender = resolve; });
   panel.shadowRoot.querySelector = (selector) => (
@@ -255,25 +255,18 @@ test("rules content width is installed after the native table finishes rendering
   panel._hydrateRuleTable();
 
   assert.equal(table.shadowRoot.nativeTable.style.values.width, undefined);
+  assert.deepEqual(selected, []);
   finishNativeRender();
   await table.updateComplete;
   await Promise.resolve();
-  assert.equal(
-    table.shadowRoot.nativeTable.style.values.width,
-    "var(--alert-manager-rule-table-width, 100%)",
-  );
+  assert.equal(table.shadowRoot.nativeTable.style.values.width, undefined);
+  assert.deepEqual(selected, [[rules()[0].id]]);
 });
 
-test("closing the rule drawer lets HA remeasure rows after the table regains its width", async () => {
+test("opening, resizing and closing a rule overlay only changes the drawer and row selection", async () => {
   const panel = new Panel();
   const page = tablePage();
-  const classes = new Set();
   const layout = {
-    classList: {
-      contains: (name) => classes.has(name),
-      toggle: (name, enabled) => enabled ? classes.add(name) : classes.delete(name),
-    },
-    style: { setProperty() {} },
     querySelectorAll: () => [],
     insertAdjacentHTML() {},
   };
@@ -284,24 +277,24 @@ test("closing the rule drawer lets HA remeasure rows after the table regains its
   })[selector];
   panel._renderRuleEditor = () => "<ha-card></ha-card>";
   panel._hydrateSelectors = panel._hydrateYamlEditor = () => {};
-  const measurements = [];
-  page.shadowRoot.nativeTable.requestUpdate = () => measurements.push(classes.has("has-editor"));
-
-  for (const draft of [rules()[0], {}]) {
-    panel._editingRule = draft;
-    panel._refreshRuleEditor();
-    assert.ok(classes.has("has-editor"));
-    await panel._cancelRuleEditor();
-    assert.ok(!classes.has("has-editor"));
+  const table = page.shadowRoot.nativeTable;
+  table.style.values.width = "100%";
+  table.requestUpdate = () => assert.fail("A drawer should not force a native table update");
+  const selections = [];
+  table.select = (ids) => selections.push(ids);
+  for (const narrow of [false, true]) {
+    page.narrow = narrow;
+    for (const draft of [rules()[0], {}]) {
+      panel._editingRule = draft;
+      panel._refreshRuleEditor();
+      assert.deepEqual(selections.at(-1), draft.id ? [draft.id] : []);
+      panel._setRuleEditorWidth(700);
+      assert.equal(table.style.values.width, "100%");
+      await panel._cancelRuleEditor();
+      assert.deepEqual(selections.at(-1), []);
+      assert.equal(table.style.values.width, "100%");
+    }
   }
-  panel._refreshRuleEditor();
-  assert.deepEqual(measurements, [false, false]);
-
-  page.narrow = true;
-  panel._editingRule = {};
-  panel._refreshRuleEditor();
-  await panel._cancelRuleEditor();
-  assert.equal(measurements.length, 2);
 });
 
 test("active filter and mobile secondary details follow the saved column choices", () => {

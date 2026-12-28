@@ -3056,8 +3056,8 @@ test("rule rows and editor use native Home Assistant components", () => {
   assert.match(styles, /ha-card\.side-drawer\{position:fixed/);
   assert.doesNotMatch(styles, /main\.rules-page/);
   assert.match(styles, /main\{width:100%;max-width:none/);
-  assert.match(styles, /\.rules-layout\.has-editor \[data-rules-table-page\]\{--alert-manager-rule-table-width:calc\(\s*100% - var\(--rule-editor-width\) - var\(--rule-editor-inline-end\) - var\(--rule-editor-content-gap\)\s*\)\}/);
-  assert.match(styles, /ha-card\.side-drawer\{[^}]*inset-inline-end:var\(--side-drawer-inline-end,24px\)/);
+  assert.doesNotMatch(styles, /--alert-manager-rule-table-width|\.rules-layout\.has-editor/);
+  assert.match(styles, /ha-card\.side-drawer\{[^}]*inset-inline-end:24px/);
   assert.match(styles, /\.side-drawer-form\{[^}]*overflow:auto/);
   assert.match(styles, /\.rule-editor-resize\{[^}]*cursor:ew-resize/);
   let fullRenders = 0;
@@ -5644,15 +5644,15 @@ test("configuration drawers share pointer, keyboard and reset sizing with rules"
     panel._startRuleEditorResize({ target, clientX: 800, preventDefault() {} });
     panel._resizeRuleEditor({ clientX: 700 });
     assert.equal(panel._ruleEditorWidth, 700);
-    assert.equal(properties.get("--configuration-editor-width"), "700px");
+    assert.equal(properties.get("--side-drawer-width"), "700px");
     panel._handleKeydown({ target, key: "ArrowLeft", preventDefault() {} });
     assert.equal(panel._ruleEditorWidth, 716);
     panel._handleKeydown({ target, key: "ArrowRight", preventDefault() {} });
     assert.equal(panel._ruleEditorWidth, 700);
     panel._resetRuleEditorWidth({ target, preventDefault() {} });
-    assert.equal(properties.get("--configuration-editor-width"), "560px");
+    assert.equal(properties.get("--side-drawer-width"), "560px");
     panel._setRuleEditorWidth(2000);
-    assert.equal(properties.get("--configuration-editor-width"), "800px");
+    assert.equal(properties.get("--side-drawer-width"), "800px");
     panel._stopRuleEditorResize();
     assert.equal(listeners.size, 0);
     assert.equal(panel._ruleEditorResize, null);
@@ -5667,16 +5667,14 @@ test("configuration drawers share pointer, keyboard and reset sizing with rules"
 });
 
 
-test("open configuration preserves its initial left edge and cannot grow", () => {
+test("configuration drawers overlay the same centered page at every desktop width", () => {
   const panel = new (customElements.get("alert-manager-panel"))();
   const styles = compactCss(panel._styles());
   assert.match(styles, /\.settings-page,\.settings-form,\.automatic-section\{[^}]*max-width:1120px/);
-  assert.match(styles, /@media\(min-width:1001px\)\{:host\{container-type:inline-size\}/);
-  assert.match(styles, /\.settings-page\.has-editor,\.configuration-drawer\{--side-drawer-width:clamp\(360px,100cqi - 384px,var\(--configuration-editor-width,560px\)\)\}/);
-  assert.match(styles, /\.settings-page\.has-editor\{grid-template-columns:minmax\(0,1fr\);--settings-page-left-offset:max\(0px,calc\(\(100% - 1120px\) \/ 2\)\);width:calc\(100% - var\(--settings-page-left-offset\) - var\(--side-drawer-width\) - 16px\);margin-inline-start:var\(--settings-page-left-offset\);margin-inline-end:auto;?\}/);
+  assert.match(styles, /ha-card\.side-drawer\{position:fixed;[^}]*width:var\(--side-drawer-width,560px\)/);
+  assert.doesNotMatch(styles, /\.settings-page\.has-editor|--settings-page-left-offset|100cqi - 384px/);
   assert.match(styles, /\.settings-navigation-actions\{[^}]*grid-template-columns:repeat\(auto-fit,minmax\(min\(100%,15em\),1fr\)\)/);
   assert.match(styles, /\.settings-navigation-actions ha-button::part\(base\)\{height:100%;min-height:40px/);
-  assert.doesNotMatch(styles, /\.settings-page\.has-editor[^{}]*\{[^}]*max-width:none/);
 });
 
 

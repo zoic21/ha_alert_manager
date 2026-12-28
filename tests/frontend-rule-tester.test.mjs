@@ -334,10 +334,10 @@ test("both historical modes use native fields, with appropriate comparison and c
     assert.doesNotMatch(markup, /rule-condition-template|data-field="duration"|rules\.analysis\./);
     const anomaly = historyPanel(language, "anomaly", { metric: "duration", sensitivity: "custom" });
     const adaptive = anomaly._renderRuleEditor();
-    assert.match(adaptive, /data-field="rule-analysis-target_state"/);
+    assert.match(adaptive, /ha-selector id="rule-analysis-target_state"/);
     assert.match(adaptive, /rule-analysis-reference_periods/);
-    assert.match(adaptive, /rule-analysis-min_absolute/);
-    assert.match(adaptive, /rule-analysis-deviations/);
+    assert.doesNotMatch(adaptive, /rule-advanced|rule-analysis-(min_absolute|min_percent|deviations|threshold)/);
+    assert.equal(anomaly._editingRule.analysis.sensitivity, "normal");
     assert.match(adaptive, language === "fr" ? /Simuler/ : /Simulate/);
     assert.doesNotMatch(adaptive, /rule-analysis-step|rule-analysis-regular|rule-analysis-parts|rule-operator|rules\.analysis\./);
   }
@@ -537,6 +537,22 @@ test("period entry counts keep raw states, use translated labels and require who
   assert.doesNotMatch(panel._renderRuleEditor(), /<custom>/);
 });
 
+test("anomaly entry counts show the translated state and keep its raw value for evaluation", () => {
+  const panel = historyPanel("fr", "anomaly", { metric: "count", window: 3600, target_state: "on" });
+  const door = { entity_id: "binary_sensor.door", attributes: { device_class: "door" } };
+  panel._editingRule.entity_ids = [door.entity_id];
+  panel._hass = {
+    states: { [door.entity_id]: door },
+    formatEntityState: (_, state) => state === "on" ? "Ouvert" : state,
+  };
+  assert.match(panel._renderRuleEditor(), /nombre de passages à l’état « Ouvert »/);
+  assert.match(panel._ruleSummary(panel._editingRule), / · Ouvert · /);
+  const dto = serializeRuleDraft(panel._editingRule);
+  assert.equal(dto.analysis.target_state, "on");
+  assert.equal("operator" in dto, false);
+  assert.equal("value" in dto, false);
+});
+
 test("clearing the native state picker clears the draft and allows custom states", () => {
   const panel = historyPanel("en", "period", { metric: "count", window: 1200, target_state: "off" });
   const picker = new EventTarget();
@@ -563,7 +579,7 @@ test("changing windows removes incompatible steps and subdivisions and restricts
   controls["rule-analysis-window"].change("300");
   assert.equal(controls["rule-analysis-step"], undefined);
   assert.equal(controls["rule-analysis-parts"], undefined);
-  assert.equal(panel._editingRule.analysis.parts, 1);
+  assert.equal("parts" in panel._editingRule.analysis, false);
   const html = panel._renderRuleEditor();
   assert.doesNotMatch(html, /rule-analysis-step|rule-analysis-regular|rule-analysis-parts/);
   assert.match(html, /rule-analysis-confirmations/);
@@ -620,12 +636,12 @@ test("resizing preserves repetitions and resets only incompatible meter subdivis
   assert.match(panel._renderRuleEditor(), /3 détections consécutives, soit 20 min après la première.*toutes les 10 min/);
   controls["rule-analysis-window"].change("28800");
   assert.equal(rule.analysis.confirmations, 3);
-  assert.equal(rule.analysis.parts, 1);
+  assert.equal("parts" in rule.analysis, false);
   assert.match(panel._renderRuleEditor(), /data-timing-reset.*3 détections consécutives, soit 2 h 40 min après la première.*toutes les 1 h 20 min/s);
   assert.ok(!("_timingReset" in serializeRuleDraft(rule)));
 });
 
-test("simulate passes unsaved custom sensitivity and leaves the replay range to the backend", async () => {
+test("simulate normalizes legacy sensitivity and leaves the replay range to the backend", async () => {
   const panel = historyPanel("fr", "anomaly", { metric: "mean", sensitivity: "custom", min_absolute: 0.02 });
   panel._editingRule.id = "rule-1";
   let request;
@@ -640,7 +656,8 @@ test("simulate passes unsaved custom sensitivity and leaves the replay range to 
   assert.equal(request.rule_id, "rule-1");
   assert.equal("history_days" in request, false);
   assert.equal(request.rule.analysis.confirmations, 2);
-  assert.equal(request.rule.analysis.min_absolute, 0.02);
+  assert.equal(request.rule.analysis.sensitivity, "normal");
+  assert.doesNotMatch(ruleToYaml(request.rule), /min_absolute|min_percent|deviations|custom/);
   assert.equal(request.rule.evaluation_interval, undefined);
   assert.doesNotMatch(ruleToYaml(request.rule), /operator:|evaluation_interval:|_historyDays/);
   await panel._api.testRule(draft());
@@ -670,7 +687,7 @@ test("historical results localize dates, warn about gaps and escape dynamic data
   assert.doesNotMatch(missing, /0 alerte|NaN|Invalid Date/);
 });
 
-test("periods are threshold-only and anomaly drafts toggle thresholds independently of the baseline", () => {
+test("anomaly drafts compare with a baseline using only the three preset sensitivities", () => {
   for (const language of ["en", "fr"]) {
     const period = historyPanel(language, "period", { window: 7200, confirmations: 11 });
     const simple = period._renderRuleEditor();
@@ -681,8 +698,7 @@ test("periods are threshold-only and anomaly drafts toggle thresholds independen
     });
     const rule = panel._editingRule;
     const original = serializeRuleDraft(rule);
-    const controls = {}, toggle = {};
-    panel.shadowRoot.querySelector = (selector) => selector === "#rule-analysis-threshold" ? toggle : null;
+    const controls = {};
     panel._captureRuleDraft = () => rule;
     panel._clearRuleEditorError = panel._clearRuleTestResult = () => {};
     panel._configureSelect = (key, options, value, change) => { controls[key] = { options, value, change }; };
@@ -693,27 +709,21 @@ test("periods are threshold-only and anomaly drafts toggle thresholds independen
     assert.deepEqual(controls[mode].options.map((item) => item.value), ["previous", "time_slot", "day_type", "same_weekday"]);
     assert.equal(controls[mode].options[1].label, language === "fr" ? "Même créneau horaire" : "Same time of day");
     const markup = panel._renderRuleEditor();
-    assert.match(markup, /rule-analysis-reference_mode[\s\S]*rule-analysis-direction[\s\S]*rule-analysis-sensitivity[\s\S]*rule-advanced[\s\S]*ha-switch id="rule-analysis-threshold"/);
+    assert.match(markup, /rule-analysis-reference_mode.*rule-analysis-direction.*rule-analysis-sensitivity.*rule-analysis-confirmations.*data-rule-preview/s);
     assert.match(markup, language === "fr" ? /Jours de référence/ : /Reference days/);
     assert.doesNotMatch(markup, /rule-operator|rules\.analysis\./);
-    assert.equal(toggle.checked, false);
     assert.equal(original.analysis.reference_periods, 14);
     assert.equal(original.analysis.sensitivity, "normal");
-    toggle.checked = true;
-    toggle.onchange();
-    assert.equal(rule.operator, "above");
-    rule.value = "0.0059";
-    assert.match(panel._renderRuleEditor(), /rule-analysis-threshold[^>]*checked[\s\S]*rule-operator/);
-    assert.match(ruleToYaml(serializeRuleDraft(rule)), /operator: "above"[\s\S]*value: "0.0059"[\s\S]*"reference_mode": "time_slot"/);
-    toggle.checked = false;
-    toggle.onchange();
-    assert.deepEqual(serializeRuleDraft(rule), original);
+    assert.doesNotMatch(markup, /rule-advanced|rule-analysis-(threshold|regular|parts|min_percent|min_absolute|deviations)/);
     assert.doesNotMatch(ruleToYaml(original), /operator:|value:/);
-    controls["rule-analysis-sensitivity"].change("custom");
-    rule.analysis.min_absolute = 0.003;
-    const dto = serializeRuleDraft(normalizeRuleDraft(rule));
-    assert.equal(dto.evaluation_interval, undefined);
-    assert.equal(dto.analysis.min_absolute, 0.003);
+    const sensitivity = controls["rule-analysis-sensitivity"];
+    assert.deepEqual(sensitivity.options.map((o) => o.value), ["high", "normal", "low"]);
+    for (const preset of ["high", "normal", "low"]) {
+      sensitivity.change(preset);
+      const dto = serializeRuleDraft(normalizeRuleDraft(rule));
+      assert.deepEqual(dto.analysis, { ...original.analysis, sensitivity: preset });
+      assert.doesNotMatch(ruleToYaml(dto), /operator:|min_percent|min_absolute|deviations/);
+    }
     controls[mode].change("previous");
     assert.equal(serializeRuleDraft(rule).evaluation_interval, undefined);
     assert.equal(rule.analysis.confirmations, 11);
@@ -722,71 +732,55 @@ test("periods are threshold-only and anomaly drafts toggle thresholds independen
   }
 });
 
-test("regular increases and anomaly thresholds are independent in the editor and YAML", async () => {
-  const panel = historyPanel("fr", "anomaly", { window: 7200, confirmations: 10, metric: "change" });
-  const rule = panel._editingRule;
-  const initial = serializeRuleDraft(rule);
-  const regular = {}, threshold = {}, hint = {}, controls = {};
-  const nodes = { "#rule-analysis-regular": regular, "[data-interval-hint]": hint, "#rule-analysis-threshold": threshold };
-  panel.shadowRoot.querySelector = (selector) => nodes[selector];
-  panel._captureRuleDraft = () => rule;
-  panel._clearRuleEditorError = panel._clearRuleTestResult = () => {};
-  panel._configureSelect = (key, options, value, change) => { controls[key] = { options, value, change }; };
-  panel._refreshRuleConditionSection = ({ openAdvanced }) => {
-    assert.equal(openAdvanced, true);
-    hydrateAnalysis(panel);
-  };
-  hydrateAnalysis(panel);
-  assert.equal(regular.checked, false);
-  assert.doesNotMatch(panel._renderRuleEditor(), /rule-analysis-parts|data-interval-hint/);
-  regular.checked = true;
-  await regular.onchange();
-  assert.equal(rule.analysis.parts, 4);
-  assert.match(panel._renderRuleEditor(), /rule-analysis-regular"[^>]*checked.*rule-analysis-parts.*Au moins une hausse par intervalle/s);
-  controls["rule-analysis-parts"].change("6");
-  assert.match(panel._renderRuleEditor(), /chaque tranche de 20 min/);
-  assert.deepEqual(serializeRuleDraft(rule), { ...initial, analysis: { ...initial.analysis, parts: 6 } });
-  assert.doesNotMatch(ruleToYaml(serializeRuleDraft(rule)), /operator:|value:/);
-  threshold.checked = true;
-  await threshold.onchange();
-  rule.value = "0.0059";
-  assert.equal(rule.analysis.parts, 6);
-  assert.match(panel._renderRuleEditor(), /rule-analysis-regular.*rule-analysis-parts.*rule-analysis-threshold.*rule-operator/s);
-  regular.checked = false;
-  await regular.onchange();
-  assert.equal(rule.analysis.parts, 1);
-  assert.doesNotMatch(panel._renderRuleEditor(), /rule-analysis-parts|data-interval-hint/);
-  assert.equal(threshold.checked, true);
-  assert.equal(rule.value, "0.0059");
-  threshold.checked = false;
-  await threshold.onchange();
-  assert.deepEqual(serializeRuleDraft(rule), initial);
+test("existing anomaly filters stay in the summary and YAML without hidden editor controls", () => {
+  for (const parts of [1, 6]) {
+    for (const comparison of [{}, { operator: "above", value: "0.0059" }, { operator: "between", value: ["0", "1"] }]) {
+      const panel = historyPanel("fr", "anomaly", { window: 7200, confirmations: 10, metric: "change", parts });
+      const rule = Object.assign(panel._editingRule, comparison);
+      const html = panel._renderRuleEditor();
+      assert.equal(html.includes("chaque tranche de 20 min"), parts === 6);
+      assert.equal(html.includes("en mode YAML."), parts === 6 || Boolean(comparison.operator));
+      assert.doesNotMatch(html, /rule-advanced|rule-operator|rule-analysis-(parts|regular|threshold)|data-interval-hint/);
+      const form = formFor(rule, { name: "Updated" });
+      const lookup = form.querySelector;
+      form.querySelector = (q) => /data-field="(operator|value)"/.test(q) ? null : lookup(q);
+      const saved = serializeRuleDraft(captureRuleDraftFromForm(form, rule));
+      assert.equal(saved.name, "Updated");
+      assert.equal(saved.operator, comparison.operator);
+      assert.deepEqual(saved.value, comparison.value);
+      assert.equal(saved.analysis.parts ?? 1, parts);
+      assert.equal(ruleToYaml(saved).includes('"parts"'), parts === 6);
+    }
+  }
 });
 
-test("only divisible meter periods offer regular increases, with a hint for a single valid interval", async () => {
+test("changing anomaly units removes incompatible legacy filters with a visible warning", () => {
+  const panel = historyPanel("fr", "anomaly", { metric: "change", window: 7200, parts: 4 });
+  const rule = panel._editingRule;
+  Object.assign(rule, { operator: "below", value: "10" });
+  const controls = {};
+  panel._captureRuleDraft = () => rule;
+  panel._configureSelect = (key, options, value, change) => { controls[key] = change; };
+  panel._refreshRuleConditionSection = () => hydrateAnalysis(panel);
+  hydrateAnalysis(panel);
+  controls["rule-analysis-metric"]("count");
+  const dto = serializeRuleDraft(rule);
+  assert.equal("operator" in dto, false);
+  assert.equal("value" in dto, false);
+  assert.equal("parts" in dto.analysis, false);
+  assert.equal("_thresholdReset" in dto, false);
+  assert.match(panel._renderRuleEditor(), /Le seuil fixe a été retiré.*hausses régulières/s);
+});
+
+test("no analysis window offers meter subdivisions or a fixed threshold for new anomalies", () => {
   for (const window of [300,600,900,1800,3600,7200,10800,14400,21600,28800,43200,86400]) {
     const panel = historyPanel("fr", "anomaly", { window, metric: "change" });
-    const regular = {}, rule = panel._editingRule;
-    let parts;
-    panel.shadowRoot.querySelector = (key) => key === "#rule-analysis-regular" ? regular : null;
-    panel._captureRuleDraft = () => rule;
-    panel._clearRuleEditorError = panel._clearRuleTestResult = () => {};
-    panel._configureSelect = (key, options) => { if (key === "rule-analysis-parts") parts = options; };
-    panel._refreshRuleConditionSection = () => hydrateAnalysis(panel);
-    assert.equal(panel._renderRuleEditor().includes("rule-analysis-regular"), window > 300);
-    if (window === 300) continue;
+    const controls = {};
+    panel._configureSelect = (key, options) => { controls[key] = options; };
     hydrateAnalysis(panel);
-    regular.checked = true;
-    await regular.onchange();
-    const counts = parts.map(({ value }) => Number(value));
-    assert.ok(counts.includes(rule.analysis.parts));
-    assert.ok(counts.every((n) => n >= 2 && n <= 12 && window % (n * 300) === 0));
-    const html = panel._renderRuleEditor();
-    assert.equal(html.includes("rule-analysis-parts"), counts.length > 1);
-    assert.match(html, counts.length === 1 ? /data-interval-hint.*toutes les 5 min/ : /data-interval-hint.*par intervalle/);
-    rule.analysis.metric = "mean";
-    assert.doesNotMatch(panel._renderRuleEditor(), /rule-analysis-regular|rule-analysis-parts|data-interval-hint/);
-    assert.equal("parts" in serializeRuleDraft(rule).analysis, false);
+    assert.equal(controls["rule-analysis-parts"], undefined);
+    assert.doesNotMatch(panel._renderRuleEditor(), /rule-advanced|rule-analysis-(regular|parts|threshold)|data-interval-hint|rule-operator/);
+    assert.doesNotMatch(ruleToYaml(serializeRuleDraft(panel._editingRule)), /"parts"|operator:|value:|min_percent|min_absolute|deviations/);
   }
 });
 
@@ -935,8 +929,7 @@ test("the historical editor puts Simulate beside Save with no range picker and s
     assert.match(footer, /data-action="test-rule" disabled loading[\s\S]+mdi:play[\s\S]+data-action="save-rule"/);
     assert.match(footer, language === "fr" ? /7 derniers jours sans envoyer de notification.*[\s\S]*Simuler/ : /last 7 days without sending notifications.*[\s\S]*Simulate/);
     assert.match(html, /ha-dropdown id="rule-source"/);
-    assert.match(html, /ha-expansion-panel class="rule-advanced" >/);
-    assert.match(html, /data-analysis-margins>[^<]*35[^<]*0 m³[^<]*×3/);
+    assert.doesNotMatch(html, /rule-advanced|data-analysis-margins|rule-analysis-(min_absolute|min_percent|deviations)/);
     assert.match(html, /aria-controls="analysis-help"/);
     assert.match(html, /id="analysis-help" hidden/);
     assert.match(html, /rule-analysis-reference_periods"[^>]+inset-label/);
@@ -944,7 +937,8 @@ test("the historical editor puts Simulate beside Save with no range picker and s
       ? /2 détections consécutives, soit 4 h après la première[\s\S]*14 derniers jours\. Vérification automatique toutes les 4 h/
       : /2 consecutive matches, 4 h after the first detection[\s\S]*14 days\. Checked every 4 h/);
     assert.doesNotMatch(html, /rules\.(preview|analysis)\.|\{(count|duration|subject)\}/);
-    assert.equal(panel._editingRule.analysis.min_percent, 35);
+    assert.equal(panel._editingRule.analysis.sensitivity, "normal");
+    assert.doesNotMatch(ruleToYaml(panel._editingRule), /min_percent|min_absolute|deviations|custom/);
   }
 });
 
@@ -976,16 +970,12 @@ test("history labels describe the comparison and show the length of each meter i
       ? ["Dans les deux sens", "Plus que d’habitude", "Moins que d’habitude"]
       : ["Either direction", "Higher than usual", "Lower than usual"]);
     assert.equal(labels("metric")[0], language === "fr" ? "Cumul" : "Meter total");
-    const parts = controls["rule-analysis-parts"];
-    assert.equal(parts.find((item) => item.value === "4").label, "30 min");
-    assert.deepEqual(labels("parts"), ["10 min", "15 min", "20 min", "30 min", "40 min", "1 h"]);
-    assert.ok(!parts.some((item) => item.value === "1"));
+    assert.equal(controls["rule-analysis-parts"], undefined);
     const markup = panel._renderRuleEditor();
     assert.match(markup, language === "fr"
-      ? /Période analysée.*Comparer avec.*Historique utilisé.*Alerter si.*Répétition.*Exiger une augmentation régulière.*Intervalle.*Au moins une hausse par intervalle.*Ajouter un seuil fixe/s
-      : /Analysis period.*Compare with.*History used.*Alert when.*Repetition.*Require regular increases.*Interval.*At least one increase per interval.*Add a fixed threshold/s);
-    assert.match(markup, /id="rule-operator"[^>]+label="Condition"/);
-    assert.match(markup, /value="0.0059"[^>]*>.*m³/s);
+      ? /Période analysée.*Comparer avec.*Historique utilisé.*Alerter si.*Répétition.*chaque tranche de 30 min.*YAML/s
+      : /Analysis period.*Compare with.*History used.*Alert when.*Repetition.*every 30 min.*YAML/s);
+    assert.doesNotMatch(markup, /rule-operator|rule-analysis-(regular|threshold|parts)|value="0.0059"/);
     assert.match(markup, language === "fr" ? /5,9 L/ : /5\.9 L/);
     assert.doesNotMatch(markup, /rules\.(preview|analysis)\.|\{(count|duration|subject)\}/);
     assert.equal(serializeRuleDraft(panel._editingRule).value, "0.0059");
@@ -1014,7 +1004,7 @@ test("the selector and live preview count the first detection in a one-hour wind
       metric: "change", window: 3600, reference_mode: "time_slot", direction: "both", confirmations: 1,
     });
     const html = panel._renderRuleEditor();
-    assert.match(html, /id="rule-analysis-confirmations".*class="rule-advanced"/s);
+    assert.match(html, /id="rule-analysis-confirmations".*data-rule-preview/s);
     assert.doesNotMatch(html, /analysis-confirmations-help/);
     assert.match(html, fr
       ? /La période est glissante.*repart de zéro.*toutes les 10 min/s
@@ -1051,11 +1041,8 @@ test("the main anomaly repetition selector preserves all 12 numeric confirmation
     panel._configureSelect = (key, options, value, change) => { controls[key] = { options, value, change }; };
     const preview = () => renderRulePreview(rule, panel._t, "m³", language);
     const html = panel._renderRuleEditor();
-    const [main, advanced] = html.split('<ha-expansion-panel class="rule-advanced"');
-    assert.match(main, /ha-select id="rule-analysis-confirmations"/);
-    assert.doesNotMatch(advanced, /rule-analysis-step|rule-analysis-confirmations/);
-    assert.match(advanced, /rule-analysis-regular/);
-    assert.doesNotMatch(advanced, /rule-analysis-parts/);
+    assert.match(html, /ha-select id="rule-analysis-confirmations"/);
+    assert.doesNotMatch(html, /rule-advanced|rule-analysis-(step|regular|parts|threshold)/);
     panel.shadowRoot.querySelector = (key) => key === "#rule-analysis-confirmations" ? controls[key.slice(1)] : null;
     panel._refreshRuleConditionSection = () => assert.fail("changing frequency must keep the selector mounted");
     hydrateAnalysis(panel);
@@ -1115,15 +1102,15 @@ test("the live sentence reflects the draft, escapes user values and never evalua
 
 test("draft edits update the summary in place and preserve the original numeric inputs", () => {
   const panel = historyPanel("fr", "anomaly", { window: 86400, confirmations: 2, sensitivity: "custom" });
-  const preview = {}, margins = {};
-  const elements = { "[data-rule-preview]": preview, "[data-analysis-margins]": margins };
+  const preview = {};
+  const elements = { "[data-rule-preview]": preview };
   const section = { querySelector: (selector) => elements[selector] };
   panel.shadowRoot.querySelector = (selector) => selector === "[data-rule-condition-section]" ? section : null;
   panel._captureRuleDraft = () => { panel._editingRule.analysis.confirmations = 3; };
   panel._refreshRuleEditor = panel._refreshRuleConditionSection = () => assert.fail("input focus must survive edits");
   panel._handleRuleInput({ target: { closest: () => true } });
   assert.match(preview.innerHTML, /3 détections consécutives dans le même sens, soit 8 h après la première/);
-  assert.match(margins.textContent, /20 %/);
+  assert.equal(panel._editingRule.analysis.sensitivity, "normal");
   const markup = panel._renderRuleEditor();
   assert.match(markup, /ha-select id="rule-analysis-confirmations"[^>]+label="Répétition"/);
   assert.doesNotMatch(markup, /ha-input [^>]*id="rule-analysis-confirmations"/);
@@ -1135,7 +1122,7 @@ test("historical time and event metrics use seconds or counts instead of the sen
   panel._hass = { states: { "sensor.temperature": { attributes: { unit_of_measurement: "°C" } } } };
   const duration = panel._renderRuleEditor();
   assert.match(duration, /temps passé.*on.*19 s/);
-  assert.match(duration, /ha-input [^>]+id="rule-analysis-min_absolute"[^>]+step="any"/);
+  assert.match(duration, /ha-selector id="rule-analysis-target_state"/);
   assert.doesNotMatch(duration, /°C|data-duration-value/);
   panel._editingRule.analysis.metric = "count";
   const count = panel._renderRuleEditor();
@@ -1271,7 +1258,7 @@ test("all rule types separate advanced conditions from message options around on
     assert.equal(markup.match(/data-rule-preview/g).length, 1);
     const [condition, options] = markup.split('<ha-expansion-panel class="rule-options"');
     const [main, advanced = ""] = condition.split('<ha-expansion-panel class="rule-advanced"');
-    if (source === "period") {
+    if (source === "period" || source === "anomaly") {
       assert.equal(advanced, "");
       assert.match(main, /rule-analysis-confirmations.*class="rule-preview".*data-rule-preview/s);
     } else {

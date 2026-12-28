@@ -75,21 +75,6 @@ export const ruleEditorStyles = `
   .rules-header ha-button {
     flex: none;
   }
-  .rules-layout {
-    --rule-editor-width: 560px;
-    --rule-editor-inline-end: 24px;
-    --rule-editor-content-gap: 16px;
-    --side-drawer-width: var(--rule-editor-width);
-    --side-drawer-inline-end: var(--rule-editor-inline-end);
-  }
-  .rules-layout [data-rules-table-page] {
-    --alert-manager-rule-table-width: 100%;
-  }
-  .rules-layout.has-editor [data-rules-table-page] {
-    --alert-manager-rule-table-width: calc(
-      100% - var(--rule-editor-width) - var(--rule-editor-inline-end) - var(--rule-editor-content-gap)
-    );
-  }
   ha-card.side-drawer {
     position: fixed;
     /* Override ha-card's 300ms transition so resizing follows the pointer. */
@@ -97,7 +82,7 @@ export const ruleEditorStyles = `
     z-index: 6;
     inset-block-start: calc(var(--header-height, 56px) + 16px);
     inset-block-end: 16px;
-    inset-inline-end: var(--side-drawer-inline-end, 24px);
+    inset-inline-end: 24px;
     width: var(--side-drawer-width, 560px);
     max-width: calc(100vw - 64px);
     display: flex;
@@ -396,13 +381,10 @@ export const ruleEditorStyles = `
     grid-template-columns: repeat(2, minmax(0, 1fr));
     align-items: start;
   }
-  .analysis-settings > .analysis-confirmations:only-child, .analysis-regular > small:only-child,
+  .analysis-settings > .analysis-confirmations:only-child,
   .analysis-measure > .analysis-target, .analysis-grid > .full { grid-column: 1 / -1; }
   .analysis-detection:has(> .duration-field) { align-items: end; }
-  .analysis-regular { align-items: center; }
-  .analysis-regular > small { margin: 0; }
   .analysis-detection, .analysis-settings { margin-top: 12px; }
-  .rule-advanced .analysis-three { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.17fr); margin-top: 6px; }
   .rule-advanced-title {
     display: flex;
     align-items: center;
@@ -410,8 +392,6 @@ export const ruleEditorStyles = `
     padding-block: 8px;
     min-width: 0;
   }
-  .rule-advanced-title small { margin: 0; margin-inline-start: auto; text-align: end; overflow-wrap: anywhere; }
-  .rule-advanced[expanded] .rule-advanced-title small { display: none; }
   .analysis-results {
     display: grid;
     gap: 8px;

@@ -8,13 +8,13 @@ Custom rules monitor situations specific to your installation: a fridge drawing 
 
 Choose a name, select the entities, choose an operation and configure its comparison or condition. Set a trigger delay when brief anomalies should be ignored. An optional Jinja message explains the problem when the alert activates.
 
-Select the rule type next to **Condition**. The eight choices are grouped by purpose in a desktop menu or a bottom sheet on mobile. The check mark shows the current choice. The summary below **Advanced settings** stays visible when you collapse the panel. It updates as you edit the draft without querying Home Assistant or evaluating templates.
+Select the rule type next to **Condition**. The eight choices are grouped by purpose in a desktop menu or a bottom sheet on mobile. The check mark shows the current choice. The rule summary stays visible when you collapse optional settings. It updates as you edit the draft without querying Home Assistant or evaluating templates.
 
 For example, **Current value** can alert when a fridge stays above 9.5 °C for 40 uninterrupted minutes. **Period analysis** can alert when its average exceeds 9.5 °C over an hour, even if it cooled down briefly. **Unusual behavior** compares a measurement with its history.
 
 Expand the rule name to edit its name, entities or labels. **Advanced settings** holds optional fields such as the attribute, additional Jinja condition and minimum evaluation interval. For every rule type, expand **Message and options** below the summary to edit the alert message, control when it updates or configure instability detection if available. Changes to the switch in the editor take effect when you save.
 
-For period analysis and unusual behavior, choose the measurement and window first. In **Period analysis**, choose a threshold for each interval and the number of consecutive matches. Use **Unusual behavior** to compare with past measurements, optionally requiring a fixed threshold as well. Use **Compare with** to choose the reference. Under **Alert when**, choose **Higher than usual**, **Lower than usual** or **Either direction**. These options compare the measurement with its usual range, so a change from the previous reading alone does not trigger an alert. Select **Custom** sensitivity to edit the minimum gaps and spread multiplier under **Advanced settings**. The collapsed row keeps all three values visible. Select **Simulate** next to **Save** to see the results at the top of the editor.
+For **Period analysis**, choose a threshold for each interval and the number of consecutive matches. For **Unusual behavior**, choose a measurement and window, select the history to compare with, then choose the direction, sensitivity and number of consecutive detections. For either mode, select **Simulate** next to **Save** to replay the rule before saving it.
 
 Each selected entity is evaluated independently and has its own alert. A configuration supports up to **500 rules**, with **50 entities per rule**. Rules can be enabled, disabled, duplicated and edited without writing an automation.
 
@@ -125,7 +125,7 @@ Both modes use complete intervals aligned to UTC clock boundaries. Checks run fi
 Choose **Interval length**, the comparison and its **Threshold per interval**, then **Repetition**. The rule checks each interval once. Every measurement uses this same timing. Available lengths are 5, 10, 15, 20 or 30 minutes and 1, 2, 3, 4, 6, 8, 12 or 24 hours.
 
 - For **Change from start to end**, choose **Increases by more than** or **Decreases by more than** and enter a positive amount. A drop of more than 2 °C uses `2` in the editor and `operator: below` with `value: -2` in YAML. Ranges and existing comparisons such as `below` a positive change retain their signed values.
-- For **Time spent in a state** and **Number of entries into a state**, pick a state that Home Assistant suggests or type a custom state. The editor displays the translated name where available. YAML keeps the original `target_state`, such as `"on"`.
+- For **Time spent in a state** and **Number of entries into a state**, pick a state that Home Assistant suggests or type a custom state. The same picker is available in **Unusual behavior**. The editor displays the translated name where available. YAML keeps the original `target_state`, such as `"on"`.
 - Enter a duration in hours, minutes and seconds, up to the interval length. For example, 15 minutes within a 20-minute interval gives a threshold of `900` seconds. Enter a whole number for entries. An open door contributes time to the next interval and counts as a new entry only when it opens again.
 
 **Once** is the default. For repeated checks, the condition must hold separately in each of 1–12 consecutive intervals (`analysis.confirmations`). A failed check resets the series. A missing measurement blocks a new alert until the full series is available. An open alert ends on the first complete interval that fails the condition. Changing the interval keeps the repetition count. The summary and the **Duration** column show the total time covered.
@@ -162,13 +162,15 @@ Set **Repetition** to the number of consecutive matching checks needed to open a
 
 For example, a one-hour window means a check every 10 minutes. With **3 times in a row** (`analysis.confirmations: 3`), a first match at 10:05 must still match at 10:15 and 10:25. The alert triggers at 10:25. A non-matching check resets the count. All matches must be on the same side of the usual range.
 
-Changing the analysis window keeps the repetition count (1–12, including the first match) and recalculates the frequency. The editor keeps compatible meter intervals and warns when it resets an incompatible interval.
+Changing the analysis window keeps the repetition count (1–12, including the first match) and recalculates the frequency.
 
-For **Meter total**, you can turn on **Require regular increases** in **Advanced settings**. Choose an **Interval** within the analysis window. A two-hour window with a 30-minute interval requires a positive increase in each of four half-hours (`analysis.parts: 4`). A single large draw fails this check. Several separate draws can pass it even if water did not flow continuously. Turning this off uses `parts: 1`. This option works independently of **Add a fixed threshold** in unusual behavior rules. A five-minute window cannot be subdivided.
+Choose **Higher than usual**, **Lower than usual** or **Either direction**. Start with **Normal** sensitivity. Choose **High** to detect smaller deviations or **Low** to ignore more variation. The summary shows when the rule can trigger.
+
+**Upgrading existing rules.** Rules with custom sensitivity switch to **Normal** when loaded or imported. The old minimum percentage, absolute minimum and spread multiplier are removed. Rules using **High**, **Normal** or **Low** keep their sensitivity. Check the simulation if you used a custom setting, especially for measurements close to zero.
 
 For windows shorter than 24 hours, **Unusual behavior** defaults to the previous 7–90 complete periods (default 30). For a two-hour window, the references are consecutive two-hour periods even though the rule checks every 20 minutes. At least seven complete values are needed. The reference excludes the current window and the entire confirmation sequence.
 
-The normal range is centred on the median. Its half-width is the largest of the absolute floor, the percentage of the absolute median, and a multiplier times 1.4826 times the median absolute deviation. High, normal and low sensitivity use 10% and 2, 20% and 3, or 35% and 4 respectively. Choose custom sensitivity for an absolute floor, especially near zero. All confirmations must fall outside the range on the same permitted side. Previous-period comparisons keep the original range throughout an open alert. Time-based comparisons use each slot’s own range and exclude the open incident.
+The normal range is centred on the median. Its half-width is the larger of two values, a percentage of the absolute median and a multiplier times 1.4826 times the median absolute deviation. High, normal and low sensitivity use 10% and 2, 20% and 3, or 35% and 4 respectively. All confirmations must fall outside the range on the same permitted side. Previous-period comparisons keep the original range throughout an open alert. Time-based comparisons use each slot’s own range and exclude the open incident.
 
 ```yaml
 name: Unusual fridge consumption
@@ -183,17 +185,18 @@ analysis:
   confirmations: 2
 ```
 
-In **Unusual behavior**, the blue summary shows meter total thresholds below 1 m³ in litres. For example, a threshold of `0.0059` m³ appears as **5.9 L**. Both bounds of a range use the same unit. The input, YAML, simulation and evaluation keep the meter’s original unit.
+If an existing **Unusual behavior** rule has a fixed threshold, its summary shows meter total thresholds below 1 m³ in litres. For example, a threshold of `0.0059` m³ appears as **5.9 L**. Both bounds of a range use the same unit. YAML, simulation and evaluation keep the meter’s original unit.
 
 **Simulate** replays the last seven days using the unsaved settings. This covers a full week independently of the measurement window and reference period. A rule comparing the same hours over 14 days still uses 14 earlier days for each check. It starts with no open alert, uses earlier measurements for reference and confirmation, and only looks backwards at each step. An incident already under way can appear at the first qualifying check. Expand each entity to see coverage, the latest reading and the 100 most recent episodes, including trigger values, expected ranges and recovery times. The total includes all episodes. The preview leaves live alerts, timers, storage and notifications untouched. Its range is never saved with the rule.
 
 Missing or incomplete windows cannot open or clear an alert. Check the entity's Recorder inclusion, statistics support and retention if the preview shows gaps. Very busy raw histories are split into bounded reads. If Recorder still truncates a response, use a statistical measurement or a shorter reference history. Monitoring checks the most recent closed window on startup or resume. It does not send missed historical notifications.
 
-#### Require a threshold as well
+#### Existing rules with additional conditions
 
-In **Unusual behavior → Advanced settings**, turn on **Add a fixed threshold** to add a numeric comparison. Every confirmation must satisfy both the selected direction of the anomaly and the comparison. For example, a normal evening peak above your limit will not trigger a high-usage alert. A statistically unusual but tiny increase below your limit will not trigger it either.
+The visual editor no longer offers a fixed threshold or regular increases for **Unusual behavior**. Existing conditions remain active and appear in the summary. Edit these conditions in YAML. For a simple fixed threshold over consecutive intervals, use **Period analysis**.
 
-In YAML, set `operator` and `value` together at the top level, or omit both to use the anomaly alone. If you omit `analysis.direction`, `above` defaults to `up`, `below` to `down` and other cases to `both`. A meter can also require positive consumption in each subdivision, with or without a threshold.
+- A fixed threshold requires every confirmation to match both the unusual direction and the comparison. Remove `operator` and `value` together to clear the comparison. If you switch between counts, durations and sensor readings, the editor removes the incompatible threshold and shows a warning before you save. When `analysis.direction` is omitted, `above` implies `up`, `below` implies `down` and other cases imply `both`.
+- For a meter, `analysis.parts: 4` in a two-hour window requires positive consumption in each half-hour. Omit `parts` to remove this condition. Changing the window keeps the interval length when possible. The editor warns you when the new window cannot use it.
 
 #### Compare similar days and times
 

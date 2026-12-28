@@ -663,7 +663,7 @@ test("a newly opened configuration drawer can be inserted into the panel shadow 
   try {
     replaceConfigurationDrawer(root, '<ha-card class="configuration-drawer"></ha-card>');
     assert.deepEqual(appended, [fragment]);
-    assert.deepEqual(toggles, [["has-editor", true]]);
+    assert.deepEqual(toggles, []);
     assert.match(template.innerHTML, /configuration-drawer/);
   } finally {
     globalThis.document = originalDocument;
@@ -743,14 +743,14 @@ for (const [packId, fieldId, fieldType] of [
 }
 
 
-test("targeted configuration drawer replacement releases the main page on close", () => {
+test("closing a configuration drawer leaves the page layout untouched", () => {
   const toggles = [];
   const root = {
     querySelector: (selector) => selector === ".settings-page"
       ? { classList: { toggle: (...args) => toggles.push(args) } } : null,
   };
   replaceConfigurationDrawer(root, "");
-  assert.deepEqual(toggles, [["has-editor", false]]);
+  assert.deepEqual(toggles, []);
 });
 
 
@@ -945,7 +945,7 @@ test("pack exceptions summarize escaped targets and explicit values, with compac
   assert.match(markup, /slot="header" class="automatic-exception-header"><div>NAS &lt;test&gt; &quot;home&quot;<\/div><div class="automatic-exception-summary">/);
   assert.match(header, /secondary="automatic.monitoring_enabled · automatic.fields.trigger_delay.label: 5 automatic.minutes_short · automatic.battery_levels"/);
   assert.match(markup, /automatic.fields.device_overrides.label \(1\)/);
-  assert.match(markup, /automatic.exceptions_help/);
+  assert.doesNotMatch(markup, /automatic-exceptions-help|automatic\.exceptions_help|automatic\.inheritance_help/);
   assert.match(markup, /<ha-expansion-panel[^>]*data-pack-exception="device_overrides"[^>]*>\s*<div slot="header" class="automatic-exception-header"><div>[^<]*<\/div><div class="automatic-exception-summary">[^<]*<\/div><\/div>\s*<div slot="icons" class="automatic-exception-actions">/);
   drawer.expandedExceptions.add(row);
   row.enabled = false;

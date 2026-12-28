@@ -9,7 +9,7 @@ from homeassistant.exceptions import HomeAssistantError
 from test_websocket import Connection
 
 from custom_components.alert_manager.analysis_recorder import async_analyze
-from custom_components.alert_manager.const import DATA_MANAGER
+from custom_components.alert_manager.const import DATA_MANAGER, STORAGE_KEY
 from custom_components.alert_manager.history_analysis import Plan, analyze, make_plan
 from custom_components.alert_manager.manager import AlertManager
 from custom_components.alert_manager.models import Rule
@@ -90,6 +90,9 @@ def test_yaml_and_storage_round_trip(data):
         payload(anomaly=True, direction="side"),
         payload(anomaly=True, sensitivity="custom", min_absolute=float("nan")),
         payload(anomaly=True, sensitivity="high", min_percent=0),
+        payload(anomaly=True, sensitivity="custom", min_percent="30"),
+        payload(anomaly=True, sensitivity="custom", extra=True),
+        payload(anomaly=True, sensitivity=["low"]),
         {**payload(), "duration": 10},
         {**payload(), "operator": "equals"},
         {**payload(anomaly=True), "operator": "above"},
@@ -142,6 +145,92 @@ def test_stored_period_discards_obsolete_parts_without_changing_anomalies():
     assert restored.analysis == {"metric": "change", "window": 7200, "confirmations": 6}
     assert restored.evaluation_interval == 7200 and restored.value == 10
     assert config["rules"][1] == anomaly
+
+
+def test_custom_sensitivity_migration_preserves_other_rules_and_imports():
+    original = Rule.create(
+        {
+            **payload(
+                "change",
+                anomaly=True,
+                parts=4,
+                reference_mode="time_slot",
+                reference_periods=14,
+                direction="down",
+            ),
+            "operator": "below",
+            "value": 0.015,
+        }
+    ).as_dict()
+    legacy = {
+        **original,
+        "analysis": {
+            **original["analysis"],
+            "sensitivity": "custom",
+            "min_percent": 30,
+            "min_absolute": 1,
+            "deviations": 4,
+        },
+    }
+    preserved = [
+        Rule.create(payload(anomaly=True, sensitivity=level)).as_dict()
+        for level in ("low", "normal", "high")
+    ]
+    config, changed = _migrate_config_shape(
+        {"rules": [legacy, *preserved], "pack_config_version": 2}
+    )
+    assert changed
+    assert config["rules"] == [original, *preserved]
+    assert _migrate_config_shape(config) == (config, False)
+    assert legacy["analysis"]["sensitivity"] == "custom"
+    imported = parse_rule_yaml(dump_rule_yaml(legacy))
+    assert imported.analysis == original["analysis"]
+    assert imported.operator == "below" and imported.value == 0.015
+    assert "min_percent" not in dump_rule_yaml(imported)
+
+
+def test_migrated_sensitivity_uses_the_same_range_as_a_new_rule():
+    default = payload(anomaly=True, reference_periods=7)
+    legacy = payload(
+        anomaly=True,
+        reference_periods=7,
+        sensitivity="custom",
+        min_percent=30,
+        min_absolute=40,
+        deviations=5,
+    )
+    values = [100] * 7 + [125, 125]
+    result = evaluate(legacy, values, first=8)
+    assert result == evaluate(default, values, first=8)
+    assert result["match"] and result["band"] == (100, 80, 120)
+
+
+def test_custom_sensitivity_is_persisted_as_normal_across_restarts(hass, entry):
+    saved = Rule.create(payload(anomaly=True, direction="down")).as_dict()
+    saved["analysis"].update(
+        sensitivity="custom", min_percent=30, min_absolute=0, deviations=3
+    )
+    hass.stores[STORAGE_KEY] = {
+        "config": {
+            "pack_config_version": 2,
+            "rules": [saved],
+            "monitoring_enabled": False,
+        },
+        "alerts": {},
+    }
+    for _ in range(2):
+        manager = AlertManager(hass, entry)
+        asyncio.run(manager.async_setup())
+        assert not manager.recovery_active
+        (rule,) = manager.rules
+        assert rule.id == saved["id"]
+        assert rule.analysis["sensitivity"] == "normal"
+        assert rule.analysis["direction"] == "down"
+        assert not {"min_percent", "min_absolute", "deviations"} & rule.analysis.keys()
+        assert (
+            hass.stores[STORAGE_KEY]["config"]["rules"][0]["analysis"] == rule.analysis
+        )
+        asyncio.run(manager.async_unload())
 
 
 def test_water_requires_six_separate_twenty_minute_totals_in_live_and_replay():
@@ -273,9 +362,17 @@ def test_robust_band_excludes_confirmation_and_future_samples():
 
 @pytest.mark.parametrize(
     ("direction", "value", "expected"),
-    [("down", -10, True), ("up", -10, False), ("both", 3, False), ("both", 4, True)],
+    [
+        ("down", -10, True),
+        ("up", -10, False),
+        ("both", 0, False),
+        ("both", 3, True),
+        ("both", 4, True),
+    ],
 )
-def test_zero_baseline_absolute_floor_and_direction(direction, value, expected):
+def test_migrated_zero_baseline_drops_custom_floor_and_keeps_direction(
+    direction, value, expected
+):
     data = payload(
         anomaly=True,
         direction=direction,

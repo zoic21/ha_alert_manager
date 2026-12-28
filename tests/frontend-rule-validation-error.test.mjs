@@ -104,22 +104,10 @@ test("advanced and message headers stay neutral without removing the theme fill 
   assert.match(styles, /\.rule-advanced::part\(summary\),\.rule-options::part\(summary\)\{[^}]*background:transparent;[^}]*-webkit-tap-highlight-color:transparent/);
 });
 
-test("rules content reserves the editor position and a visible gap", () => {
-  const panel = new AlertManagerPanel();
-  const styles = compactCss(panel._styles());
-
-  assert.match(
-    styles,
-    /\.rules-layout\.has-editor \[data-rules-table-page\]\{--alert-manager-rule-table-width:calc\(\s*100% - var\(--rule-editor-width\) - var\(--rule-editor-inline-end\) - var\(--rule-editor-content-gap\)\s*\)\}/,
-  );
-  assert.match(
-    styles,
-    /\.rules-layout\{--rule-editor-width:560px;--rule-editor-inline-end:24px;--rule-editor-content-gap:16px;--side-drawer-width:var\(--rule-editor-width\);--side-drawer-inline-end:var\(--rule-editor-inline-end\)\}/,
-  );
-  assert.doesNotMatch(
-    styles,
-    /\.rules-layout\.has-editor \[data-rules-table-page\]\{[^}]*margin-inline-end/,
-  );
+test("the shared drawer floats over the rule list without reserving any table space", () => {
+  const styles = compactCss(new AlertManagerPanel()._styles());
+  assert.match(styles, /ha-card\.side-drawer\{position:fixed;[^}]*inset-inline-end:24px;[^}]*width:var\(--side-drawer-width,560px\)/);
+  assert.doesNotMatch(styles, /\.rules-layout\.has-editor|--rule-editor-content-gap|--alert-manager-rule-table-width/);
 });
 
 test("the rule drawer clips its contents into complete rounded bottom corners", () => {

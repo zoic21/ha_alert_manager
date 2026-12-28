@@ -39,6 +39,7 @@ from .const import (
     STORAGE_MINOR_VERSION,
     STORAGE_VERSION,
 )
+from .history_analysis import migrate_anomaly_sensitivity
 from .models import AlertHistoryEntry, AlertRecord, AlertStatus, normalize_rule_source
 from .pack_migration import (
     migrate_battery_hysteresis,
@@ -771,13 +772,13 @@ def _migrate_config_shape(stored: Any) -> tuple[dict[str, Any], bool]:
                 rule.update(normalized_target)
                 changed = True
             analysis = rule.get("analysis")
-            if (
-                rule.get("source") == "period"
-                and isinstance(analysis, dict)
-                and "parts" in analysis
-            ):
+            if not isinstance(analysis, dict):
+                continue
+            if rule.get("source") == "period" and "parts" in analysis:
                 del analysis["parts"]
                 changed = True
+            elif rule.get("source") == "anomaly":
+                changed |= migrate_anomaly_sensitivity(analysis)
     version = config.get("pack_config_version", 1)
     if (
         isinstance(version, bool)

@@ -3983,7 +3983,6 @@ function replaceBottomSheetContent(sheet, markup, drawerSelector) {
 }
 
 function replaceConfigurationDrawer(root, markup, revealSelector) {
-  root?.querySelector?.(".settings-page")?.classList?.toggle("has-editor", Boolean(markup));
   const currentBottomSheet = root?.querySelector?.(".side-drawer-bottom-sheet");
   const currentDrawer = currentBottomSheet?.querySelector?.(".configuration-drawer")
     ?? root?.querySelector?.(".configuration-drawer");
@@ -4880,6 +4879,7 @@ async function switchNotificationEditor(panel) {
 // Source: frontend-src/components/history-rule.js
 const periodWindows = [300,600,900,1200,1800,3600,7200,10800,14400,21600,28800,43200,86400];
 const anomalyWindows = periodWindows.filter((seconds) => seconds !== 1200);
+const anomalySensitivities = ["high", "normal", "low"];
 const anomalyMetrics = ["change","delta","sum","mean","min","max","duration","count"];
 const periodMetrics = anomalyMetrics.filter((metric) => !["min", "max", "sum"].includes(metric));
 
@@ -4909,32 +4909,32 @@ function historySettings(rule, read = () => undefined) {
     metric, window: Number(get("window", anomaly ? 86400 : 7200)),
     confirmations: Number(get("confirmations", anomaly ? 2 : 1)),
   };
-  if (["count", "duration"].includes(metric)) config.target_state = get("target_state", anomaly ? "on" : "");
+  if (["count", "duration"].includes(metric)) config.target_state = get("target_state", "");
   if (anomaly) {
     const mode = get("reference_mode");
     if (mode !== "previous" && referenceModes.includes(mode)) config.reference_mode = mode;
     else if (config.window === 86400) config.reference_mode = "time_slot";
     const direction = rule.operator === "above" ? "up" : rule.operator === "below" ? "down" : "both";
     config.direction = get("direction", direction);
-    config.sensitivity = get("sensitivity", "normal");
+    const sensitivity = get("sensitivity");
+    config.sensitivity = anomalySensitivities.includes(sensitivity) ? sensitivity : "normal";
     config.reference_periods = Number(get("reference_periods", referenceLimits(config.reference_mode, config.window).initial));
-    if (config.sensitivity === "custom") {
-      config.min_percent = Number(get("min_percent", 20));
-      config.min_absolute = Number(get("min_absolute", 0));
-      config.deviations = Number(get("deviations", 3));
-    }
-    if (metric === "change") config.parts = Number(get("parts", 1));
+    // Existing meter subdivisions remain effective and editable in YAML.
+    if (metric === "change" && rule.analysis?.parts > 1) config.parts = rule.analysis.parts;
   }
   return config;
 }
 
 function resizeAnomalyWindow(draft, before) {
   const config = draft.analysis;
-  const parts = config.window * (config.parts ?? 1) / before.window;
-  const regular = config.parts > 1;
-  const keepParts = regular && Number.isInteger(parts) && parts >= 2 && parts <= 12;
-  if (config.metric === "change") config.parts = keepParts ? parts : 1;
-  draft._timingReset = regular && !keepParts;
+  if (!before.parts) return;
+  const parts = config.window * before.parts / before.window;
+  if (Number.isInteger(parts) && parts >= 2 && parts <= 12) {
+    config.parts = parts;
+  } else {
+    delete config.parts;
+    draft._timingReset = true;
+  }
 }
 
 function analysisControls(rule, settings) {
@@ -4942,13 +4942,9 @@ function analysisControls(rule, settings) {
     return { metric: periodMetrics, window: periodWindows, confirmations: historyConfirmations };
   }
   const controls = { metric: anomalyMetrics, window: anomalyWindows, confirmations: historyConfirmations };
-  if (settings.metric === "change") {
-    // Shortest intervals first. One part means the switch is off.
-    controls.parts = Array.from({ length: 11 }, (_, i) => 12 - i).filter((n) => settings.window % (300 * n) === 0);
-  }
   controls.reference_mode = settings.window === 86400 ? referenceModes.slice(1) : referenceModes;
   controls.direction = ["both","up","down"];
-  controls.sensitivity = ["high","normal","low","custom"];
+  controls.sensitivity = anomalySensitivities;
   return controls;
 }
 
@@ -4965,7 +4961,7 @@ function hydrateAnalysis(panel, onPreviewChange) {
   const period = rule.source === "period";
   const duration = (seconds) => panel._durationText(seconds);
   const t = (id, args) => panel._t(`rules.analysis.${id}`, args);
-  if (period && settings.target_state !== undefined) {
+  if (settings.target_state !== undefined) {
     // Recorder treats unknown and unavailable as gaps, never as state entries.
     const selector = { state: { entity_id: rule.entity_ids, hide_states: ["unknown", "unavailable"] } };
     panel._configureSelector("rule-analysis-target_state", selector, settings.target_state, (state) => {
@@ -4975,33 +4971,7 @@ function hydrateAnalysis(panel, onPreviewChange) {
       onPreviewChange?.();
     });
   }
-  const bindSwitch = (name, checked, apply) => {
-    const selector = `#rule-analysis-${name}`;
-    const toggle = panel.shadowRoot?.querySelector?.(selector);
-    if (!toggle) return;
-    toggle.checked = checked;
-    toggle.onchange = async () => {
-      panel._captureRuleDraft();
-      apply(panel._editingRule, toggle.checked);
-      panel._ruleDirty = true;
-      panel._clearRuleEditorError();
-      panel._clearRuleTestResult();
-      panel._refreshRuleConditionSection({ openAdvanced: true });
-      const next = panel.shadowRoot.querySelector(selector);
-      await next?.updateComplete;
-      if (next?.isConnected) next.focus({ preventScroll: true });
-    };
-  };
-  bindSwitch("regular", settings.parts > 1, (draft, enabled) => {
-    delete draft._timingReset;
-    draft.analysis.parts = enabled ? (choices.parts.includes(4) ? 4 : choices.parts.at(-1)) : 1;
-  });
-  bindSwitch("threshold", !comparisonFreeRule(rule.source, rule.operator), (draft, enabled) => {
-    draft.operator = enabled ? (draft.analysis.direction === "down" ? "below" : "above") : "equals";
-    draft.value = "";
-  });
   for (const [name, values] of Object.entries(choices)) {
-    if (name === "parts" && settings.parts === 1) continue;
     const current = settings[name] ?? values[0];
     const options = values.map((value) => ({
       value: String(value),
@@ -5009,7 +4979,6 @@ function hydrateAnalysis(panel, onPreviewChange) {
         : name === "window" && value === 86400 ? t("hours_24")
         : name === "window" ? duration(value)
         : name === "reference_mode" ? t(referenceLabel(value, settings))
-        : name === "parts" ? duration(settings.window / value)
         : t(value),
     }));
     // Allow editing saved rules without offering retired measurements for new ones.
@@ -5020,11 +4989,18 @@ function hydrateAnalysis(panel, onPreviewChange) {
       panel._captureRuleDraft();
       const draft = panel._editingRule;
       draft.analysis[name] = typeof values[0] === "number" ? Number(value) : value;
-      if (period && name === "metric" && value !== settings.metric) {
+      if (name === "metric" && value !== settings.metric) {
         // A count, a duration and a sensor reading have incompatible thresholds.
         if ([settings.metric, value].some((metric) => metric === "duration" || metric === "count")) {
-          draft.value = Array.isArray(draft.value) ? ["", ""] : "";
+          if (period) {
+            draft.value = Array.isArray(draft.value) ? ["", ""] : "";
+          } else if (!comparisonFreeRule(draft.source, draft.operator)) {
+            draft.operator = "equals";
+            draft.value = "";
+            draft._thresholdReset = true;
+          }
         }
+        if (settings.parts) draft._timingReset = true;
         alignDeltaThreshold(draft);
       }
       if (name === "reference_mode") {
@@ -5038,14 +5014,9 @@ function hydrateAnalysis(panel, onPreviewChange) {
       }
       if (!period && name === "window") resizeAnomalyWindow(draft, settings);
       panel._ruleDirty = true;
-      if (name === "metric" || name === "parts") {
-        delete draft._timingReset;
-        const notice = panel.shadowRoot?.querySelector?.("[data-timing-reset]");
-        if (notice) notice.hidden = true;
-      }
-      if (["window", "metric", "reference_mode", "sensitivity"].includes(name)) {
+      if (["window", "metric", "reference_mode"].includes(name)) {
         draft.analysis = historySettings(draft);
-        panel._refreshRuleConditionSection({ openAdvanced: draft._timingReset || (name === "sensitivity" && value === "custom") });
+        panel._refreshRuleConditionSection();
       } else onPreviewChange?.();
     });
   }
@@ -5068,9 +5039,9 @@ function alignDeltaThreshold(rule) {
   }
 }
 
-function periodStateLabel(rule, hass) {
+function historyStateLabel(rule, hass) {
   const raw = rule?.analysis?.target_state;
-  if (rule?.source !== "period" || !raw || typeof hass?.formatEntityState !== "function") return raw;
+  if (!raw || typeof hass?.formatEntityState !== "function") return raw;
   let label;
   for (const id of rule.entity_ids ?? []) {
     const entity = hass.states?.[id];
@@ -5096,19 +5067,11 @@ function scaleVolume(value, factor) {
   return Number((Number(value) * factor).toPrecision(15));
 }
 
-function analysisMargins(config, unit, t) {
-  return t("rules.analysis.advanced_values", {
-    percent: config.min_percent,
-    absolute: [config.min_absolute, analysisUnit(config, unit)].filter((v) => v !== "").join(" "),
-    factor: config.deviations,
-  });
-}
-
 function analysisSelect(name, t, label = name) {
   return `<div class="field analysis-${name}"><ha-select id="rule-analysis-${name}" data-field="rule-analysis-${name}" label="${esc(t(`rules.analysis.${label}`))}"></ha-select></div>`;
 }
 
-function renderAnalysisFields({ rule, t, renderTextField, renderNumberField, comparison, unit }) {
+function renderAnalysisFields({ rule, t, renderNumberField, comparison }) {
   const config = historySettings(rule);
   const label = (name) => t(`rules.analysis.${name}`);
   const choices = analysisControls(rule, config);
@@ -5118,15 +5081,14 @@ function renderAnalysisFields({ rule, t, renderTextField, renderNumberField, com
     label(period && ["duration", "delta"].includes(config.metric) ? `help_period_${config.metric}` : `help_${config.metric}`),
     period ? label("period_help") : label(config.reference_mode ? `${config.reference_mode}_help` : "anomaly_help"),
     config.reference_mode && label("slot_help"),
-    !period && label("threshold_help"),
     !period && label("recorder_help"), label("simulate_help"),
   ].filter(Boolean).join(" ");
   const help = `<ha-icon-button data-analysis-help aria-label="${esc(label("help"))}" title="${esc(label("help"))}" aria-expanded="false" aria-controls="analysis-help">
     <ha-icon icon="mdi:help-circle-outline"></ha-icon>
   </ha-icon-button>`;
-  const target = config.target_state === undefined ? "" : period
-    ? `<div class="field analysis-target"><ha-selector id="rule-analysis-target_state" data-field="rule-analysis-target_state" label="${esc(label("target_state"))}" required></ha-selector></div>`
-    : renderTextField("rule-analysis-target_state", label("target_state"), config.target_state, true, "name", "analysis-target", true);
+  const target = config.target_state === undefined ? "" : `<div class="field analysis-target">
+    <ha-selector id="rule-analysis-target_state" data-field="rule-analysis-target_state" label="${esc(label("target_state"))}" required></ha-selector>
+  </div>`;
   const measure = `<small id="analysis-help" hidden>${esc(info)}</small>
     <div class="analysis-grid analysis-measure">
       ${select("metric")}${select("window", period ? "slice" : "window")}
@@ -5137,43 +5099,23 @@ function renderAnalysisFields({ rule, t, renderTextField, renderNumberField, com
     const fields = `${measure}
       <div class="analysis-grid analysis-detection">${comparison}</div>
       ${repeat}`;
-    return { fields, help, advanced: "" };
+    return { fields, help };
   }
   const limits = referenceLimits(config.reference_mode, config.window);
-  const numeric = (name, min, max, suffix, title = name, accessible = title) => renderNumberField(
-    `rule-analysis-${name}`, label(title), config[name], suffix, min, max,
-    { nameMode: "name", step: min === 0 ? "any" : "1", inset: true, accessible: label(accessible) },
+  const referencePeriods = renderNumberField(
+    "rule-analysis-reference_periods", label("reference"), config.reference_periods,
+    label(`${limits.unit}_unit`), limits.min, limits.max,
+    { nameMode: "name", inset: true, accessible: label(`reference_${limits.unit}s`) },
   );
-  const referencePeriods = numeric("reference_periods", limits.min, limits.max, label(`${limits.unit}_unit`), "reference", `reference_${limits.unit}s`);
-  const custom = config.sensitivity === "custom";
-  const toggle = (name, title, enabled) => `<div class="switch-field-row">
-    <span class="field-label">${esc(label(title))}</span>
-    <ha-switch id="rule-analysis-${name}" aria-label="${esc(label(title))}" ${enabled ? "checked" : ""}></ha-switch>
-  </div>`;
-  const regular = config.parts > 1;
-  const margins = custom ? `<small data-analysis-margins>${esc(analysisMargins(config, unit, t))}</small>` : "";
-  const advanced = `
-      ${rule._timingReset ? `<small data-timing-reset role="status">${esc(label("timing_reset"))}</small>` : ""}
-      ${choices.parts?.length ? toggle("regular", "require_regular", regular) : ""}
-      ${regular ? `<div class="analysis-grid analysis-regular">
-        ${select("parts")}
-        <small data-interval-hint>${esc(label(choices.parts.length === 1 ? "parts_five" : "parts_help"))}</small>
-      </div>` : ""}
-      ${toggle("threshold", "require_threshold", Boolean(comparison))}
-      ${comparison ? `<div class="analysis-grid analysis-threshold">${comparison}</div>` : ""}
-      ${custom ? `<div class="analysis-grid analysis-three">
-        ${numeric("min_percent", 0, 10000, "%")}
-        ${numeric("min_absolute", 0, 1e12, analysisUnit(config, unit))}
-        ${numeric("deviations", 0, 20, "")}
-      </div>
-      <small>${esc(label("advanced_help"))}</small>` : ""}`;
   const fields = `${measure}
     <div class="analysis-grid analysis-detection">
       ${select("reference_mode")}${referencePeriods}
       ${select("direction")}${select("sensitivity")}
     </div>
-    ${repeat}`;
-  return { fields, advanced, margins, help };
+    ${repeat}
+    ${rule._thresholdReset ? `<small role="status">${esc(label("threshold_reset"))}</small>` : ""}
+    ${rule._timingReset ? `<small data-timing-reset role="status">${esc(label("timing_reset"))}</small>` : ""}`;
+  return { fields, help };
 }
 
 function analysisSummary(rule, t, unit, language, stateLabel) {
@@ -5182,7 +5124,7 @@ function analysisSummary(rule, t, unit, language, stateLabel) {
   const window = settings.window === 86400
     ? t("rules.analysis.hours_24") : durationText.call({ _t: t }, settings.window);
   const interval = rule.source === "period" && settings.confirmations > 1 ? `${settings.confirmations} × ${window}` : window;
-  const state = rule.source === "period" && settings.target_state ? ` · ${stateLabel || settings.target_state}` : "";
+  const state = settings.target_state ? ` · ${stateLabel || settings.target_state}` : "";
   const base = `${t(`rules.analysis.${settings.metric}`)}${state} · ${interval}${mode}`;
   const direction = rule.source === "anomaly" ? ` · ${t(`rules.analysis.${settings.direction}`)}` : "";
   if (comparisonFreeRule(rule.source, rule.operator)) return base + direction;
@@ -5315,7 +5257,9 @@ function historyPreview(rule, unit, tr, duration, format, stateLabel) {
   const schedule = [];
   if (lookback) schedule.push(tr(mode || "periods", { count: lookback }));
   schedule.push(tr(step === 3600 ? "hourly" : "rolling", { duration: duration(step) }));
-  return [condition, "", [...details, schedule.join(" ")]];
+  details.push(schedule.join(" "));
+  if (hasThreshold || config.parts > 1) details.push(tr("yaml_condition"));
+  return [condition, "", details];
 }
 
 function standardPreview(rule, unit, tr, duration, format) {
@@ -5593,9 +5537,9 @@ function validateRuleDraft(draft) {
     if (missingInactivityAttribute(draft)) {
       return { valid: false, errorKey: "rules.inactivity_attribute_required" };
     }
-    if (draft.source === "period" && ["duration", "count"].includes(draft.analysis?.metric)) {
+    if (isAnalysisSource(draft.source) && ["duration", "count"].includes(draft.analysis?.metric)) {
       if (!draft.analysis.target_state?.trim()) return { valid: false, errorKey: "rules.analysis.state_required" };
-      if (draft.analysis.metric === "count" && [draft.value].flat().some((v) =>
+      if (draft.source === "period" && draft.analysis.metric === "count" && [draft.value].flat().some((v) =>
         !String(v ?? "").trim() || !Number.isSafeInteger(Number(v)) || Number(v) < 0)) {
         return { valid: false, errorKey: "rules.analysis.count_invalid" };
       }
@@ -5619,35 +5563,31 @@ function refreshRuleEditor() {
       this._render();
       return;
     }
-    const editorOpen = this._editingRule !== null;
-    const closing = !editorOpen && layout.classList.contains("has-editor");
-    const markup = editorOpen ? this._renderRuleEditor() : "";
+    const markup = this._editingRule ? this._renderRuleEditor() : "";
     const sheet = layout.querySelector?.(".side-drawer-bottom-sheet");
     if (!replaceBottomSheetContent(sheet, markup, ".rule-editor-drawer")) {
       layout.querySelectorAll(".rule-editor-backdrop,.rule-editor-drawer,.side-drawer-bottom-sheet").forEach((node) => node.remove());
       if (markup) layout.insertAdjacentHTML("beforeend", markup);
     }
-    layout.classList.toggle("has-editor", editorOpen);
-    layout.style.setProperty("--rule-editor-width", `${this._ruleEditorWidth}px`);
     this._hydrateSelectors();
     this._hydrateYamlEditor();
-    this._syncRuleTableEditingHighlight(closing);
+    this._syncRuleTableEditingHighlight();
 }
 
-function refreshRuleConditionSection({ openAdvanced = false } = {}) {
+function refreshRuleConditionSection() {
     const section = this.shadowRoot?.querySelector?.("[data-rule-condition-section]");
     if (!section) {
       this._refreshRuleEditor();
       return;
     }
     section.outerHTML = renderRuleConditionSection({
-      advancedOpen: openAdvanced || section.querySelector?.(".rule-advanced")?.expanded,
+      advancedOpen: section.querySelector?.(".rule-advanced")?.expanded,
       optionsOpen: section.querySelector?.(".rule-options")?.expanded,
       mobile: useRuleSourceSheet(this),
       ...ruleInstabilityOptions(this),
       rule: normalizeRuleDraft(this._editingRule ?? {}),
       sequenceUnit: sequenceRuleUnit(this._editingRule, this._hass?.states),
-      stateLabel: periodStateLabel(this._editingRule, this._hass),
+      stateLabel: historyStateLabel(this._editingRule, this._hass),
       language: this._language,
       renderTextField: (...args) => this._textField(...args),
       renderNumberField: (...args) => this._numberField(...args),
@@ -5902,7 +5842,7 @@ function renderRuleEditorPanel() {
     return renderRuleEditor({
       rule: normalizeRuleDraft(this._editingRule ?? {}),
       sequenceUnit: sequenceRuleUnit(this._editingRule, this._hass?.states),
-      stateLabel: periodStateLabel(this._editingRule, this._hass),
+      stateLabel: historyStateLabel(this._editingRule, this._hass),
       language: this._language,
       mode: this._ruleEditorMode,
       busy: this._busy,
@@ -6111,16 +6051,13 @@ function updateRulePreview(panel) {
   const t = (key, vars) => panel._t(key, vars);
   const unit = sequenceRuleUnit(rule, panel._hass?.states);
   for (const label of section.querySelectorAll?.("[data-comparison-unit]") ?? []) label.textContent = unit;
-  const markup = renderRulePreview(rule, t, unit, panel._language, periodStateLabel(rule, panel._hass));
+  const markup = renderRulePreview(rule, t, unit, panel._language, historyStateLabel(rule, panel._hass));
   if (preview.innerHTML !== markup) preview.innerHTML = markup;
   const instability = section.querySelector?.("[data-instability-summary]");
   if (instability) {
     const text = ruleInstabilitySummary(rule, panel._config?.automatic?.flapping, panel._hass, t);
     if (instability.textContent !== text) instability.textContent = text;
   }
-  if (!isAnalysisSource(rule.source)) return;
-  const margins = section.querySelector("[data-analysis-margins]");
-  if (margins) margins.textContent = analysisMargins(rule.analysis, unit, t);
 }
 
 function renderRuleConditionSection(context) {
@@ -6140,9 +6077,9 @@ function renderRuleConditionSection(context) {
     const template = historical || sequence ? "" : `<div class="field full rule-template-field"><ha-selector id="rule-condition-template" label="${esc(t(templateKey))}" ${requiredTemplate ? 'required aria-required="true"' : ""} helper="${esc(t(templateHelp))}"></ha-selector></div>`;
     const delay = historical || sequence ? "" : renderNumberField("duration", t("rules.duration"), rule.duration, t("units.seconds"), 0, MAX_DURATION_SECONDS, { nameMode: "name" });
     const unit = historical ? analysisUnit(historySettings(rule), sequenceUnit) : sequenceUnit;
-    const comparison = comparisonFree ? "" : `<div class="field${RANGE_RULE_OPERATORS.has(rule.operator) ? " full" : ""}"><ha-select id="rule-operator" data-field="operator" label="${esc(t(historical ? "rules.condition" : "rules.operator"))}"></ha-select></div>${renderRuleValues({ rule, t, unit, inset: true })}`;
-    const analysis = historical ? renderAnalysisFields({ rule, t, renderTextField, renderNumberField, comparison, unit: sequenceUnit }) : null;
-    const advanced = analysis?.advanced ?? renderRuleAdvancedFields(context, requiredTemplate ? "" : template);
+    const comparison = comparisonFree || rule.source === "anomaly" ? "" : `<div class="field${RANGE_RULE_OPERATORS.has(rule.operator) ? " full" : ""}"><ha-select id="rule-operator" data-field="operator" label="${esc(t(historical ? "rules.condition" : "rules.operator"))}"></ha-select></div>${renderRuleValues({ rule, t, unit, inset: true })}`;
+    const analysis = historical ? renderAnalysisFields({ rule, t, renderNumberField, comparison }) : null;
+    const advanced = historical ? "" : renderRuleAdvancedFields(context, requiredTemplate ? "" : template);
     return `<div data-rule-condition-section><section class="rule-editor-section">
         <div class="rule-section-heading rule-condition-heading">
           <div class="rule-condition-title"><h3>${esc(t("rules.condition"))}</h3>${analysis?.help ?? ""}</div>
@@ -6161,7 +6098,6 @@ function renderRuleConditionSection(context) {
           <div slot="header" class="rule-advanced-title">
             <ha-icon icon="mdi:tune-variant" aria-hidden="true"></ha-icon>
             <span>${esc(t("rules.analysis.advanced"))}</span>
-            ${analysis?.margins ?? ""}
           </div>
           ${advanced}
         </ha-expansion-panel>` : ""}
@@ -6186,10 +6122,9 @@ function renderRuleValues({ rule, t, unit = "", inset = false }) {
       const litres = periodInLitres(rule, unit);
       const periodMetric = rule.source === "period" ? rule.analysis?.metric : null;
       const delta = deltaDirection(rule);
-      const threshold = rule.source === "period" ? "rules.analysis.slice_threshold" : "rules.analysis.threshold";
       return (range ? ["lower-bound", "upper-bound"] : ["value"]).map((name, index) => {
         const raw = values[index] ?? "";
-        const title = t(isAnalysisSource(rule.source) && !range ? threshold : `rules.${name.replace("-", "_")}`);
+        const title = t(rule.source === "period" && !range ? "rules.analysis.slice_threshold" : `rules.${name.replace("-", "_")}`);
         if (periodMetric === "duration") {
           return renderDurationField(`rule-analysis-${name}`, title, raw, 0, rule.analysis.window, { attributes: { "data-field": name } });
         }
@@ -6217,7 +6152,7 @@ function ruleValueList(value) {
 }
 
 function ruleSummary(rule) {
-    if (isAnalysisSource(rule.source)) return analysisSummary(rule, (key, vars) => this._t(key, vars), sequenceRuleUnit(rule, this._hass?.states), this._language, periodStateLabel(rule, this._hass));
+    if (isAnalysisSource(rule.source)) return analysisSummary(rule, (key, vars) => this._t(key, vars), sequenceRuleUnit(rule, this._hass?.states), this._language, historyStateLabel(rule, this._hass));
     if (rule.source === "value_sequence") return this._t("rules.sequence_summary", { count: rule.steps?.length ?? 0 });
     if (TRANSITION_RULE_SOURCES.has(rule.source)) return this._t("conditions.rule.transition", { from_value: rule.from_value, to_value: rule.to_value });
     if (rule.source === "jinja") return this._t("conditions.rule.jinja", { duration: "" });
@@ -6387,13 +6322,7 @@ function setRuleEditorWidth(width) {
     const viewportWidth = Number(window.innerWidth) || 1400;
     const maximum = Math.max(360, Math.min(800, viewportWidth - 64));
     this._ruleEditorWidth = Math.round(Math.min(maximum, Math.max(360, width)));
-    // Configuration drawers are mounted outside the scrolling page. Keep their
-    // width on the host so replacements and the page reserve share the same value.
-    this.style?.setProperty("--configuration-editor-width", `${this._ruleEditorWidth}px`);
-    this.shadowRoot.querySelector(".rules-layout")?.style.setProperty(
-      "--rule-editor-width",
-      `${this._ruleEditorWidth}px`,
-    );
+    this.style?.setProperty("--side-drawer-width", `${this._ruleEditorWidth}px`);
 }
 
 function stopRuleEditorResize() {
@@ -6650,6 +6579,7 @@ function hydrateRuleEditorControls() {
           rule.analysis.window = 900;
         }
         delete rule._timingReset;
+        delete rule._thresholdReset;
         rule.evaluation_interval = 0;
         const hasThreshold = wasHistorical && VARIATION_RULE_OPERATORS.has(rule.operator)
           && [rule.value].flat().some((item) => String(item ?? "").trim());
@@ -6657,7 +6587,12 @@ function hydrateRuleEditorControls() {
           rule.operator = value === "period" ? "above" : "equals";
           rule.value = "";
         }
+        // Infer the anomaly direction before dropping the period threshold.
         rule.analysis = historySettings(rule);
+        if (value === "anomaly" && hasThreshold) {
+          rule.operator = "equals";
+          rule.value = "";
+        }
         rule.duration = 0;
         rule.condition_template = "";
       }
@@ -8261,18 +8196,12 @@ const RULES_TABLE_HYDRATED = Symbol("alert-manager-rules-table-hydrated");
 const RULES_FILTER_HYDRATED = Symbol("alert-manager-rules-filter-hydrated");
 const RULES_TABLE_EDITING_RULE = Symbol("alert-manager-rules-table-editing-rule");
 
-async function applyRuleTableEditorState(tablePage, editingRuleId, closing = false) {
+async function applyRuleTableEditorState(tablePage, editingRuleId) {
     const selectedId = editingRuleId ? String(editingRuleId) : null;
     tablePage[RULES_TABLE_EDITING_RULE] = selectedId;
     if (tablePage.updateComplete) await tablePage.updateComplete;
     if (tablePage[RULES_TABLE_EDITING_RULE] !== selectedId) return;
     const table = tablePage.shadowRoot?.querySelector?.("ha-data-table");
-    table?.style?.setProperty(
-      "width",
-      "var(--alert-manager-rule-table-width, 100%)",
-    );
-    // HA caches overflowing row widths in pixels until the next table update.
-    if (closing && !tablePage.narrow) table?.requestUpdate?.();
     if (table?.updateComplete) await table.updateComplete;
     if (tablePage[RULES_TABLE_EDITING_RULE] !== selectedId) return;
     table?.select?.(selectedId ? [selectedId] : [], true);
@@ -8326,9 +8255,9 @@ function refreshRulesData() {
     this._refreshUiState();
 }
 
-function syncRuleTableEditingHighlight(closing) {
+function syncRuleTableEditingHighlight() {
     const tablePage = this.shadowRoot?.querySelector?.("[data-rules-table-page]");
-    if (tablePage) void applyRuleTableEditorState(tablePage, this._editingRule?.id, closing);
+    if (tablePage) void applyRuleTableEditorState(tablePage, this._editingRule?.id);
 }
 
 function ruleTableColumns(context) {
@@ -8578,8 +8507,8 @@ function ruleFilterContext(panel, rows) {
 }
 
 function renderRules(context) {
-    const { editorOpen, editor, editorWidth, pageMessages, t } = context;
-    return `<div class="rules-layout ${editorOpen ? "has-editor" : ""}" style="--rule-editor-width:${editorWidth}px">
+    const { editor, pageMessages, t } = context;
+    return `<div class="rules-layout">
       <hass-tabs-subpage-data-table
         id="panel-shell"
         data-rules-table-page
@@ -8608,12 +8537,9 @@ function renderRules(context) {
 
 function renderRulesPanel() {
     this._ensureRulesTableState();
-    const editorOpen = this._editingRule !== null;
     return renderRules({
-      editorOpen,
       ...ruleFilterContext(this, this._ruleTableRows()),
-      editor: editorOpen ? this._renderRuleEditor() : "",
-      editorWidth: this._ruleEditorWidth,
+      editor: this._editingRule ? this._renderRuleEditor() : "",
       pageMessages: this._renderPageMessages(),
     });
 }
@@ -9135,7 +9061,6 @@ function renderAutomaticConfigurationDrawer(context) {
     return control;
   };
   const content = `<div class="fields configuration-drawer-fields automatic-configuration-fields">
-    ${!exceptions.length || exclusionOnly(pack) ? "" : `<ha-expansion-panel left-chevron class="field full automatic-exceptions-help" header="${esc(t("automatic.exceptions_help"))}"><small>${esc(t("automatic.inheritance_help"))}</small></ha-expansion-panel>`}
     ${sourceField(pack) ? `<div class="field full"><span class="field-label">${esc(t("automatic.source_context"))}</span><ha-selector id="auto-${pack.id}-source-context"></ha-selector></div>` : ""}
     ${sourceId ? `<div class="field full switch-field-row"><span class="field-label">${esc(t("automatic.source_enabled"))}</span><ha-switch id="auto-${pack.id}-source-enabled" aria-label="${esc(t("automatic.source_enabled"))}" ${scope && scope.enabled !== false ? "checked" : ""}></ha-switch></div>` : `<div class="field full"><span class="field-label">${esc(t("automatic.labels"))}</span><ha-selector id="auto-${pack.id}-labels"></ha-selector></div>`}
     ${scope ? `<div class="automatic-pack-settings">${fields.map(renderDefault).join("")}</div>`
@@ -9472,7 +9397,7 @@ function renderSettings(context) {
       renderNumberField, t,
     } = context;
     const ignoredReferences = settingsDraft.coherence_ignored_entity_references;
-    return `<div class="stack settings-page${configurationDrawer ? " has-editor" : ""}">
+    return `<div class="stack settings-page">
       ${renderSettingsNavigation(t)}
       <form id="settings-form" class="stack settings-form">
       <ha-card id="settings-section-general" outlined class="panel settings-card settings-scroll-section"><h2>${esc(t("settings.general"))}</h2><div class="settings-grid">
@@ -10749,27 +10674,6 @@ const settingsStyles = `
     max-width: 1120px;
     margin-inline: auto;
   }
-  .configuration-drawer {
-    --side-drawer-width: var(--configuration-editor-width, 560px);
-  }
-  @media (min-width: 1001px) {
-    :host {
-      container-type: inline-size;
-    }
-    /* Leave 320px for settings, two 24px page insets and a 16px gap. */
-    .settings-page.has-editor, .configuration-drawer {
-      --side-drawer-width: clamp(360px, 100cqi - 384px, var(--configuration-editor-width, 560px));
-    }
-    /* Preserve the closed page's centered left edge. Only its right edge
-       follows the drawer; the existing maximum prevents any expansion. */
-    .settings-page.has-editor {
-      grid-template-columns: minmax(0, 1fr);
-      --settings-page-left-offset: max(0px, calc((100% - 1120px) / 2));
-      width: calc(100% - var(--settings-page-left-offset) - var(--side-drawer-width) - 16px);
-      margin-inline-start: var(--settings-page-left-offset);
-      margin-inline-end: auto;
-    }
-  }
   .settings-card {
     display: grid;
     gap: 18px;
@@ -11771,7 +11675,6 @@ const settingsStyles = `
   }
   .automatic-exception .pack-settings-values[hidden] { display: none; }
   .automatic-exception .pack-setting-field > .field-label { min-height: 0; }
-  .automatic-exceptions-help small { display: block; padding: 0 12px 12px; }
   .automatic-exception-target {
     display: flex;
     width: 100%;
@@ -11860,21 +11763,6 @@ const ruleEditorStyles = `
   .rules-header ha-button {
     flex: none;
   }
-  .rules-layout {
-    --rule-editor-width: 560px;
-    --rule-editor-inline-end: 24px;
-    --rule-editor-content-gap: 16px;
-    --side-drawer-width: var(--rule-editor-width);
-    --side-drawer-inline-end: var(--rule-editor-inline-end);
-  }
-  .rules-layout [data-rules-table-page] {
-    --alert-manager-rule-table-width: 100%;
-  }
-  .rules-layout.has-editor [data-rules-table-page] {
-    --alert-manager-rule-table-width: calc(
-      100% - var(--rule-editor-width) - var(--rule-editor-inline-end) - var(--rule-editor-content-gap)
-    );
-  }
   ha-card.side-drawer {
     position: fixed;
     /* Override ha-card's 300ms transition so resizing follows the pointer. */
@@ -11882,7 +11770,7 @@ const ruleEditorStyles = `
     z-index: 6;
     inset-block-start: calc(var(--header-height, 56px) + 16px);
     inset-block-end: 16px;
-    inset-inline-end: var(--side-drawer-inline-end, 24px);
+    inset-inline-end: 24px;
     width: var(--side-drawer-width, 560px);
     max-width: calc(100vw - 64px);
     display: flex;
@@ -12181,13 +12069,10 @@ const ruleEditorStyles = `
     grid-template-columns: repeat(2, minmax(0, 1fr));
     align-items: start;
   }
-  .analysis-settings > .analysis-confirmations:only-child, .analysis-regular > small:only-child,
+  .analysis-settings > .analysis-confirmations:only-child,
   .analysis-measure > .analysis-target, .analysis-grid > .full { grid-column: 1 / -1; }
   .analysis-detection:has(> .duration-field) { align-items: end; }
-  .analysis-regular { align-items: center; }
-  .analysis-regular > small { margin: 0; }
   .analysis-detection, .analysis-settings { margin-top: 12px; }
-  .rule-advanced .analysis-three { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.17fr); margin-top: 6px; }
   .rule-advanced-title {
     display: flex;
     align-items: center;
@@ -12195,8 +12080,6 @@ const ruleEditorStyles = `
     padding-block: 8px;
     min-width: 0;
   }
-  .rule-advanced-title small { margin: 0; margin-inline-start: auto; text-align: end; overflow-wrap: anywhere; }
-  .rule-advanced[expanded] .rule-advanced-title small { display: none; }
   .analysis-results {
     display: grid;
     gap: 8px;
@@ -12345,23 +12228,6 @@ const stateStyles = `
 
 // Source: frontend-src/styles/responsive-styles.js
 const responsiveStyles = `
-  @container (max-width: 548px) {
-    .rule-advanced .analysis-three {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-    .rule-advanced .analysis-three > .field:last-child:nth-child(odd) {
-      grid-column: 1 / -1;
-    }
-  }
-  @container (max-width: 530px) {
-    .analysis-settings, .analysis-regular { grid-template-columns: minmax(0, 1fr); }
-    .rule-advanced-title {
-      display: grid;
-      grid-template-columns: auto minmax(0, 1fr);
-      gap: 2px 8px;
-    }
-    .rule-advanced-title small { grid-column: 2; margin: 0; text-align: start; }
-  }
   @container (min-width: 496px) {
     .analysis-measure { grid-template-columns: minmax(282px, 1fr) minmax(0, 1fr); }
   }
@@ -12377,7 +12243,7 @@ const responsiveStyles = `
     .rule-condition-heading ha-button { max-width: 100%; }
   }
   @container (max-width: 350px) {
-    .fields.rule-condition-fields, .analysis-grid, .rule-advanced .analysis-three {
+    .fields.rule-condition-fields, .analysis-grid {
       grid-template-columns: minmax(0, 1fr);
     }
   }
@@ -12629,9 +12495,6 @@ const responsiveStyles = `
   @media (max-width: 1000px) {
     .summary {
       grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-    .rules-layout.has-editor [data-rules-table-page] {
-      --alert-manager-rule-table-width: 100%;
     }
     .side-drawer-backdrop {
       display: block;

@@ -223,7 +223,7 @@ def test_crossing_clock_change_is_indeterminate(month, day):
     assert result["match"] is None and result["missing"] == 1
 
 
-def test_midnight_raw_state_spans_and_custom_floor():
+def test_midnight_raw_state_spans_use_normal_sensitivity_after_migration():
     rule = slot_rule(
         "duration",
         target_state="on",
@@ -238,7 +238,11 @@ def test_midnight_raw_state_spans_and_custom_floor():
         row(start, start + 240, state="on"),
         row(start + 240, end, state="off"),
     ]
-    assert not analyze(rule, plan, rows)["match"]
+    assert rule.analysis["sensitivity"] == "normal"
+    assert "min_absolute" not in rule.analysis
+    assert not analyze(rule, plan, [row(start - 18 * DAY, end, state="off")])["match"]
+    result = analyze(rule, plan, rows)
+    assert result["match"] and result["value"] == 240
     rows = [row(start - 18 * DAY, start, state="off"), row(start, end, state="on")]
     result = analyze(rule, plan, rows)
     assert result["match"] and result["value"] == HOUR

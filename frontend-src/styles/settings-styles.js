@@ -36,27 +36,6 @@ export const settingsStyles = `
     max-width: 1120px;
     margin-inline: auto;
   }
-  .configuration-drawer {
-    --side-drawer-width: var(--configuration-editor-width, 560px);
-  }
-  @media (min-width: 1001px) {
-    :host {
-      container-type: inline-size;
-    }
-    /* Leave 320px for settings, two 24px page insets and a 16px gap. */
-    .settings-page.has-editor, .configuration-drawer {
-      --side-drawer-width: clamp(360px, 100cqi - 384px, var(--configuration-editor-width, 560px));
-    }
-    /* Preserve the closed page's centered left edge. Only its right edge
-       follows the drawer; the existing maximum prevents any expansion. */
-    .settings-page.has-editor {
-      grid-template-columns: minmax(0, 1fr);
-      --settings-page-left-offset: max(0px, calc((100% - 1120px) / 2));
-      width: calc(100% - var(--settings-page-left-offset) - var(--side-drawer-width) - 16px);
-      margin-inline-start: var(--settings-page-left-offset);
-      margin-inline-end: auto;
-    }
-  }
   .settings-card {
     display: grid;
     gap: 18px;
@@ -1058,7 +1037,6 @@ export const settingsStyles = `
   }
   .automatic-exception .pack-settings-values[hidden] { display: none; }
   .automatic-exception .pack-setting-field > .field-label { min-height: 0; }
-  .automatic-exceptions-help small { display: block; padding: 0 12px 12px; }
   .automatic-exception-target {
     display: flex;
     width: 100%;

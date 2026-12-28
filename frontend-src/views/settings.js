@@ -47,7 +47,7 @@ export function renderSettings(context) {
       renderNumberField, t,
     } = context;
     const ignoredReferences = settingsDraft.coherence_ignored_entity_references;
-    return `<div class="stack settings-page${configurationDrawer ? " has-editor" : ""}">
+    return `<div class="stack settings-page">
       ${renderSettingsNavigation(t)}
       <form id="settings-form" class="stack settings-form">
       <ha-card id="settings-section-general" outlined class="panel settings-card settings-scroll-section"><h2>${esc(t("settings.general"))}</h2><div class="settings-grid">

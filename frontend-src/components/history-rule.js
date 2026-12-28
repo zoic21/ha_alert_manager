@@ -3,6 +3,7 @@ import { comparisonFreeRule, durationText } from "../utils/formatting.js";
 
 const periodWindows = [300,600,900,1200,1800,3600,7200,10800,14400,21600,28800,43200,86400];
 const anomalyWindows = periodWindows.filter((seconds) => seconds !== 1200);
+const anomalySensitivities = ["high", "normal", "low"];
 const anomalyMetrics = ["change","delta","sum","mean","min","max","duration","count"];
 export const periodMetrics = anomalyMetrics.filter((metric) => !["min", "max", "sum"].includes(metric));
 
@@ -32,32 +33,32 @@ export function historySettings(rule, read = () => undefined) {
     metric, window: Number(get("window", anomaly ? 86400 : 7200)),
     confirmations: Number(get("confirmations", anomaly ? 2 : 1)),
   };
-  if (["count", "duration"].includes(metric)) config.target_state = get("target_state", anomaly ? "on" : "");
+  if (["count", "duration"].includes(metric)) config.target_state = get("target_state", "");
   if (anomaly) {
     const mode = get("reference_mode");
     if (mode !== "previous" && referenceModes.includes(mode)) config.reference_mode = mode;
     else if (config.window === 86400) config.reference_mode = "time_slot";
     const direction = rule.operator === "above" ? "up" : rule.operator === "below" ? "down" : "both";
     config.direction = get("direction", direction);
-    config.sensitivity = get("sensitivity", "normal");
+    const sensitivity = get("sensitivity");
+    config.sensitivity = anomalySensitivities.includes(sensitivity) ? sensitivity : "normal";
     config.reference_periods = Number(get("reference_periods", referenceLimits(config.reference_mode, config.window).initial));
-    if (config.sensitivity === "custom") {
-      config.min_percent = Number(get("min_percent", 20));
-      config.min_absolute = Number(get("min_absolute", 0));
-      config.deviations = Number(get("deviations", 3));
-    }
-    if (metric === "change") config.parts = Number(get("parts", 1));
+    // Existing meter subdivisions remain effective and editable in YAML.
+    if (metric === "change" && rule.analysis?.parts > 1) config.parts = rule.analysis.parts;
   }
   return config;
 }
 
 function resizeAnomalyWindow(draft, before) {
   const config = draft.analysis;
-  const parts = config.window * (config.parts ?? 1) / before.window;
-  const regular = config.parts > 1;
-  const keepParts = regular && Number.isInteger(parts) && parts >= 2 && parts <= 12;
-  if (config.metric === "change") config.parts = keepParts ? parts : 1;
-  draft._timingReset = regular && !keepParts;
+  if (!before.parts) return;
+  const parts = config.window * before.parts / before.window;
+  if (Number.isInteger(parts) && parts >= 2 && parts <= 12) {
+    config.parts = parts;
+  } else {
+    delete config.parts;
+    draft._timingReset = true;
+  }
 }
 
 function analysisControls(rule, settings) {
@@ -65,13 +66,9 @@ function analysisControls(rule, settings) {
     return { metric: periodMetrics, window: periodWindows, confirmations: historyConfirmations };
   }
   const controls = { metric: anomalyMetrics, window: anomalyWindows, confirmations: historyConfirmations };
-  if (settings.metric === "change") {
-    // Shortest intervals first. One part means the switch is off.
-    controls.parts = Array.from({ length: 11 }, (_, i) => 12 - i).filter((n) => settings.window % (300 * n) === 0);
-  }
   controls.reference_mode = settings.window === 86400 ? referenceModes.slice(1) : referenceModes;
   controls.direction = ["both","up","down"];
-  controls.sensitivity = ["high","normal","low","custom"];
+  controls.sensitivity = anomalySensitivities;
   return controls;
 }
 
@@ -88,7 +85,7 @@ export function hydrateAnalysis(panel, onPreviewChange) {
   const period = rule.source === "period";
   const duration = (seconds) => panel._durationText(seconds);
   const t = (id, args) => panel._t(`rules.analysis.${id}`, args);
-  if (period && settings.target_state !== undefined) {
+  if (settings.target_state !== undefined) {
     // Recorder treats unknown and unavailable as gaps, never as state entries.
     const selector = { state: { entity_id: rule.entity_ids, hide_states: ["unknown", "unavailable"] } };
     panel._configureSelector("rule-analysis-target_state", selector, settings.target_state, (state) => {
@@ -98,33 +95,7 @@ export function hydrateAnalysis(panel, onPreviewChange) {
       onPreviewChange?.();
     });
   }
-  const bindSwitch = (name, checked, apply) => {
-    const selector = `#rule-analysis-${name}`;
-    const toggle = panel.shadowRoot?.querySelector?.(selector);
-    if (!toggle) return;
-    toggle.checked = checked;
-    toggle.onchange = async () => {
-      panel._captureRuleDraft();
-      apply(panel._editingRule, toggle.checked);
-      panel._ruleDirty = true;
-      panel._clearRuleEditorError();
-      panel._clearRuleTestResult();
-      panel._refreshRuleConditionSection({ openAdvanced: true });
-      const next = panel.shadowRoot.querySelector(selector);
-      await next?.updateComplete;
-      if (next?.isConnected) next.focus({ preventScroll: true });
-    };
-  };
-  bindSwitch("regular", settings.parts > 1, (draft, enabled) => {
-    delete draft._timingReset;
-    draft.analysis.parts = enabled ? (choices.parts.includes(4) ? 4 : choices.parts.at(-1)) : 1;
-  });
-  bindSwitch("threshold", !comparisonFreeRule(rule.source, rule.operator), (draft, enabled) => {
-    draft.operator = enabled ? (draft.analysis.direction === "down" ? "below" : "above") : "equals";
-    draft.value = "";
-  });
   for (const [name, values] of Object.entries(choices)) {
-    if (name === "parts" && settings.parts === 1) continue;
     const current = settings[name] ?? values[0];
     const options = values.map((value) => ({
       value: String(value),
@@ -132,7 +103,6 @@ export function hydrateAnalysis(panel, onPreviewChange) {
         : name === "window" && value === 86400 ? t("hours_24")
         : name === "window" ? duration(value)
         : name === "reference_mode" ? t(referenceLabel(value, settings))
-        : name === "parts" ? duration(settings.window / value)
         : t(value),
     }));
     // Allow editing saved rules without offering retired measurements for new ones.
@@ -143,11 +113,18 @@ export function hydrateAnalysis(panel, onPreviewChange) {
       panel._captureRuleDraft();
       const draft = panel._editingRule;
       draft.analysis[name] = typeof values[0] === "number" ? Number(value) : value;
-      if (period && name === "metric" && value !== settings.metric) {
+      if (name === "metric" && value !== settings.metric) {
         // A count, a duration and a sensor reading have incompatible thresholds.
         if ([settings.metric, value].some((metric) => metric === "duration" || metric === "count")) {
-          draft.value = Array.isArray(draft.value) ? ["", ""] : "";
+          if (period) {
+            draft.value = Array.isArray(draft.value) ? ["", ""] : "";
+          } else if (!comparisonFreeRule(draft.source, draft.operator)) {
+            draft.operator = "equals";
+            draft.value = "";
+            draft._thresholdReset = true;
+          }
         }
+        if (settings.parts) draft._timingReset = true;
         alignDeltaThreshold(draft);
       }
       if (name === "reference_mode") {
@@ -161,14 +138,9 @@ export function hydrateAnalysis(panel, onPreviewChange) {
       }
       if (!period && name === "window") resizeAnomalyWindow(draft, settings);
       panel._ruleDirty = true;
-      if (name === "metric" || name === "parts") {
-        delete draft._timingReset;
-        const notice = panel.shadowRoot?.querySelector?.("[data-timing-reset]");
-        if (notice) notice.hidden = true;
-      }
-      if (["window", "metric", "reference_mode", "sensitivity"].includes(name)) {
+      if (["window", "metric", "reference_mode"].includes(name)) {
         draft.analysis = historySettings(draft);
-        panel._refreshRuleConditionSection({ openAdvanced: draft._timingReset || (name === "sensitivity" && value === "custom") });
+        panel._refreshRuleConditionSection();
       } else onPreviewChange?.();
     });
   }
@@ -191,9 +163,9 @@ export function alignDeltaThreshold(rule) {
   }
 }
 
-export function periodStateLabel(rule, hass) {
+export function historyStateLabel(rule, hass) {
   const raw = rule?.analysis?.target_state;
-  if (rule?.source !== "period" || !raw || typeof hass?.formatEntityState !== "function") return raw;
+  if (!raw || typeof hass?.formatEntityState !== "function") return raw;
   let label;
   for (const id of rule.entity_ids ?? []) {
     const entity = hass.states?.[id];
@@ -219,19 +191,11 @@ export function scaleVolume(value, factor) {
   return Number((Number(value) * factor).toPrecision(15));
 }
 
-export function analysisMargins(config, unit, t) {
-  return t("rules.analysis.advanced_values", {
-    percent: config.min_percent,
-    absolute: [config.min_absolute, analysisUnit(config, unit)].filter((v) => v !== "").join(" "),
-    factor: config.deviations,
-  });
-}
-
 function analysisSelect(name, t, label = name) {
   return `<div class="field analysis-${name}"><ha-select id="rule-analysis-${name}" data-field="rule-analysis-${name}" label="${esc(t(`rules.analysis.${label}`))}"></ha-select></div>`;
 }
 
-export function renderAnalysisFields({ rule, t, renderTextField, renderNumberField, comparison, unit }) {
+export function renderAnalysisFields({ rule, t, renderNumberField, comparison }) {
   const config = historySettings(rule);
   const label = (name) => t(`rules.analysis.${name}`);
   const choices = analysisControls(rule, config);
@@ -241,15 +205,14 @@ export function renderAnalysisFields({ rule, t, renderTextField, renderNumberFie
     label(period && ["duration", "delta"].includes(config.metric) ? `help_period_${config.metric}` : `help_${config.metric}`),
     period ? label("period_help") : label(config.reference_mode ? `${config.reference_mode}_help` : "anomaly_help"),
     config.reference_mode && label("slot_help"),
-    !period && label("threshold_help"),
     !period && label("recorder_help"), label("simulate_help"),
   ].filter(Boolean).join(" ");
   const help = `<ha-icon-button data-analysis-help aria-label="${esc(label("help"))}" title="${esc(label("help"))}" aria-expanded="false" aria-controls="analysis-help">
     <ha-icon icon="mdi:help-circle-outline"></ha-icon>
   </ha-icon-button>`;
-  const target = config.target_state === undefined ? "" : period
-    ? `<div class="field analysis-target"><ha-selector id="rule-analysis-target_state" data-field="rule-analysis-target_state" label="${esc(label("target_state"))}" required></ha-selector></div>`
-    : renderTextField("rule-analysis-target_state", label("target_state"), config.target_state, true, "name", "analysis-target", true);
+  const target = config.target_state === undefined ? "" : `<div class="field analysis-target">
+    <ha-selector id="rule-analysis-target_state" data-field="rule-analysis-target_state" label="${esc(label("target_state"))}" required></ha-selector>
+  </div>`;
   const measure = `<small id="analysis-help" hidden>${esc(info)}</small>
     <div class="analysis-grid analysis-measure">
       ${select("metric")}${select("window", period ? "slice" : "window")}
@@ -260,43 +223,23 @@ export function renderAnalysisFields({ rule, t, renderTextField, renderNumberFie
     const fields = `${measure}
       <div class="analysis-grid analysis-detection">${comparison}</div>
       ${repeat}`;
-    return { fields, help, advanced: "" };
+    return { fields, help };
   }
   const limits = referenceLimits(config.reference_mode, config.window);
-  const numeric = (name, min, max, suffix, title = name, accessible = title) => renderNumberField(
-    `rule-analysis-${name}`, label(title), config[name], suffix, min, max,
-    { nameMode: "name", step: min === 0 ? "any" : "1", inset: true, accessible: label(accessible) },
+  const referencePeriods = renderNumberField(
+    "rule-analysis-reference_periods", label("reference"), config.reference_periods,
+    label(`${limits.unit}_unit`), limits.min, limits.max,
+    { nameMode: "name", inset: true, accessible: label(`reference_${limits.unit}s`) },
   );
-  const referencePeriods = numeric("reference_periods", limits.min, limits.max, label(`${limits.unit}_unit`), "reference", `reference_${limits.unit}s`);
-  const custom = config.sensitivity === "custom";
-  const toggle = (name, title, enabled) => `<div class="switch-field-row">
-    <span class="field-label">${esc(label(title))}</span>
-    <ha-switch id="rule-analysis-${name}" aria-label="${esc(label(title))}" ${enabled ? "checked" : ""}></ha-switch>
-  </div>`;
-  const regular = config.parts > 1;
-  const margins = custom ? `<small data-analysis-margins>${esc(analysisMargins(config, unit, t))}</small>` : "";
-  const advanced = `
-      ${rule._timingReset ? `<small data-timing-reset role="status">${esc(label("timing_reset"))}</small>` : ""}
-      ${choices.parts?.length ? toggle("regular", "require_regular", regular) : ""}
-      ${regular ? `<div class="analysis-grid analysis-regular">
-        ${select("parts")}
-        <small data-interval-hint>${esc(label(choices.parts.length === 1 ? "parts_five" : "parts_help"))}</small>
-      </div>` : ""}
-      ${toggle("threshold", "require_threshold", Boolean(comparison))}
-      ${comparison ? `<div class="analysis-grid analysis-threshold">${comparison}</div>` : ""}
-      ${custom ? `<div class="analysis-grid analysis-three">
-        ${numeric("min_percent", 0, 10000, "%")}
-        ${numeric("min_absolute", 0, 1e12, analysisUnit(config, unit))}
-        ${numeric("deviations", 0, 20, "")}
-      </div>
-      <small>${esc(label("advanced_help"))}</small>` : ""}`;
   const fields = `${measure}
     <div class="analysis-grid analysis-detection">
       ${select("reference_mode")}${referencePeriods}
       ${select("direction")}${select("sensitivity")}
     </div>
-    ${repeat}`;
-  return { fields, advanced, margins, help };
+    ${repeat}
+    ${rule._thresholdReset ? `<small role="status">${esc(label("threshold_reset"))}</small>` : ""}
+    ${rule._timingReset ? `<small data-timing-reset role="status">${esc(label("timing_reset"))}</small>` : ""}`;
+  return { fields, help };
 }
 
 export function analysisSummary(rule, t, unit, language, stateLabel) {
@@ -305,7 +248,7 @@ export function analysisSummary(rule, t, unit, language, stateLabel) {
   const window = settings.window === 86400
     ? t("rules.analysis.hours_24") : durationText.call({ _t: t }, settings.window);
   const interval = rule.source === "period" && settings.confirmations > 1 ? `${settings.confirmations} × ${window}` : window;
-  const state = rule.source === "period" && settings.target_state ? ` · ${stateLabel || settings.target_state}` : "";
+  const state = settings.target_state ? ` · ${stateLabel || settings.target_state}` : "";
   const base = `${t(`rules.analysis.${settings.metric}`)}${state} · ${interval}${mode}`;
   const direction = rule.source === "anomaly" ? ` · ${t(`rules.analysis.${settings.direction}`)}` : "";
   if (comparisonFreeRule(rule.source, rule.operator)) return base + direction;

@@ -69,7 +69,9 @@ function historyPreview(rule, unit, tr, duration, format, stateLabel) {
   const schedule = [];
   if (lookback) schedule.push(tr(mode || "periods", { count: lookback }));
   schedule.push(tr(step === 3600 ? "hourly" : "rolling", { duration: duration(step) }));
-  return [condition, "", [...details, schedule.join(" ")]];
+  details.push(schedule.join(" "));
+  if (hasThreshold || config.parts > 1) details.push(tr("yaml_condition"));
+  return [condition, "", details];
 }
 
 function standardPreview(rule, unit, tr, duration, format) {

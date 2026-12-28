@@ -22,6 +22,7 @@ WINDOWS = (300, 600, 900, 1800, 3600, 7200, 10800, 14400, 21600, 28800, 43200, 8
 PERIOD_WINDOWS = (*WINDOWS, 1200)
 # Robust standard deviations and a relative floor, including flat references.
 SENSITIVITIES = {"high": (2, 10), "normal": (3, 20), "low": (4, 35)}
+DEFAULT_SENSITIVITY = "normal"
 SETTLE = timedelta(minutes=5)
 DAY = 86400
 # Default, minimum and maximum lookback, in periods, days or whole weeks.
@@ -37,6 +38,22 @@ type Band = tuple[float, float, float]
 
 def _integer(value: Any, minimum: int, maximum: int) -> bool:
     return type(value) is int and minimum <= value <= maximum
+
+
+def migrate_anomaly_sensitivity(config: Row) -> bool:
+    """Convert legacy custom settings in stored rules and YAML imports."""
+    if config.get("sensitivity") != "custom":
+        return False
+    # Leave malformed input for normal validation instead of discarding it.
+    limits = {"min_percent": 10000, "min_absolute": 1e12, "deviations": 20}
+    for key, limit in limits.items():
+        value = config.get(key, 0)
+        if type(value) not in (int, float) or not 0 <= value <= limit:
+            return False
+    for key in limits:
+        config.pop(key, None)
+    config["sensitivity"] = DEFAULT_SENSITIVITY
+    return True
 
 
 def validate_analysis(rule: Rule) -> None:
@@ -94,24 +111,19 @@ def validate_analysis(rule: Rule) -> None:
         if config.setdefault("direction", direction) not in ("both", "up", "down"):
             raise ValueError("Invalid anomaly settings")
         allowed.update({"reference_periods", "sensitivity"})
-        sensitivity = config.setdefault("sensitivity", "normal")
+        migrate_anomaly_sensitivity(config)
+        sensitivity = config.setdefault("sensitivity", DEFAULT_SENSITIVITY)
         default, minimum, maximum = REFERENCE_LIMITS[mode]
         if mode == "time_slot" and window == DAY:
             default = 30
-        if not _integer(
-            config.setdefault("reference_periods", default), minimum, maximum
-        ) or sensitivity not in (*SENSITIVITIES, "custom"):
+        if (
+            not _integer(
+                config.setdefault("reference_periods", default), minimum, maximum
+            )
+            or not isinstance(sensitivity, str)
+            or sensitivity not in SENSITIVITIES
+        ):
             raise ValueError("Invalid anomaly settings")
-        if sensitivity == "custom":
-            allowed.update({"min_percent", "min_absolute", "deviations"})
-            for field, default, limit in (
-                ("min_percent", 20, 10000),
-                ("min_absolute", 0, 1e12),
-                ("deviations", 3, 20),
-            ):
-                value = config.setdefault(field, default)
-                if type(value) not in (int, float) or not 0 <= value <= limit:
-                    raise ValueError("Invalid anomaly settings")
     if config.keys() - allowed:
         raise ValueError("Invalid history settings")
     rule.analysis = config
@@ -323,12 +335,8 @@ def _raw_values(config: Row, plan: Plan, rows: list[Row]) -> list[float | None]:
 def _band(config: Row, history: list[float]) -> Band:
     middle = median(history)
     mad = median(abs(v - middle) for v in history)
-    scale, percent = SENSITIVITIES.get(
-        config["sensitivity"], (config.get("deviations"), config.get("min_percent"))
-    )
-    distance = max(
-        scale * 1.4826 * mad, abs(middle) * percent / 100, config.get("min_absolute", 0)
-    )
+    scale, percent = SENSITIVITIES[config["sensitivity"]]
+    distance = max(scale * 1.4826 * mad, abs(middle) * percent / 100)
     return middle, middle - distance, middle + distance
 
 

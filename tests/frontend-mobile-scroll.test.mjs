@@ -99,7 +99,7 @@ test("all four table pages use the shared native scroll layout with their header
       alerts: { active_count: 0, pending_count: 0, tracked_count: 5 },
     }),
     history: renderHistory({ ...shared, readOnly: true, limit: 100 }),
-    rules: renderRules({ ...shared, editorWidth: 560, editor: "", renderFacetFilter: () => "" }),
+    rules: renderRules({ ...shared, editor: "", renderFacetFilter: () => "" }),
     coherence: renderCoherence({ ...shared, result: { results: [] } }),
   };
   for (const [name, markup] of Object.entries(pages)) {
