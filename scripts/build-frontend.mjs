@@ -3,47 +3,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { ALERT_APPEARANCE, ALERT_COLORS, NOTIFICATION_APPEARANCE } from "../frontend-src/utils/constants.js";
-
-const sourceNames = [
-  "utils/constants.js",
-  "utils/integration-entities.js",
-  "utils/permissions.js",
-  "utils/alert-labels.js",
-  "utils/navigation.js",
-  "api/transport.js",
-  "utils/escaping.js",
-  "utils/table-preferences.js",
-  "utils/formatting.js",
-  "utils/pack-settings.js",
-  "utils/translations.js",
-  "api/alert-manager-api.js",
-  "components/duration-field.js",
-  "components/alert-table.js",
-  "components/config-backups.js",
-  "components/confirmation-dialog.js",
-  "components/configuration-drawer.js",
-  "components/configuration-yaml.js",
-  "components/notification-profiles.js",
-  "components/history-rule.js",
-  "components/rule-preview.js",
-  "components/rule-test.js",
-  "components/rule-editor.js",
-  "views/overview.js",
-  "views/history.js",
-  "views/entity-replacement.js",
-  "views/coherence.js",
-  "views/rules.js",
-  "views/automatic.js",
-  "views/settings.js",
-  "styles/base-styles.js",
-  "styles/table-styles.js",
-  "styles/settings-styles.js",
-  "styles/rule-editor-styles.js",
-  "styles/state-styles.js",
-  "styles/responsive-styles.js",
-  "styles/panel-styles.js",
-  "alert-manager-panel.js",
-];
+import { sourceNames, dashboardNames } from "./frontend-modules.mjs";
 
 const stripModuleSyntax = (source) => source
   .replace(/^import\s+["'][^"']+["'];\n/gm, "")
@@ -51,14 +11,6 @@ const stripModuleSyntax = (source) => source
   .replace(/^export (async function|function|class|const) /gm, "$1 ")
   .replace(/^export \{[^}]+\};\s*$/gm, "")
   .trim();
-
-const dashboardNames = [
-  "dashboard/frontend-ready.js",
-  "utils/constants.js", "utils/integration-entities.js", "utils/escaping.js", "utils/alert-labels.js",
-  "utils/navigation.js", "utils/formatting.js", "api/transport.js", "api/dashboard.js",
-  "dashboard/translations.js", "dashboard/groups.js", "dashboard/editor.js",
-  "styles/dashboard-styles.js", "dashboard/card.js",
-];
 
 const frontendHash = createHash("sha256");
 for (const [bundleName, names] of [

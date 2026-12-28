@@ -603,6 +603,8 @@ class _StateMixin:
                     "Unable to persist completed alert history; runtime transition "
                     "remains valid"
                 )
+                # Include resolutions queued while the write was in flight.
+                self._trim_pending_history()
                 return
             self.history = candidate
             self._pending_history[:] = [
@@ -611,6 +613,12 @@ class _StateMixin:
                 if entry.event_id not in processed_event_ids
             ]
             async_dispatcher_send(self.hass, SIGNAL_HISTORY_UPDATED)
+
+    def _trim_pending_history(self) -> None:
+        """Bound retries after failures and retention changes, not on each append."""
+        limit = self.config["history_limit"]
+        if len(self._pending_history) > limit:
+            self._pending_history[:] = sort_history(self._pending_history)[:limit]
 
     def _trim_history(self) -> bool:
         """Apply the configured retention limit deterministically in memory."""

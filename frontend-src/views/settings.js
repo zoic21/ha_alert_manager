@@ -49,6 +49,7 @@ export function renderSettings(context) {
     const ignoredReferences = settingsDraft.coherence_ignored_entity_references;
     return `<div class="stack settings-page">
       ${renderSettingsNavigation(t)}
+      <small id="settings-save-scope">${esc(t("settings.save_scope"))}</small>
       <form id="settings-form" class="stack settings-form">
       <ha-card id="settings-section-general" outlined class="panel settings-card settings-scroll-section"><h2>${esc(t("settings.general"))}</h2><div class="settings-grid">
         ${renderNumberField("pending-display-delay", t("settings.pending_display_delay"), settingsDraft.pending_display_delay ?? config.pending_display_delay, t("units.seconds"), 0, MAX_DURATION_SECONDS, { help: t("settings.pending_display_delay_help") })}
@@ -70,9 +71,10 @@ export function renderSettings(context) {
           <div class="switch-field-row"><div class="field"><span class="field-label">${esc(t("coherence.alert_enabled"))}</span><small id="coherence-alert-help">${esc(t("coherence.alert_help"))}</small></div><ha-switch id="coherence-alert-enabled" aria-label="${esc(t("coherence.alert_enabled"))}" aria-describedby="coherence-alert-help" ${settingsDraft.coherence_alert_enabled ? "checked" : ""}></ha-switch></div>
         </div>
         <div class="field settings-wide ignored-references-field"><span class="field-label">${esc(t("settings.coherence_ignored_entity_references"))}</span>
-          ${ignoredReferences.length ? `<ha-chip-set class="ignored-reference-chips">${ignoredReferences.map((reference) => `<ha-input-chip selected label="${esc(reference)}" data-ignored-reference="${esc(reference)}">${esc(reference)}</ha-input-chip>`).join("")}</ha-chip-set>` : ""}
-          <div class="ignored-reference-add"><ha-input id="ignored-reference-input" type="text" value="${esc(ignoredReferenceDraft)}" placeholder="${esc(t("settings.coherence_ignored_entity_reference_placeholder"))}" aria-label="${esc(t("settings.coherence_ignored_entity_references"))}"></ha-input><ha-button type="button" appearance="plain" data-action="add-ignored-reference"><ha-svg-icon slot="start" path="${MDI_PLUS}"></ha-svg-icon>${esc(t("buttons.add"))}</ha-button></div>
-          <small>${esc(t("settings.coherence_ignored_entity_references_help"))}</small>
+          <div data-ignored-reference-list>${ignoredReferenceChips(ignoredReferences)}</div>
+          <div class="ignored-reference-add"><ha-input id="ignored-reference-input" type="text" aria-describedby="ignored-reference-error ignored-reference-help" value="${esc(ignoredReferenceDraft)}" placeholder="${esc(t("settings.coherence_ignored_entity_reference_placeholder"))}" aria-label="${esc(t("settings.coherence_ignored_entity_references"))}"></ha-input><ha-button type="button" appearance="plain" data-action="add-ignored-reference"><ha-svg-icon slot="start" path="${MDI_PLUS}"></ha-svg-icon>${esc(t("buttons.add"))}</ha-button></div>
+          <small id="ignored-reference-error" role="alert"></small>
+          <small id="ignored-reference-help">${esc(t("settings.coherence_ignored_entity_references_help"))}</small>
         </div>
       </div></ha-card>
 
@@ -97,7 +99,7 @@ export function renderSettings(context) {
         labels: context.labels, notificationExpandedExceptions: context.notificationExpandedExceptions,
         busy, bottomSheetTag, t,
       })}
-      <div class="settings-fab-positioner"><ha-button type="button" slot="fab" size="l" class="${configurationDirty ? "dirty" : ""}" appearance="accent" variant="brand" data-action="save-configuration" ${busy || recoveryActive ? "disabled" : ""}>${esc(t("settings.save"))}</ha-button></div>
+      <div class="settings-fab-positioner"><ha-button type="button" slot="fab" size="l" class="${configurationDirty ? "dirty" : ""}" aria-describedby="settings-save-scope" appearance="accent" variant="brand" data-action="save-configuration" ${busy || recoveryActive ? "disabled" : ""}>${esc(t("settings.save"))}</ha-button></div>
     </div>`;
 }
 
@@ -263,6 +265,7 @@ export function markConfigurationDirty(kind) {
     if (kind === "automatic") this._automaticDirty = true;
     if (kind === "settings") this._settingsDirty = true;
     this._updateConfigurationSaveButton();
+    keepSettingVisible(this, this.shadowRoot?.activeElement);
 }
 
 export function markConfigurationControlDirty(control) {
@@ -282,12 +285,57 @@ export async function saveConfiguration() {
     if (!settingsForm || !this._reportFormValidity(settingsForm, { includeDrawer: false })) return false;
     // The page owns only pack activation. Defaults and exceptions belong to the
     // drawer Save action, including when its YAML or target rows are incomplete.
-    const automatic = Object.fromEntries(this._packs.map((pack) => [pack.id, {
-      ...this._config.automatic[pack.id],
-      enabled: this.shadowRoot.querySelector(`#auto-${pack.id}-enabled`)?.checked
-        ?? this._config.automatic[pack.id].enabled,
-    }]));
-    return this._saveSettings({ automatic }, { preserveDrawer: true });
+    const automatic = {};
+    if (this._automaticDirty) {
+      for (const { id } of this._packs) {
+        const enabled = this.shadowRoot.querySelector(`#auto-${id}-enabled`)?.checked;
+        if (typeof enabled === "boolean" && enabled !== this._config.automatic[id].enabled) {
+          automatic[id] = { enabled };
+        }
+      }
+    }
+    const changed = Object.keys(automatic).length > 0;
+    if (!changed && !this._settingsDirty) {
+      this._automaticDirty = false;
+      this._updateConfigurationSaveButton();
+      return true;
+    }
+    return this._saveSettings(changed ? { automatic } : {}, { preserveDrawer: true });
+}
+
+function ignoredReferenceChips(ignoredReferences) {
+  return ignoredReferences.length ? `<ha-chip-set class="ignored-reference-chips">${ignoredReferences.map((reference) => `<ha-input-chip selected label="${esc(reference)}" data-ignored-reference="${esc(reference)}">${esc(reference)}</ha-input-chip>`).join("")}</ha-chip-set>` : "";
+}
+
+function hydrateIgnoredReferenceChips() {
+  this.shadowRoot.querySelectorAll("ha-input-chip[data-ignored-reference]").forEach((chip) => {
+    if (this._configuredControls.has(chip)) return;
+    chip.label = chip.dataset.ignoredReference;
+    chip.title = chip.label;
+    chip.selected = true;
+    chip.addEventListener("remove", (event) => {
+      event.stopPropagation();
+      this._removeIgnoredReference(chip.dataset.ignoredReference);
+    });
+    this._configuredControls.add(chip);
+  });
+}
+
+function updateIgnoredReferenceChips(panel) {
+  const list = panel.shadowRoot.querySelector("[data-ignored-reference-list]");
+  if (!list) return;
+  list.innerHTML = ignoredReferenceChips(panel._settingsDraft.coherence_ignored_entity_references);
+  hydrateIgnoredReferenceChips.call(panel);
+}
+
+function showIgnoredReferenceError(panel, input, message) {
+  const error = panel.shadowRoot.querySelector("#ignored-reference-error");
+  if (error) error.textContent = message;
+  if (message) {
+    input?.setAttribute?.("aria-invalid", "true");
+    input?.scrollIntoView?.({ block: "center" });
+    input?.focus?.();
+  } else input?.removeAttribute?.("aria-invalid");
 }
 
 export function commitIgnoredReferenceInput(noticeKey = "_notice") {
@@ -295,6 +343,7 @@ export function commitIgnoredReferenceInput(noticeKey = "_notice") {
     const rawReference = String(input?.value ?? this._ignoredReferenceDraft);
     this._ignoredReferenceDraft = rawReference;
     const reference = rawReference.trim().toLowerCase();
+    showIgnoredReferenceError(this, input, "");
     if (!reference) return true;
     if (!/^[a-z_][a-z0-9_]*\.[a-z0-9_]+$/.test(reference)
       && !/^(?:[0-9a-f]{2}:){7}[0-9a-f]{2}$/.test(reference)) {
@@ -302,11 +351,14 @@ export function commitIgnoredReferenceInput(noticeKey = "_notice") {
         kind: "error",
         text: this._t("settings.coherence_ignored_entity_reference_validation"),
       };
+      showIgnoredReferenceError(this, input, this[noticeKey].text);
       return false;
     }
     this._ensureSettingsDraft();
     if (!this._settingsDraft.coherence_ignored_entity_references.includes(reference)) {
       this._settingsDraft.coherence_ignored_entity_references.push(reference);
+      this._markConfigurationDirty("settings");
+      updateIgnoredReferenceChips(this);
     }
     this._ignoredReferenceDraft = "";
     if (input) input.value = "";
@@ -321,7 +373,9 @@ export function removeIgnoredReference(reference) {
       );
     this._notice = null;
     this._markConfigurationDirty("settings");
-    this._render();
+    updateIgnoredReferenceChips(this);
+    this.shadowRoot.querySelector("#ignored-reference-input")?.focus?.();
+    this._refreshUiState();
 }
 
 export async function exportConfiguration() {
@@ -377,18 +431,19 @@ export async function saveSettings(additionalChanges = {}, { preserveDrawer = fa
     if (!preserveDrawer && !await validateConfigurationYaml(this)) return false;
     const noticeKey = preserveDrawer ? "_pageNotice" : "_notice";
     this._ensureSettingsDraft();
-    if (!this._commitIgnoredReferenceInput(noticeKey)) {
+    const saveGeneral = !preserveDrawer || this._settingsDirty;
+    if (saveGeneral && !this._commitIgnoredReferenceInput(noticeKey)) {
       this._refreshUiState();
       return false;
     }
     if (!preserveDrawer) this._captureEntityDelayValues();
-    const historyLimit = Number(this.shadowRoot.querySelector("#history-limit").value);
+    const historyLimit = Number(saveGeneral ? this.shadowRoot.querySelector("#history-limit").value : this._historyConfig.retention_limit);
     if (!Number.isInteger(historyLimit) || historyLimit < 0 || historyLimit > 1000) {
       this[noticeKey] = { kind: "error", text: this._t("settings.history_limit_validation") };
       this._refreshUiState();
       return false;
     }
-    const changes = {
+    const changes = saveGeneral ? {
       ...additionalChanges,
       pending_display_delay: Number(durationFieldValue(this.shadowRoot.querySelector("#pending-display-delay"))),
       notification_batch_delay: Number(this._settingsDraft.notification_batch_delay ?? 30),
@@ -402,7 +457,7 @@ export async function saveSettings(additionalChanges = {}, { preserveDrawer = fa
         ...this._settingsDraft.coherence_ignored_entity_references,
       ],
       excluded_labels: [...this._settingsDraft.excluded_labels],
-    };
+    } : additionalChanges;
     const historyChanged = historyLimit !== Number(this._historyConfig.retention_limit);
     this._busy = true;
     this[noticeKey] = null;
@@ -414,19 +469,19 @@ export async function saveSettings(additionalChanges = {}, { preserveDrawer = fa
         config: changes,
       });
       this._config = config;
-      if (additionalChanges.automatic) {
-        if (preserveDrawer) {
-          for (const [id, pack] of Object.entries(config.automatic)) {
-            if (this._automaticMapDraft?.[id]) this._automaticMapDraft[id].enabled = pack.enabled;
-          }
-          this._automaticDirty = false;
-          if (this._configurationDrawer?.kind === "automatic" && this._configurationDrawer.original) {
-            const original = JSON.parse(this._configurationDrawer.original);
-            original.enabled = config.automatic[this._configurationDrawer.id].enabled;
-            this._configurationDrawer.original = JSON.stringify(original);
-          }
-        } else this._resetAutomaticDraft();
-      }
+      if (preserveDrawer) {
+        for (const [id, pack] of Object.entries(config.automatic ?? {})) {
+          const control = this.shadowRoot.querySelector(`#auto-${id}-enabled`);
+          if (control) control.checked = pack.enabled;
+          if (this._automaticMapDraft?.[id]) this._automaticMapDraft[id].enabled = pack.enabled;
+        }
+        this._automaticDirty = false;
+        if (this._configurationDrawer?.kind === "automatic" && this._configurationDrawer.original) {
+          const original = JSON.parse(this._configurationDrawer.original);
+          original.enabled = config.automatic[this._configurationDrawer.id].enabled;
+          this._configurationDrawer.original = JSON.stringify(original);
+        }
+      } else if (additionalChanges.automatic) this._resetAutomaticDraft();
       if (historyChanged) {
         this._historyConfig = await this._api.call({
           type: "alert_manager/history/config/update",
@@ -493,6 +548,10 @@ export function ensureSettingsDraft() {
 }
 
 export function handleSettingsInput(event) {
+    if (event.target?.id === "ignored-reference-input") {
+      this._ignoredReferenceDraft = String(event.target.value ?? "");
+      showIgnoredReferenceError(this, event.target, "");
+    }
     if (event.target?.id === "coherence-alert-enabled") {
       this._ensureSettingsDraft();
       this._settingsDraft.coherence_alert_enabled = Boolean(event.target.checked);
@@ -547,7 +606,20 @@ export function setEntityDelayEntity(index, value) {
     this._entityDelayDraft[index].entity_id = entityId;
 }
 
+function keepSettingVisible(panel, field) {
+  if (!field?.getBoundingClientRect || (!panel._settingsDirty && !panel._automaticDirty)) return;
+  const clearance = panel._narrow ? 156 : 88;
+  if (field.getBoundingClientRect().bottom > window.innerHeight - clearance) {
+    field.scrollIntoView({ block: "center" });
+  }
+}
+
 export function hydrateSettingsControls() {
+  const form = this.shadowRoot.querySelector("#settings-form");
+  if (form && !this._configuredControls.has(form)) {
+    form.addEventListener("focusin", (event) => keepSettingVisible(this, event.target));
+    this._configuredControls.add(form);
+  }
   hydrateConfigurationYaml(this);
   this._ensureSettingsDraft();
   this._configureSelect(
@@ -561,16 +633,7 @@ export function hydrateSettingsControls() {
       this._settingsDraft.coherence_schedule = value;
     },
   );
-  this.shadowRoot.querySelectorAll("ha-input-chip[data-ignored-reference]").forEach((chip) => {
-    if (this._configuredControls.has(chip)) return;
-    chip.label = chip.dataset.ignoredReference;
-    chip.selected = true;
-    chip.addEventListener("remove", (event) => {
-      event.stopPropagation();
-      this._removeIgnoredReference(chip.dataset.ignoredReference);
-    });
-    this._configuredControls.add(chip);
-  });
+  hydrateIgnoredReferenceChips.call(this);
   this._configureSelector(
     "excluded-labels",
     { label: { multiple: true } },
@@ -710,7 +773,7 @@ export async function handleSettingsAction(action, button) {
   if (action === "add-ignored-reference") {
     const previousCount = this._settingsDraft?.coherence_ignored_entity_references?.length ?? 0;
     if (this._commitIgnoredReferenceInput()) this._notice = null;
-    this._render();
+    this._refreshUiState();
     if ((this._settingsDraft?.coherence_ignored_entity_references?.length ?? 0) > previousCount) {
       revealAddedRow(this.shadowRoot, ".ignored-reference-chips > :last-child");
     }

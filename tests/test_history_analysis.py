@@ -1011,3 +1011,75 @@ def test_only_the_window_controls_the_history_interval():
     assert "evaluation_interval" not in dump_rule_yaml(Rule.from_dict(old))
     changed = {"source": "value", "operator": "above", "value": 2}
     assert Rule.from_dict(merge_rule_update(old, changed)).evaluation_interval == 0
+
+
+def test_recorder_io_failure_isolated_per_batch_and_retried(
+    hass, entry, recorder, monkeypatch, set_now
+):
+    manager = AlertManager(hass, entry)
+    asyncio.run(manager.async_setup())
+    first = asyncio.run(manager.async_create_rule(payload(window=600)))
+    second = asyncio.run(
+        manager.async_create_rule({**payload(window=300), "name": "Second"})
+    )
+    original = hass.services.async_call
+    calls = 0
+
+    async def fail_once(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise OSError("Recorder temporarily unavailable")
+        return await original(*args, **kwargs)
+
+    monkeypatch.setattr(hass.services, "async_call", fail_once)
+    asyncio.run(tick(manager, hass))
+    assert calls == 2
+    assert f"rule:{second['id']}:{ID}" in manager.records
+    assert f"rule:{first['id']}:{ID}" not in manager.records
+    assert manager._analysis_due[first["id"]] == NOW + timedelta(minutes=5)
+    assert manager._analysis_cancel is not None
+    set_now(NOW + timedelta(minutes=5))
+    asyncio.run(tick(manager, hass))
+    assert f"rule:{first['id']}:{ID}" in manager.records
+
+
+@pytest.mark.parametrize("change", ["none", "pause", "edit", "stop"])
+def test_failed_automatic_analysis_respects_generation_and_future_deadlines(
+    hass, entry, recorder, set_now, monkeypatch, change
+):
+    manager = AlertManager(hass, entry)
+
+    async def scenario():
+        await manager.async_setup()
+        rule = await manager.async_create_rule(payload(window=300))
+        late = await manager.async_create_rule({**payload(window=600), "name": "Later"})
+        future = NOW + timedelta(hours=2)
+        manager._analysis_due[late["id"]] = future
+
+        async def unexpected(*args, **kwargs):
+            if change == "pause":
+                await manager.async_set_monitoring(False)
+            if change == "edit":
+                await manager.async_delete_rule(rule["id"])
+            if change == "stop":
+                await manager.async_unload()
+            raise RuntimeError("unexpected failure")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(hass.services, "async_call", unexpected)
+            await asyncio.wait_for(tick(manager, hass), timeout=2)
+        if change in ("pause", "stop"):
+            assert manager._analysis_cancel is None
+            return
+        assert manager._analysis_due[late["id"]] == future
+        assert manager._analysis_cancel is not None
+        if change == "edit":
+            assert rule["id"] not in manager._analysis_due
+            return
+        assert manager._analysis_due[rule["id"]] == NOW + timedelta(minutes=5)
+        set_now(NOW + timedelta(minutes=5))
+        await tick(manager, hass)
+        assert f"rule:{rule['id']}:{ID}" in manager.records
+
+    asyncio.run(scenario())

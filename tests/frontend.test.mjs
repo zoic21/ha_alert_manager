@@ -2939,7 +2939,7 @@ test("forms use native Home Assistant inputs, switches and buttons", () => {
   assert.match(settings, /<ha-selector id="excluded-labels" label="Exclusions de la surveillance automatique"/);
   assert.doesNotMatch(settings, /<h2>Historique<\/h2>|<h2>Affichage des alertes<\/h2>/);
   assert.match(settings, /<ha-chip-set class="ignored-reference-chips">[\s\S]*<ha-input-chip[^>]+data-ignored-reference="toto\.plop"/);
-  assert.match(settings, /<ha-input id="ignored-reference-input"[^>]+placeholder="Exemple : toto\.plop"/);
+  assert.match(settings, /<ha-input id="ignored-reference-input"[^>]+placeholder="Exemple : sensor\.temperature_salon"/);
   assert.match(settings, /data-action="add-ignored-reference"/);
   assert.doesNotMatch(settings, /coherence-ignored-entity-references[^>]*><\/ha-selector>/);
   assert.match(settings, /Références ignorées par l’analyse de cohérence/);
@@ -3202,7 +3202,7 @@ test("overview status summaries filter the table directly", async () => {
   };
 
   const html = panel._renderOverview();
-  assert.match(html, /Total suivi<\/span><strong>47<\/strong>/);
+  assert.match(html, /Surveillances<\/span><strong>47<\/strong>/);
   assert.match(html, /Alertes à venir<\/span><strong class="pending">3<\/strong>/);
   assert.match(html, /Alertes acquittées<\/span><strong class="acknowledged">4<\/strong>/);
   assert.ok(html.indexOf("Alertes à venir") < html.indexOf("Alertes acquittées"));
@@ -3873,7 +3873,8 @@ test("ignored coherence references use compact chips with safe add and remove be
   await panel._handleClick(actionEvent("add-ignored-reference"));
   assert.deepEqual(panel._settingsDraft.coherence_ignored_entity_references, ["toto.plop"]);
   assert.equal(input.value, "");
-  assert.equal(renders, 1);
+  assert.equal(renders, 0);
+  assert.equal(panel._settingsDirty, true);
 
   input.value = "toto.plop";
   await panel._handleClick(actionEvent("add-ignored-reference"));
@@ -4450,7 +4451,7 @@ test("floating configuration save validates and saves both dirty forms", async (
   };
   panel._saveAutomatic = async () => { calls.push("save:automatic"); return true; };
   panel._saveSettings = async (changes) => {
-    assert.deepEqual(changes, { automatic: {} });
+    assert.deepEqual(changes, {});
     calls.push("save:settings");
     return true;
   };
@@ -4601,7 +4602,7 @@ test("clearing history requires confirmation and sends the explicit marker", asy
   await panel._handleClick(actionEvent("clear-history"));
   assert.deepEqual(calls, []);
   panel._confirmAction = ({ title, message, action }) => {
-    assert.equal(title, "Effacer tout l’historique des alertes ?");
+    assert.equal(title, "Effacer l’historique ?");
     assert.match(message, /définitivement/);
     assert.equal(action, "Effacer l’historique");
     return true;
@@ -4685,7 +4686,7 @@ test("missing localized keys fall back to English backend resources", () => {
   const panel = new Panel();
   panel._translations = {};
   panel._englishTranslations = TRANSLATIONS.en;
-  assert.equal(panel._t("overview.summary_tracked"), "Total monitored");
+  assert.equal(panel._t("overview.summary_tracked"), "Monitored checks");
 });
 
 test("bootstrap waits for translations without rendering resource identifiers or tabs", async () => {
@@ -5002,7 +5003,7 @@ test("combined settings save sends one configuration update and preserves drafts
   const panel = new Panel();
   panel._config = completeConfig();
   panel._packs = [{ id: "battery", available: true, config_fields: [] }];
-  panel._automaticMapDraft = { battery: { label_ids: [], enabled: true, delay: 42 } };
+  panel._automaticMapDraft = { battery: { label_ids: [], enabled: false, delay: 42 } };
   panel._automaticDirty = true;
   panel._settingsDirty = true;
   panel._reportFormValidity = () => true;
@@ -5022,6 +5023,7 @@ test("combined settings save sends one configuration update and preserves drafts
   ];
   const controls = {
     "#automatic-form": {},
+    "#auto-battery-enabled": { checked: false },
     "#settings-form": {},
     "#global-delay": { value: "300" },
     "#pending-display-delay": { value: "15" },
@@ -5039,7 +5041,13 @@ test("combined settings save sends one configuration update and preserves drafts
     if (message.type === "alert_manager/history/config/update") {
       return { retention_limit: 250, enabled: true };
     }
-    return panel._config;
+    // A second tab has since edited the battery threshold and exceptions.
+    const automatic = structuredClone(panel._config.automatic);
+    automatic.battery = {
+      ...automatic.battery, threshold: 25, entity_overrides: { "sensor.b": { threshold: 30 } },
+      ...message.config.automatic.battery,
+    };
+    return { ...panel._config, ...message.config, automatic };
   } };
 
   const callWS = panel._hass.callWS;
@@ -5057,8 +5065,7 @@ test("combined settings save sends one configuration update and preserves drafts
   assert.deepEqual(calls, [{
     type: "alert_manager/config/update",
     config: {
-      automatic: { battery: { ...completeConfig().automatic.battery } },
-
+      automatic: { battery: { enabled: false } },
       pending_display_delay: 15,
       notification_batch_delay: 30,
       coherence_schedule: "weekly",
@@ -5067,12 +5074,14 @@ test("combined settings save sends one configuration update and preserves drafts
       coherence_scan_esphome: false,
       coherence_ignored_entity_references: ["toto.plop", "another.ref"],
       excluded_labels: ["sans_alerte"],
-
     },
   }, {
     type: "alert_manager/history/config/update",
     retention_limit: 250,
   }]);
+  assert.deepEqual(panel._automaticMapDraft.battery, { label_ids: [], enabled: false, delay: 42 });
+  assert.equal(panel._config.automatic.battery.threshold, 25);
+  assert.deepEqual(panel._config.automatic.battery.entity_overrides, { "sensor.b": { threshold: 30 } });
   assert.deepEqual(panel._historyConfig, { retention_limit: 250, enabled: true });
 });
 
@@ -6680,3 +6689,175 @@ for (const changes of [0, 1, 3]) {
     assert.equal(panel._alerts.alerts.length, changes);
   });
 }
+
+test("invalid or inaccessible preferences restore entity defaults during panel initialization", () => {
+  const storage = window.localStorage;
+  try {
+    for (const raw of ["null", "[]", "false", "{", "denied"]) {
+      window.localStorage = { getItem() { if (raw === "denied") throw new Error("blocked"); return raw; } };
+      const Panel = customElements.get("alert-manager-panel");
+      const panel = new Panel();
+      assert.ok(panel._tableState.overview && panel._tableState.history);
+      const state = panel._ensureCoherenceTableState();
+      assert.equal(state.sortBy, "entity");
+      assert.deepEqual(state.columnOrder, ["entity", "target", "type", "source", "file", "line", "action"]);
+      assert.deepEqual(state.hiddenColumns, []);
+    }
+  } finally { window.localStorage = storage; }
+});
+
+test("direct and keyboard additions keep removable chips and validation in the current settings page", async () => {
+  const panel = new (customElements.get("alert-manager-panel"))();
+  panel._config = completeConfig();
+  panel._ensureSettingsDraft();
+  panel._settingsDirty = true;
+  const input = {
+    id: "ignored-reference-input", value: "invalid reference", focus() { this.focused = true; },
+    setAttribute(name, value) { this[name] = value; }, removeAttribute(name) { delete this[name]; },
+  };
+  const error = {};
+  let chips = [];
+  const list = {
+    set innerHTML(markup) {
+      chips = [...markup.matchAll(/data-ignored-reference="([^"]+)"/g)].map(([, reference]) => ({
+        dataset: { ignoredReference: reference },
+        addEventListener(type, callback) { this[type] = callback; },
+      }));
+    },
+  };
+  const controls = {
+    "#ignored-reference-input": input, "#ignored-reference-error": error,
+    "[data-ignored-reference-list]": list, "#settings-form": {},
+    "#coherence-schedule": { value: "none" }, "#coherence-scan-esphome": { checked: true },
+    "#pending-display-delay": { value: 15 }, "#history-limit": { value: 100 },
+  };
+  panel.shadowRoot.querySelector = (selector) => controls[selector] ?? null;
+  panel.shadowRoot.querySelectorAll = (selector) => selector === "ha-input-chip[data-ignored-reference]" ? chips : [];
+  panel._render = () => assert.fail("must not replace drawers");
+  panel._reportFormValidity = () => true;
+  let offline = true;
+  panel._api.call = async (message) => {
+    assert.equal(Object.hasOwn(message.config, "automatic"), false);
+    if (offline) throw new Error("offline");
+    return { ...panel._config, ...message.config };
+  };
+  assert.equal(await panel._saveConfiguration(), false);
+  assert.equal(input.value, "invalid reference");
+  assert.equal(input["aria-invalid"], "true");
+  assert.equal(input.focused, true);
+  assert.equal(error.textContent, panel._t("settings.coherence_ignored_entity_reference_validation"));
+  const prefix = "sensor." + "a".repeat(160);
+  const first = prefix + "1";
+  const second = prefix + "2";
+  input.value = first;
+  assert.equal(await panel._saveConfiguration(), false);
+  assert.equal(error.textContent, "");
+  assert.equal(input.value, "");
+  assert.equal(chips[0].title, first);
+  assert.equal(panel._settingsDirty, true);
+  offline = false;
+  assert.equal(await panel._saveConfiguration(), true);
+  assert.deepEqual(panel._config.coherence_ignored_entity_references, [first]);
+  for (const key of ["Enter", ","]) {
+    input.value = second;
+    let prevented = false;
+    panel._handleKeydown({ target: input, key, preventDefault() { prevented = true; } });
+    assert.equal(prevented, true);
+    assert.deepEqual(chips.map((chip) => chip.label), [first, second]);
+  }
+  chips[0].remove({ stopPropagation() {} });
+  assert.deepEqual(chips.map((chip) => chip.label), [second]);
+  assert.deepEqual(panel._settingsDraft.coherence_ignored_entity_references, [second]);
+  assert.equal(panel._settingsDirty, true);
+});
+
+test("mobile summaries omit missing values without hiding zero or pending countdowns", () => {
+  const panel = new (customElements.get("alert-manager-panel"))();
+  panel._config = completeConfig();
+  panel._tableState.overview.columns = ["entity", "device", "value", "area", "rule", "timeline"];
+  panel._nativeTableCell = (_kind, _row, column) => ({ device: "—", area: "", value: 0, rule: "Probe" })[column];
+  panel._remaining = () => "1m";
+  const row = { entityName: "Meter", status: "pending", due: "2026-01-01T10:00:00Z" };
+  const [, secondary] = panel._nativeEntityCell(row, true, "overview").children;
+  assert.deepEqual(secondary.children.map((node) => node.textContent ?? node), ["0", " · ", "Probe", " · ", "1m"]);
+  assert.equal(secondary.children.at(-1).dataset.due, row.due);
+  panel._tableState.overview.columns = ["entity", "device", "area"];
+  assert.equal(panel._nativeEntityCell(row, true, "overview").children.length, 1);
+  assert.equal(panel._nativeEntityCell(row, false, "overview").children.length, 1);
+});
+
+for (const language of ["fr", "en"]) {
+  test(`translated monitoring explanations and save scopes are accessible in ${language}`, () => {
+    const panel = new (customElements.get("alert-manager-panel"))();
+    panel._language = language;
+    panel._translations = TRANSLATIONS[language];
+    panel._config = completeConfig();
+    panel._ensureSettingsDraft();
+    panel._ensureAutomaticDraft();
+    const settings = panel._renderSettings();
+    assert.match(settings, /aria-describedby="settings-save-scope"/);
+    assert.ok(settings.includes(panel._t("settings.save_scope")));
+    assert.match(settings, /aria-describedby="ignored-reference-error ignored-reference-help"/);
+    assert.match(settings, /sensor\.temperature_salon/);
+    assert.match(settings, /5c:02:72:ff:fe:d9:be:ec/);
+    assert.doesNotMatch(settings, /toto\.plop/);
+    const overview = panel._renderOverview();
+    assert.ok(overview.includes(`aria-description="${panel._t("overview.summary_tracked_help")}"`));
+    assert.match(overview, language === "fr" ? /Surveillances/ : /Monitored checks/);
+    panel.clientWidth = 320;
+    assert.deepEqual(panel._tabs().map(({ name }) => name), language === "fr"
+      ? ["Alertes", "Journal", "Contrôle", "Règles", "Config."]
+      : ["Alerts", "History", "Checks", "Rules", "Settings"]);
+  });
+}
+
+test("long rule and profile names remain in destructive confirmation descriptions", async () => {
+  const { handleNotificationProfileAction } = await import("../frontend-src/components/notification-profiles.js");
+  const panel = new (customElements.get("alert-manager-panel"))();
+  const name = "Long".repeat(55) + "<end>";
+  panel._config = { ...completeConfig(), rules: [{ id: "one", name }] };
+  panel._ensureSettingsDraft();
+  panel._settingsDraft.notification_profiles = [{ id: "one", name }];
+  const prompts = [];
+  panel._confirmAction = async (prompt) => { prompts.push(prompt); return false; };
+  panel._call = () => assert.fail("canceling must not delete");
+  await panel._deleteRule("one");
+  await handleNotificationProfileAction.call(panel, "delete-notification-profile", { dataset: { profileId: "one" } });
+  assert.equal(prompts.length, 2);
+  for (const prompt of prompts) {
+    assert.equal(prompt.title, "Supprimer ?");
+    assert.ok(prompt.message.includes(name));
+    assert.match(prompt.message, /irréversible/);
+  }
+  assert.match(prompts[0].message, /règle/);
+  assert.match(prompts[1].message, /profil/);
+});
+
+test("detail timelines keep their order and action permissions for live and historical rows", () => {
+  const panel = new (customElements.get("alert-manager-panel"))();
+  panel._config = { ...completeConfig(), rules: [{ id: "probe" }] };
+  const at = "2026-01-01T10:00:00Z";
+  const row = {
+    id: "probe", rule: "Probe", customRule: true, ruleId: "probe", entityId: "sensor.probe", value: 0,
+    detected: at, activated: at, resolved: at, duration: 60, status: "acknowledged", acknowledged: true,
+    acknowledgedAt: at, acknowledgedUntil: at, notifications: {},
+    source: { type: "rule", source: "value_sequence", condition_params: { evidence: [] } },
+  };
+  for (const kind of ["overview", "history"]) {
+    let keys;
+    for (const admin of [true, false]) {
+      panel._hass = { user: { is_admin: admin } };
+      const items = panel._alertDetailsItems(kind, row);
+      const current = items.map((item) => item.key);
+      if (keys) assert.deepEqual(current, keys);
+      keys = current;
+      assert.equal(Boolean(items.find((item) => item.key === "rule").action), admin);
+      assert.equal(Boolean(items.find((item) => item.key === "entity-id").action), admin);
+      assert.ok(keys.indexOf("acknowledged") < keys.indexOf("notifications-alert"));
+      assert.ok(keys.indexOf("notifications-reminder") < keys.indexOf("sequence-steps"));
+      assert.equal(keys.includes("notifications-resolved"), kind === "history");
+      assert.equal(keys.includes("acknowledged-until"), kind === "overview");
+      assert.equal(keys.at(-1), "alert-id");
+    }
+  }
+});

@@ -139,10 +139,12 @@ export const responsiveStyles = `
     --expansion-panel-content-padding: 0 0 8px;
   }
   :host([narrow]) .coherence-actions {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
     width: 100%;
     gap: 6px;
   }
   :host([narrow]) .coherence-action-column {
+    min-width: 0;
     gap: 6px;
   }
   :host([narrow]) .coherence-actions ha-button {
@@ -150,9 +152,14 @@ export const responsiveStyles = `
     min-width: 0;
   }
   :host([narrow]) .coherence-actions ha-button::part(base) {
+    min-height: 40px;
+    height: auto;
+    padding-block: 6px;
     padding-inline: 8px;
   }
   :host([narrow]) .coherence-actions ha-button::part(label) {
+    min-width: 0;
+    overflow-wrap: anywhere;
     white-space: normal;
   }
   :host([narrow]) .coherence-stats {
@@ -198,6 +205,9 @@ export const responsiveStyles = `
   }
 
   /* Match hass-tabs-subpage's native FAB offset above mobile navigation. */
+  :host([narrow]) .settings-page {
+    --settings-save-clearance: calc(156px + var(--safe-area-inset-bottom, 0px));
+  }
   :host([narrow]) .settings-fab-positioner ha-button[slot="fab"].dirty {
     bottom: calc(84px + var(--safe-area-inset-bottom, 0px));
   }
@@ -264,7 +274,7 @@ export const responsiveStyles = `
     row-gap: 8px;
   }
   :host([narrow]) .rule-editor-drawer ha-dialog-header,
-  :host([narrow]) .configuration-drawer:has(.automatic-configuration-fields) ha-dialog-header {
+  :host([narrow]) .configuration-drawer ha-dialog-header {
     --ha-dialog-header-white-space: normal;
     --ha-dialog-header-title-height: auto;
   }
@@ -394,7 +404,9 @@ export const responsiveStyles = `
     }
     .ignored-reference-add ha-button {
       width: 100%;
-      margin-top: 0;
+    }
+    .ignored-reference-add ha-button::part(base) {
+      min-height: 40px;
     }
     .config-backup-row {
       grid-template-columns: 1fr;

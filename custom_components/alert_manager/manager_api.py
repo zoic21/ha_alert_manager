@@ -532,10 +532,7 @@ class _ApiMixin:
         async with self._history_archive_lock:
             previous_config = deepcopy(self.config)
             previous_history = list(self.history)
-            previous_pending = list(self._pending_history)
             self.config["history_limit"] = limit
-            if limit == 0:
-                self._pending_history = []
             history_changed = self._trim_history()
             history_saved = False
             try:
@@ -546,7 +543,6 @@ class _ApiMixin:
             except BaseException:
                 self.config = previous_config
                 self.history = previous_history
-                self._pending_history = previous_pending
                 if history_saved:
                     try:
                         await self.history_storage.async_save(previous_history)
@@ -556,6 +552,8 @@ class _ApiMixin:
                             "after retention update failure"
                         )
                 raise
+            # Keep the complete queue, including concurrent arrivals, until commit.
+            self._trim_pending_history()
         async_dispatcher_send(self.hass, SIGNAL_HISTORY_UPDATED)
         return self.get_history_config()
 
@@ -1218,6 +1216,7 @@ class _ApiMixin:
                     self._refresh_edited_rule_messages(rule)
                 self._reschedule_hidden_pending_visibility(dt_util.now())
                 await self._async_save_state()
+                self._persistence_ready = True
                 self._immediate_state_save_required = False
                 self._variation_baselines_dirty = False
             except BaseException:

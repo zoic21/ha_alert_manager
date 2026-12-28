@@ -135,8 +135,10 @@ export async function handleHistoryAction(action, button) {
       .map((event) => event.event_id);
     if (deleting && !eventIds.length) return true;
     if (!await this._confirmAction({
-      title: this._t(deleting ? "history.delete_confirm" : "confirmations.clear_history_title", { count: eventIds.length }),
-      message: this._t(deleting ? "confirmations.delete_detail" : "settings.history_clear_confirm"),
+      title: this._t(deleting ? "confirmations.delete_title" : "confirmations.clear_history_title"),
+      message: deleting
+        ? `${this._t("history.delete_confirm", { count: eventIds.length })}\n${this._t("confirmations.delete_detail")}`
+        : this._t("settings.history_clear_confirm"),
       action: this._t(deleting ? "buttons.delete" : "settings.history_clear"),
     })) return true;
     const result = await this._call(
@@ -233,16 +235,16 @@ export function renderHistoryStatisticsLeaders({ statistics, t, integrationLabel
     const rows = (statistics?.groups[kind] ?? []).filter((row) => row.id);
     return `<ha-card outlined class="history-statistics-ranking">
       <h2>${esc(t(`history.statistics.top_${kind}`))}</h2>
-      ${(kind === "profile" ? [["associated", "occurrences"]] : [["frequent", "occurrences"], ["longest", "total_duration_seconds"]]).map(([label, metric]) => {
+      ${!rows.length ? `<p>${esc(t(statistics ? "history.statistics.empty" : "loading"))}</p>` : (kind === "profile" ? [["associated", "occurrences"]] : [["frequent", "occurrences"], ["longest", "total_duration_seconds"]]).map(([label, metric]) => {
         const ranked = [...rows].sort((a, b) => b[metric] - a[metric]
           || String(a.id).localeCompare(String(b.id))).slice(0, 5);
         return `<section><h3>${esc(t(`history.statistics.${label}`))}</h3>
-          ${ranked.length ? `<ol>${ranked.map((row) => {
+          <ol>${ranked.map((row) => {
             const name = kind === "integration" ? integrationLabel(row.id) : kind === "pack" ? ruleLabel(row) : row.name || row.id;
             const value = metric === "occurrences" ? row.occurrences : duration(row.total_duration_seconds);
             const exact = metric === "occurrences" ? value : exactDuration(row.total_duration_seconds);
             return `<li><ha-button appearance="plain" data-action="history-statistics-leader" data-kind="${kind}" data-id="${esc(row.id)}" title="${esc(name)} — ${esc(exact)}"><ha-icon slot="start" icon="mdi:filter-outline" aria-hidden="true"></ha-icon><span class="history-statistics-leader-name">${esc(name)}</span><span class="history-statistics-leader-value">${esc(value)}</span></ha-button></li>`;
-          }).join("")}</ol>` : `<p>${esc(t(statistics ? "history.statistics.empty" : "loading"))}</p>`}
+          }).join("")}</ol>
         </section>`;
       }).join("")}
     </ha-card>`;

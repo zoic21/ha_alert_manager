@@ -239,12 +239,17 @@ test("transition duration is hydrated after each partial resolution-mode refresh
   }
 });
 
-test("invalid duration reports the visible field label and sequence step before saving", () => {
+test("invalid duration reports the visible field label and sequence step before saving", async () => {
   for (const [name, label, expected] of [
     ["auto_resolve", "Résolution automatique", "Résolution automatique"],
     ["sequence-1-duration", "Durée", "Étape 2 — Durée"],
   ]) {
+    const section = { expanded: false, updateComplete: Promise.resolve() };
+    const calls = [];
     const field = {
+      closest: () => section,
+      focus() { calls.push("focus"); },
+      scrollIntoView({ block }) { calls.push(block); },
       dataset: { durationValue: "0", durationMin: "1", durationMax: "31536000", field: name },
       value: { seconds: 0 }, required: true,
       getAttribute: () => label,
@@ -257,6 +262,9 @@ test("invalid duration reports the visible field label and sequence step before 
       _captureRuleDraft() {}, _refreshRuleEditor() {}, _refreshUiState() {},
     };
     assert.equal(reportFormValidity.call(panel, form), false);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(section.expanded, true);
+    assert.deepEqual(calls, ["center", "focus"]);
     assert.ok(panel._ruleEditorError.startsWith(expected), panel._ruleEditorError);
     assert.match(panel._ruleEditorError, /Entre 1 s et 31536000 s/);
   }

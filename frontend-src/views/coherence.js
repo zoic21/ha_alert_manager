@@ -471,7 +471,7 @@ function coherenceIntroduction(t) {
 }
 
 export function renderEntityExportDialog({ t }) {
-    return `<ha-dialog id="entity-export-dialog" type="alert" width="small" header-title="${esc(t("coherence.export.button"))}" aria-describedby="entity-export-warning">
+    return `<ha-dialog id="entity-export-dialog" type="alert" width="small" header-title="${esc(t("coherence.export.title"))}" aria-describedby="entity-export-warning">
       <ha-alert id="entity-export-warning" alert-type="warning">${esc(t("coherence.export.warning"))}</ha-alert>
       <ha-dialog-footer slot="footer">
         <ha-button slot="secondaryAction" appearance="plain" data-action="close-entity-export">${esc(t("buttons.cancel"))}</ha-button>

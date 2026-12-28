@@ -44,8 +44,8 @@ export function confirmPanelAction({ title, message = "", action }) {
 
 export function confirmDiscard(panel, key) {
   return panel._confirmAction({
-    title: panel._t(key),
-    message: panel._t("confirmations.discard_detail"),
+    title: panel._t("confirmations.discard_title"),
+    message: `${panel._t(key)}\n${panel._t("confirmations.discard_detail")}`,
     action: panel._t("buttons.discard"),
   });
 }

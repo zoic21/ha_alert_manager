@@ -947,3 +947,27 @@ test("folding an exception captures edits and updates its summary without rerend
   assert.equal(expansion.header, "Battery");
   assert.equal(JSON.parse(expansion.secondary).start, "notifications.no");
 });
+
+for (const [delivered, kind, key] of [[0, "error", "failed"], [1, "warning", "partial"], [2, "success", "success"]]) {
+  test(`notification test reports ${delivered}/2 deliveries in the drawer`, async () => {
+    const { refreshActiveNotice } = await import("../frontend-src/components/configuration-drawer.js");
+    const panel = yamlPanel();
+    const container = {};
+    const targets = ["notify.first", "notify.<script>"];
+    panel._call = async () => ({
+      success: delivered > 0, delivered_targets: targets.slice(0, delivered),
+      failed_targets: targets.slice(delivered).map((entity_id) => ({ entity_id })),
+    });
+    let args;
+    panel._t = (name, values) => { args = values; return name + " " + (values?.targets ?? ""); };
+    panel._noticeTarget = () => ({ notice: panel._notice });
+    panel.shadowRoot = { querySelector: () => ({ querySelector: () => container }) };
+    panel._refreshUiState = () => refreshActiveNotice.call(panel);
+    await handleNotificationProfileAction.call(panel, "test-notification-profile", { dataset: { profileId: profile.id } });
+    assert.equal(panel._notice.kind, kind);
+    assert.ok(panel._notice.text.startsWith("notifications.test_" + key));
+    assert.doesNotMatch(container.innerHTML, /<script>/);
+    if (delivered < 2) assert.match(container.innerHTML, /notify\.&lt;script&gt;/);
+    if (delivered === 1) assert.deepEqual(args, { count: 1, total: 2, targets: targets[1] });
+  });
+}

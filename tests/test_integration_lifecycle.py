@@ -126,3 +126,23 @@ def test_dashboard_module_follows_entry_lifecycle(hass, entry, monkeypatch, fail
         manager.async_unload.assert_awaited_once()
 
     asyncio.run(exercise())
+
+
+def test_failed_listener_registration_releases_earlier_listeners(
+    hass, entry, monkeypatch
+):
+    from homeassistant.helpers import device_registry as dr
+
+    integration = _load_integration_module()
+    listen = hass.bus.async_listen
+
+    def subscribe(event, callback):
+        if event == dr.EVENT_DEVICE_REGISTRY_UPDATED:
+            raise OSError("subscription failed")
+        return listen(event, callback)
+
+    monkeypatch.setattr(hass.bus, "async_listen", subscribe)
+    with pytest.raises(OSError, match="subscription failed"):
+        asyncio.run(integration.async_setup_entry(hass, entry))
+    assert not any(hass.bus.listeners.values())
+    assert DATA_MANAGER not in hass.data

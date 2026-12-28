@@ -121,7 +121,7 @@ export function renderNotificationProfileDrawer({
   </section>`;
   return renderConfigurationDrawer({
     resizeLabel: t("rules.aria_resize"),
-    title: draft.name || t("notifications.new"),
+    title: t(savedProfile ? "notifications.edit_title" : "notifications.new_title"),
     ariaLabel: t("notifications.close_aria"),
     headerAction: `<div slot="actionItems" class="notification-profile-header-toggle"><ha-switch id="notification-profile-enabled" title="${esc(t(draft.enabled ? "notifications.enabled" : "notifications.disabled"))}" aria-label="${esc(t("notifications.enabled"))}" ${draft.enabled ? "checked" : ""}></ha-switch><ha-dropdown data-notification-editor-menu size="m" placement="bottom-end"><ha-icon-button slot="trigger" aria-label="${esc(t("rules.aria_menu"))}" title="${esc(t("rules.aria_menu"))}"><ha-svg-icon path="${MDI_DOTS_VERTICAL}"></ha-svg-icon></ha-icon-button><ha-dropdown-item value="switch-editor"><ha-icon slot="icon" icon="mdi:playlist-edit"></ha-icon>${esc(t(mode === "yaml" ? "rules.edit_visually" : "rules.edit_yaml"))}</ha-dropdown-item><ha-dropdown-item value="duplicate-notification-profile" ${busy ? "disabled" : ""}><ha-icon slot="icon" icon="mdi:plus-circle-multiple-outline"></ha-icon>${esc(t("notifications.duplicate"))}</ha-dropdown-item><ha-dropdown-item value="test-notification-profile" title="${esc(t("notifications.test_saved_help"))}" ${busy || !savedProfile?.enabled ? "disabled" : ""}><ha-icon slot="icon" icon="mdi:send-check-outline"></ha-icon>${esc(t("notifications.test"))}</ha-dropdown-item><ha-dropdown-item value="delete-notification-profile" variant="danger" ${busy || !savedProfile ? "disabled" : ""}><ha-icon slot="icon" icon="mdi:delete"></ha-icon>${esc(t("buttons.delete"))}</ha-dropdown-item></ha-dropdown></div>`,
     banner: validationError
@@ -511,8 +511,8 @@ export async function handleNotificationProfileAction(action, button) {
       (item) => item.id === button.dataset.profileId,
     );
     if (!profile || !await this._confirmAction({
-      title: this._t("notifications.delete_confirm", { name: profile.name }),
-      message: this._t("confirmations.delete_detail"),
+      title: this._t("confirmations.delete_title"),
+      message: `${this._t("notifications.delete_confirm", { name: profile.name })}\n${this._t("confirmations.delete_detail")}`,
       action: this._t("buttons.delete"),
     })) return true;
     await saveNotificationProfiles(
@@ -533,12 +533,19 @@ export async function handleNotificationProfileAction(action, button) {
     const failed = (result.failed_targets ?? []).map(
       (item) => item.entity_id,
     ).join(", ");
-    this._notice = result.success
-      ? { kind: "success", text: this._t("notifications.test_success") }
-      : {
-        kind: "error",
-        text: this._t("notifications.test_failed", { targets: failed }),
+    const delivered = result.delivered_targets?.length ?? 0;
+    if (delivered && failed) {
+      this._notice = {
+        kind: "warning",
+        text: this._t("notifications.test_partial", {
+          count: delivered, total: delivered + result.failed_targets.length, targets: failed,
+        }),
       };
+    } else {
+      this._notice = result.success
+        ? { kind: "success", text: this._t("notifications.test_success") }
+        : { kind: "error", text: this._t("notifications.test_failed", { targets: failed }) };
+    }
     this._refreshUiState();
     return true;
   }

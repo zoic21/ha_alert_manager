@@ -155,9 +155,9 @@ def validate_config_update(changes: Any) -> None:
     unknown = _unknown_keys(changes, _CONFIG_UPDATE_KEYS)
     if unknown:
         raise ValueError(f"Unknown configuration field: {sorted(unknown)[0]}")
-    automatic = changes.get("automatic")
-    if automatic is None:
+    if "automatic" not in changes:
         return
+    automatic = changes["automatic"]
     if not isinstance(automatic, dict):
         raise ValueError("automatic must be an object")
     unknown_categories = _unknown_keys(automatic, set(_AUTOMATIC_KEYS))
@@ -170,6 +170,17 @@ def validate_config_update(changes: Any) -> None:
         if unknown_fields:
             field = sorted(unknown_fields)[0]
             raise ValueError(f"Unknown automatic.{category} field: {field}")
+
+
+def validate_history_limit(history_limit: Any) -> int:
+    """Validate local retention independently of importable configuration."""
+    if isinstance(history_limit, bool) or not isinstance(history_limit, int):
+        raise ValueError("history_limit must be an integer")
+    if not MIN_HISTORY_LIMIT <= history_limit <= MAX_HISTORY_LIMIT:
+        raise ValueError(
+            f"history_limit must be between {MIN_HISTORY_LIMIT} and {MAX_HISTORY_LIMIT}"
+        )
+    return history_limit
 
 
 def validate_config(config: Any) -> dict[str, Any]:
@@ -195,13 +206,7 @@ def validate_config(config: Any) -> dict[str, Any]:
         raise ValueError("monitoring_enabled must be a boolean")
     result["monitoring_enabled"] = monitoring_enabled
     history_limit = config.get("history_limit", result["history_limit"])
-    if isinstance(history_limit, bool) or not isinstance(history_limit, int):
-        raise ValueError("history_limit must be an integer")
-    if not MIN_HISTORY_LIMIT <= history_limit <= MAX_HISTORY_LIMIT:
-        raise ValueError(
-            f"history_limit must be between {MIN_HISTORY_LIMIT} and {MAX_HISTORY_LIMIT}"
-        )
-    result["history_limit"] = history_limit
+    result["history_limit"] = validate_history_limit(history_limit)
     coherence_schedule = config.get("coherence_schedule", result["coherence_schedule"])
     if coherence_schedule not in COHERENCE_SCHEDULES:
         raise ValueError(

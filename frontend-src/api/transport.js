@@ -66,7 +66,7 @@ export class AlertManagerApi {
         if (!sameReplacementConfiguration(current, update.before)) {
           throw Object.assign(new Error("replacement_preview_stale"), { code: "replacement_preview_stale" });
         }
-        written.push({ path, before: update.before });
+        written.push({ path, before: update.before, after: update.after });
         await this._getHass().callApi("POST", path, update.after);
       }
       applying = true;
@@ -81,6 +81,11 @@ export class AlertManagerApi {
       const rollbackErrors = [];
       for (const update of written.reverse()) {
         try {
+          const current = await this._getHass().callApi("GET", update.path);
+          if (sameReplacementConfiguration(current, update.before)) continue;
+          if (!sameReplacementConfiguration(current, update.after)) {
+            throw new Error("replacement_preview_stale");
+          }
           await this._getHass().callApi("POST", update.path, update.before);
         } catch (rollbackError) {
           rollbackErrors.push({ path: update.path, error: rollbackError });
@@ -107,6 +112,7 @@ export class AlertManagerApi {
 function sameReplacementConfiguration(left, right) {
   if (left === right) return true;
   if (!left || !right || typeof left !== "object" || typeof right !== "object") return false;
+  if (Array.isArray(left) !== Array.isArray(right)) return false;
   const keys = Object.keys(left);
   return keys.length === Object.keys(right).length
     && keys.every((key) => Object.hasOwn(right, key) && sameReplacementConfiguration(left[key], right[key]));

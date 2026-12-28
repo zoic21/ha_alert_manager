@@ -736,3 +736,66 @@ def test_preview_preserves_action_text_and_jinja_variables(
     assert path.read_text() == original.replace(
         "states('light.old')", "states('light.new')"
     ).replace("message: light.old", "message: light.new")
+
+
+@pytest.mark.parametrize("stage", ["apply", "rollback", "verify"])
+def test_concurrent_yaml_edit_survives_batch_failure(
+    replacement, tmp_path, monkeypatch, stage
+):
+    from custom_components.alert_manager import entity_replacement as module
+
+    original = "entity_id: light.old\n"
+    edited = "entity_id: light.external\n"
+    first, second = [write(tmp_path, f"{key}.yaml", original) for key in ("a", "b")]
+    real_write = module.write_utf8_file_atomic
+
+    def write_and_edit(filename, content, **kwargs):
+        real_write(filename, content, **kwargs)
+        if filename == str(first) and b"light.new" in content and stage == "apply":
+            second.write_text(edited)
+        if filename == str(second) and b"light.new" in content:
+            if stage == "rollback":
+                first.write_text(edited)
+                raise OSError("after write")
+            if stage == "verify":
+                second.write_text(edited)
+
+    monkeypatch.setattr(module, "write_utf8_file_atomic", write_and_edit)
+
+    async def run():
+        preview = await replacement.async_preview("light.old", "light.new")
+        code = (
+            "replacement_preview_stale"
+            if stage == "apply"
+            else "replacement_rollback_failed"
+        )
+        with pytest.raises(ValueError, match=code):
+            await apply(replacement, preview)
+
+    asyncio.run(run())
+    assert first.read_text() == (edited if stage == "rollback" else original)
+    assert second.read_text() == (original if stage == "rollback" else edited)
+
+
+def test_concurrent_dashboard_change_during_failed_write(replacement, hass, tmp_path):
+    dashboard = Dashboard()
+    hass.data["lovelace"] = SimpleNamespace(dashboards={"office": dashboard})
+    path = write(tmp_path, "device.yaml", "entity_id: light.old\n")
+    save = dashboard.async_save
+
+    async def edit_after_save(value):
+        await save(value)
+        dashboard.value["views"][0]["title"] = "Edited elsewhere"
+        raise HomeAssistantError("save failed after write")
+
+    dashboard.async_save = edit_after_save
+
+    async def run():
+        preview = await replacement.async_preview("light.old", "light.new")
+        with pytest.raises(ValueError, match="replacement_rollback_failed"):
+            await apply(replacement, preview)
+
+    asyncio.run(run())
+    assert len(dashboard.saved) == 1
+    assert dashboard.value["views"][0]["title"] == "Edited elsewhere"
+    assert path.read_text() == "entity_id: light.old\n"

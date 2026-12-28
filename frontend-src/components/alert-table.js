@@ -883,8 +883,8 @@ export function nativeEntityCell(row, narrow = false, kind = this._activeTab) {
       if (secondaryColumns.length) {
         const secondary = document.createElement("span");
         secondary.style.cssText = "display:block;min-width:0;overflow:hidden;color:var(--secondary-text-color,#727272);font-weight:var(--ha-font-weight-normal,400);text-overflow:ellipsis;white-space:nowrap";
-        secondaryColumns.forEach((column, index) => {
-          if (index) secondary.append(" · ");
+        let visible = 0;
+        secondaryColumns.forEach((column) => {
           let item;
           if (column === "timeline" && row.status === "pending" && this._monitoringEnabled) {
             item = document.createElement("span");
@@ -897,6 +897,7 @@ export function nativeEntityCell(row, narrow = false, kind = this._activeTab) {
               : this._date(row.activated);
           } else {
             const rendered = this._nativeTableCell(kind, row, column);
+            if (rendered == null) return;
             item = typeof rendered === "object" && rendered !== null
               ? rendered
               : document.createElement("span");
@@ -904,9 +905,11 @@ export function nativeEntityCell(row, narrow = false, kind = this._activeTab) {
               item.textContent = String(rendered);
             }
           }
+          if (item.textContent === "—" || item.textContent === "") return;
+          if (visible++) secondary.append(" · ");
           secondary.append(item);
         });
-        content.append(secondary);
+        if (visible) content.append(secondary);
       }
     }
     return content;
@@ -924,6 +927,151 @@ export function nativeRuleCell(row) {
     return row.rule || "—";
 }
 
+function flappingDetails(params) {
+  const items = [];
+  const occurrenceDates = (Array.isArray(params.occurrences) ? params.occurrences : [])
+    .filter((value) => typeof value === "number" && Number.isFinite(value)
+      && Number.isFinite(new Date(value * 1000).getTime()))
+    .map((value) => new Date(value * 1000).toISOString());
+  const dateFormat = new Intl.DateTimeFormat(this._language, { dateStyle: "long" });
+  const timeFormat = new Intl.DateTimeFormat(this._language, { timeStyle: "medium" });
+  const groups = new Map();
+  for (const datetime of occurrenceDates) {
+    const date = new Date(datetime);
+    const day = dateFormat.format(date);
+    if (!groups.has(day)) groups.set(day, []);
+    groups.get(day).push({ datetime, value: timeFormat.format(date), date: this._date(datetime) });
+  }
+  items.push({
+    key: "flapping-occurrences",
+    entryLabel: this._t("alert_details.timeline_flapping"),
+    label: this._t("alert_details.flapping_show_times", { count: occurrenceDates.length }),
+    value: this._t("alert_details.flapping_occurrences_unavailable"),
+    groups: [...groups].map(([date, timestamps]) => ({ date, timestamps })),
+  });
+  return items;
+}
+
+function acknowledgementDetails(kind, row) {
+  const items = [];
+  const acknowledgementHistory = Array.isArray(row.acknowledgementHistory) ? row.acknowledgementHistory.slice(-10) : [];
+  for (const [index, event] of acknowledgementHistory.entries()) {
+    if (!["acknowledged", "unacknowledged"].includes(event.action) || !Number.isFinite(Date.parse(event.at))) continue;
+    const author = (typeof event.by === "string" ? event.by.trim() : "")
+      || (event.actor_user_id ? this._t("alert_details.actor_user") : "");
+    items.push({
+      key: event.action,
+      label: this._t(event.action === "acknowledged" ? "alert_details.acknowledged" : event.expired ? "alert_details.acknowledgement_expired" : "alert_details.unacknowledged"),
+      value: this._date(event.at), datetime: event.at,
+      actorIcon: event.actor_type === "automation" ? "mdi:robot" : event.actor_type === "script" ? "mdi:script-text-outline" : author ? "mdi:account" : "",
+      actorLabel: ["automation", "script"].includes(event.actor_type) ? this._t(`alert_details.actor_${event.actor_type}`) : author,
+      actorUserId: typeof event.actor_user_id === "string" ? event.actor_user_id : "",
+      pastAcknowledgement: index !== acknowledgementHistory.length - 1 || !row.acknowledged,
+    });
+  }
+  if (row.acknowledged && !acknowledgementHistory.length) {
+    const author = typeof row.acknowledgedBy === "string" ? row.acknowledgedBy.trim() : "";
+    items.push({
+      key: "acknowledged",
+      label: this._t("alert_details.acknowledged"),
+      value: row.acknowledgedAt
+        ? this._date(row.acknowledgedAt)
+        : this._t("overview.acknowledged"),
+      datetime: row.acknowledgedAt,
+      actorIcon: author ? "mdi:account" : "",
+      actorLabel: author,
+    });
+  }
+  if (kind === "overview" && row.acknowledged && row.acknowledgedUntil) {
+    items.push({
+      key: "acknowledged-until",
+      label: this._t("alert_details.acknowledged_until", { date: this._date(row.acknowledgedUntil) }),
+      value: row.acknowledgedUntil,
+      datetime: row.acknowledgedUntil,
+      relative: true,
+    });
+  }
+  return items;
+}
+
+function notificationDetails(kind, row) {
+  const items = [];
+  if (row.status !== "pending" && row.notifications) {
+    for (const notificationKind of kind === "history" ? ["alert", "reminder", "resolved"] : ["alert", "reminder"]) {
+      const stats = row.notifications[notificationKind] ?? { count: 0 };
+      items.push({
+        key: `notifications-${notificationKind}`,
+        label: this._t(`alert_details.notifications_${notificationKind}`),
+        timelineLabel: this._t(`alert_details.timeline_notification_${notificationKind}`),
+        value: this._t("alert_details.notifications_count", { count: stats.count }),
+        count: stats.count,
+        events: (stats.events ?? []).map((event) => ({
+          datetime: event.sent_at, date: this._date(event.sent_at), value: event.profile_name,
+          combined: event.kind === "started_resolved",
+          combinedLabel: event.kind === "started_resolved" ? this._t("alert_details.timeline_notification_started_resolved") : "",
+        })),
+      }, {
+        key: `notification-profiles-${notificationKind}`,
+        label: this._t("alert_details.notification_profiles"),
+        value: Object.values(stats.profiles || {}).join(", ") || "—",
+      });
+      items.push({
+        key: `notification-last-${notificationKind}`,
+        label: this._t("alert_details.notification_last"),
+        value: stats.last_sent ? this._date(stats.last_sent) : "—",
+        datetime: stats.last_sent,
+      });
+    }
+  }
+  return items;
+}
+
+function sequenceDetails(kind, row) {
+  const items = [];
+  if (row.source?.source === "value_sequence" || row.source?.condition_key === "rule.sequence") {
+    const sequence = row.source.condition_params ?? {};
+    const steps = (Array.isArray(sequence.evidence) ? sequence.evidence : []).slice(0, 20)
+      .filter((evidence) => evidence && Number.isInteger(evidence.step) && evidence.step > 0)
+      .map((evidence) => {
+        const step = sequence.steps?.[evidence.step - 1];
+        return {
+          label: this._t("rules.sequence_completed", { step: evidence.step }),
+          condition: step ? `${this._t(`operators.${step.operator}`)} ${Array.isArray(step.value) ? step.value.join(" / ") : step.value} · ${this._durationText(evidence.seconds)}` : "",
+          datetime: evidence.started_at,
+          date: evidence.started_at ? this._date(evidence.started_at) : "—",
+          value: evidence.started_value == null
+            ? this._t("alert_details.sequence_value_unavailable")
+            : this._displayValue(evidence.started_value, row.source?.unit, row.entityId),
+        };
+      });
+    const current = kind !== "history" && row.status === "pending" ? sequence.current_step : null;
+    const currentStep = current && sequence.steps?.[current.step - 1];
+    if (currentStep && current.started_at) {
+      const mode = currentStep.duration_mode ?? "at_least";
+      const minimum = Number(currentStep.duration ?? 0);
+      const maximum = Number(currentStep.duration_max ?? 0);
+      const timing = `${this._t(`rules.sequence_${mode}`)} ${this._durationText(minimum)}${mode === "between" ? ` – ${this._durationText(maximum)}` : ""}`;
+      steps.push({
+        label: this._t("alert_details.sequence_in_progress", { step: current.step }),
+        condition: `${this._t(`operators.${currentStep.operator}`)} ${Array.isArray(currentStep.value) ? currentStep.value.join(" / ") : currentStep.value} · ${timing}`,
+        datetime: current.started_at, date: this._date(current.started_at),
+        value: this._displayValue(current.started_value, row.source?.unit, row.entityId),
+        inProgress: true,
+        countdown: { startedAt: current.started_at, mode, minimum, maximum,
+          text: sequenceCountdown.call(this, current.started_at, mode, minimum, maximum) },
+      });
+    }
+    items.push({
+      key: "sequence-steps",
+      label: steps.length ? this._t("alert_details.sequence_steps", { count: steps.length }) : this._t("alert_details.sequence_timeline"),
+      value: String(steps.length),
+      unavailable: this._t("alert_details.sequence_unavailable"),
+      steps,
+    });
+  }
+  return items;
+}
+
 export function alertDetailsItems(kind, row) {
     const linked = (key, label, value, action, data = {}) => ({
       key,
@@ -939,10 +1087,6 @@ export function alertDetailsItems(kind, row) {
       ? `${this._displayValue(transitionParams.from_value, row.source?.unit, row.entityId)} → ${this._displayValue(transitionParams.to_value, row.source?.unit, row.entityId)}` : row.value;
     const flapping = row.source?.type === "flapping";
     const params = flapping ? row.source.condition_params ?? {} : {};
-    const occurrenceDates = (Array.isArray(params.occurrences) ? params.occurrences : [])
-      .filter((value) => typeof value === "number" && Number.isFinite(value)
-        && Number.isFinite(new Date(value * 1000).getTime()))
-      .map((value) => new Date(value * 1000).toISOString());
     const integrationError = row.source?.type === "integration_errors";
     const stoppedApp = row.source?.condition_key === "automatic.system_app_stopped";
     const monitoringPack = !row.source?.rule_id && (this._packs ?? []).find((pack) => pack.id === row.source?.type);
@@ -1003,24 +1147,7 @@ export function alertDetailsItems(kind, row) {
         datetime: row.detected,
       },
     ];
-    if (flapping) {
-      const dateFormat = new Intl.DateTimeFormat(this._language, { dateStyle: "long" });
-      const timeFormat = new Intl.DateTimeFormat(this._language, { timeStyle: "medium" });
-      const groups = new Map();
-      for (const datetime of occurrenceDates) {
-        const date = new Date(datetime);
-        const day = dateFormat.format(date);
-        if (!groups.has(day)) groups.set(day, []);
-        groups.get(day).push({ datetime, value: timeFormat.format(date), date: this._date(datetime) });
-      }
-      items.push({
-        key: "flapping-occurrences",
-        entryLabel: this._t("alert_details.timeline_flapping"),
-        label: this._t("alert_details.flapping_show_times", { count: occurrenceDates.length }),
-        value: this._t("alert_details.flapping_occurrences_unavailable"),
-        groups: [...groups].map(([date, timestamps]) => ({ date, timestamps })),
-      });
-    }
+    if (flapping) items.push(...flappingDetails.call(this, params));
     if (kind === "history") {
       items.push(
         {
@@ -1058,111 +1185,9 @@ export function alertDetailsItems(kind, row) {
         datetime: row.activated,
       });
     }
-    const acknowledgementHistory = Array.isArray(row.acknowledgementHistory) ? row.acknowledgementHistory.slice(-10) : [];
-    for (const [index, event] of acknowledgementHistory.entries()) {
-      if (!["acknowledged", "unacknowledged"].includes(event.action) || !Number.isFinite(Date.parse(event.at))) continue;
-      const author = (typeof event.by === "string" ? event.by.trim() : "")
-        || (event.actor_user_id ? this._t("alert_details.actor_user") : "");
-      items.push({
-        key: event.action,
-        label: this._t(event.action === "acknowledged" ? "alert_details.acknowledged" : event.expired ? "alert_details.acknowledgement_expired" : "alert_details.unacknowledged"),
-        value: this._date(event.at), datetime: event.at,
-        actorIcon: event.actor_type === "automation" ? "mdi:robot" : event.actor_type === "script" ? "mdi:script-text-outline" : author ? "mdi:account" : "",
-        actorLabel: ["automation", "script"].includes(event.actor_type) ? this._t(`alert_details.actor_${event.actor_type}`) : author,
-        actorUserId: typeof event.actor_user_id === "string" ? event.actor_user_id : "",
-        pastAcknowledgement: index !== acknowledgementHistory.length - 1 || !row.acknowledged,
-      });
-    }
-    if (row.acknowledged && !acknowledgementHistory.length) {
-      const author = typeof row.acknowledgedBy === "string" ? row.acknowledgedBy.trim() : "";
-      items.push({
-        key: "acknowledged",
-        label: this._t("alert_details.acknowledged"),
-        value: row.acknowledgedAt
-          ? this._date(row.acknowledgedAt)
-          : this._t("overview.acknowledged"),
-        datetime: row.acknowledgedAt,
-        actorIcon: author ? "mdi:account" : "",
-        actorLabel: author,
-      });
-    }
-    if (kind === "overview" && row.acknowledged && row.acknowledgedUntil) {
-      items.push({
-        key: "acknowledged-until",
-        label: this._t("alert_details.acknowledged_until", { date: this._date(row.acknowledgedUntil) }),
-        value: row.acknowledgedUntil,
-        datetime: row.acknowledgedUntil,
-        relative: true,
-      });
-    }
-    if (row.status !== "pending" && row.notifications) {
-      for (const notificationKind of kind === "history" ? ["alert", "reminder", "resolved"] : ["alert", "reminder"]) {
-        const stats = row.notifications[notificationKind] ?? { count: 0 };
-        items.push({
-          key: `notifications-${notificationKind}`,
-          label: this._t(`alert_details.notifications_${notificationKind}`),
-          timelineLabel: this._t(`alert_details.timeline_notification_${notificationKind}`),
-          value: this._t("alert_details.notifications_count", { count: stats.count }),
-          count: stats.count,
-          events: (stats.events ?? []).map((event) => ({
-            datetime: event.sent_at, date: this._date(event.sent_at), value: event.profile_name,
-            combined: event.kind === "started_resolved",
-            combinedLabel: event.kind === "started_resolved" ? this._t("alert_details.timeline_notification_started_resolved") : "",
-          })),
-        }, {
-          key: `notification-profiles-${notificationKind}`,
-          label: this._t("alert_details.notification_profiles"),
-          value: Object.values(stats.profiles || {}).join(", ") || "—",
-        });
-        items.push({
-          key: `notification-last-${notificationKind}`,
-          label: this._t("alert_details.notification_last"),
-          value: stats.last_sent ? this._date(stats.last_sent) : "—",
-          datetime: stats.last_sent,
-        });
-      }
-    }
-    if (row.source?.source === "value_sequence" || row.source?.condition_key === "rule.sequence") {
-      const sequence = row.source.condition_params ?? {};
-      const steps = (Array.isArray(sequence.evidence) ? sequence.evidence : []).slice(0, 20)
-        .filter((evidence) => evidence && Number.isInteger(evidence.step) && evidence.step > 0)
-        .map((evidence) => {
-          const step = sequence.steps?.[evidence.step - 1];
-          return {
-            label: this._t("rules.sequence_completed", { step: evidence.step }),
-            condition: step ? `${this._t(`operators.${step.operator}`)} ${Array.isArray(step.value) ? step.value.join(" / ") : step.value} · ${this._durationText(evidence.seconds)}` : "",
-            datetime: evidence.started_at,
-            date: evidence.started_at ? this._date(evidence.started_at) : "—",
-            value: evidence.started_value == null
-              ? this._t("alert_details.sequence_value_unavailable")
-              : this._displayValue(evidence.started_value, row.source?.unit, row.entityId),
-          };
-        });
-      const current = kind !== "history" && row.status === "pending" ? sequence.current_step : null;
-      const currentStep = current && sequence.steps?.[current.step - 1];
-      if (currentStep && current.started_at) {
-        const mode = currentStep.duration_mode ?? "at_least";
-        const minimum = Number(currentStep.duration ?? 0);
-        const maximum = Number(currentStep.duration_max ?? 0);
-        const timing = `${this._t(`rules.sequence_${mode}`)} ${this._durationText(minimum)}${mode === "between" ? ` – ${this._durationText(maximum)}` : ""}`;
-        steps.push({
-          label: this._t("alert_details.sequence_in_progress", { step: current.step }),
-          condition: `${this._t(`operators.${currentStep.operator}`)} ${Array.isArray(currentStep.value) ? currentStep.value.join(" / ") : currentStep.value} · ${timing}`,
-          datetime: current.started_at, date: this._date(current.started_at),
-          value: this._displayValue(current.started_value, row.source?.unit, row.entityId),
-          inProgress: true,
-          countdown: { startedAt: current.started_at, mode, minimum, maximum,
-            text: sequenceCountdown.call(this, current.started_at, mode, minimum, maximum) },
-        });
-      }
-      items.push({
-        key: "sequence-steps",
-        label: steps.length ? this._t("alert_details.sequence_steps", { count: steps.length }) : this._t("alert_details.sequence_timeline"),
-        value: String(steps.length),
-        unavailable: this._t("alert_details.sequence_unavailable"),
-        steps,
-      });
-    }
+    items.push(...acknowledgementDetails.call(this, kind, row));
+    items.push(...notificationDetails.call(this, kind, row));
+    items.push(...sequenceDetails.call(this, kind, row));
     const dialog = this._alertDetailsDialog;
     if (dialog?.alertId === row.id && dialog.historyOccurrenceCount > 0) {
       items.push({

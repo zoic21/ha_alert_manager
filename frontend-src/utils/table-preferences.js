@@ -143,11 +143,15 @@ export function saveTablePreferences() {
     }
 }
 
+function tablePreferencesObject(value) {
+    return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+}
+
 export function ensureCoherenceTableState() {
     if (this._coherenceTableState) return this._coherenceTableState;
     let stored = {};
     try {
-      stored = JSON.parse(window.localStorage?.getItem(COHERENCE_TABLE_PREFERENCES_KEY) ?? "{}");
+      stored = tablePreferencesObject(JSON.parse(window.localStorage?.getItem(COHERENCE_TABLE_PREFERENCES_KEY) ?? "{}"));
     } catch (_error) {
       stored = {};
     }
@@ -197,7 +201,7 @@ export function ensureRulesTableState() {
     if (this._tableState.rules) return this._tableState.rules;
     let stored = {};
     try {
-      stored = JSON.parse(window.localStorage?.getItem(RULES_TABLE_PREFERENCES_KEY) ?? "{}");
+      stored = tablePreferencesObject(JSON.parse(window.localStorage?.getItem(RULES_TABLE_PREFERENCES_KEY) ?? "{}"));
     } catch (_error) {
       stored = {};
     }

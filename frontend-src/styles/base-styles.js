@@ -82,6 +82,15 @@ export const baseStyles = `
     /* Keep the amber count legible on both the card and its darker hover background. */
     color: color-mix(in srgb, var(--warning-color) 67%, var(--primary-text-color));
   }
+  ha-dialog[type="alert"],
+  .configuration-drawer ha-dialog-header {
+    --ha-dialog-header-white-space: normal;
+    --ha-dialog-header-title-height: auto;
+  }
+  .configuration-drawer ha-dialog-header [slot="title"],
+  .action-confirmation-description {
+    overflow-wrap: anywhere;
+  }
   .action-confirmation-description {
     white-space: pre-line;
   }

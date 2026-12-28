@@ -7,7 +7,10 @@ from copy import deepcopy
 from dataclasses import asdict, replace
 from datetime import UTC, datetime, timedelta
 from threading import get_ident
+from unittest.mock import AsyncMock
 
+import pytest
+from homeassistant.exceptions import ConfigEntryNotReady
 from pack_test_helpers import automatic_settings
 
 from custom_components.alert_manager.const import (
@@ -601,3 +604,103 @@ def test_history_and_statistics_stay_consistent_during_concurrent_clear(
         assert not manager.history
 
     run(scenario())
+
+
+@pytest.mark.parametrize("recovery", [False, True])
+def test_unreadable_history_requests_retry_before_writes_and_listeners(
+    hass, entry, set_now, recovery
+):
+    manager = make_manager(hass, entry)
+    run(manager.async_update_config(automatic_settings(delay=0)))
+    _resolve_unavailable(manager, hass, set_now, datetime(2026, 8, 26, tzinfo=UTC))
+    run(manager.async_unload())
+    if recovery:
+        hass.stores["alert_manager"]["config"]["rules"] = [{"id": "bad"}]
+    original = deepcopy(hass.stores)
+    failed = AlertManager(hass, entry)
+    failed.history_storage.async_load = AsyncMock(side_effect=OSError("unreadable"))
+    with pytest.raises(ConfigEntryNotReady, match="history"):
+        run(failed.async_setup())
+    assert not failed._unsubscribers and not failed._persistence_ready
+    run(failed.async_unload())
+    assert hass.stores == original
+    restored = make_manager(hass, entry)
+    assert restored.recovery_active is recovery
+    assert restored.history == manager.history
+
+
+def test_pending_history_failures_trim_arrivals_and_restore_limits(
+    hass, entry, set_now, monkeypatch
+):
+    manager = make_manager(hass, entry)
+    run(manager.async_update_config(automatic_settings(delay=0)))
+    run(manager.async_set_history_limit(3))
+    start = datetime(2026, 8, 26, 10, tzinfo=UTC)
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            manager.history_storage,
+            "async_save",
+            AsyncMock(side_effect=OSError("offline")),
+        )
+        for index in range(10):
+            _resolve_unavailable(
+                manager,
+                hass,
+                set_now,
+                start + timedelta(minutes=index),
+                f"sensor.target_{index}",
+            )
+            assert len(manager._pending_history) <= 3
+        assert [event.id for event in manager._pending_history] == [
+            f"unavailable:sensor.target_{index}" for index in (9, 8, 7)
+        ]
+        latest = manager._pending_history[0]
+        tied = [replace(latest, event_id=f"{i:032x}") for i in range(6)]
+
+        async def fail_after_more_events(_entries):
+            manager._pending_history.extend(tied[1:])
+            raise OSError("history temporarily unavailable")
+
+        manager._pending_history = tied[:1]
+        patch.setattr(manager.history_storage, "async_save", fail_after_more_events)
+        run(manager._async_flush_history())
+        assert manager._pending_history == tied[5:2:-1]
+        patch.setattr(
+            manager.storage,
+            "async_save",
+            AsyncMock(side_effect=OSError("config unavailable")),
+        )
+        with pytest.raises(OSError):
+            run(manager.async_set_history_limit(1))
+        assert manager._pending_history == tied[5:2:-1]
+        assert manager.config["history_limit"] == 3
+
+    run(manager.async_set_history_limit(2))
+    assert manager._pending_history == tied[5:3:-1]
+    run(manager._async_save_state())
+    assert manager.history == tied[5:3:-1]
+    assert not manager._pending_history
+    manager._pending_history = tied[:2]
+    run(manager.async_set_history_limit(0))
+    assert not manager._pending_history and not manager.history
+
+
+def test_failed_retention_change_keeps_events_queued_during_persistence(
+    hass, entry, set_now, monkeypatch
+):
+    manager = make_manager(hass, entry)
+    run(manager.async_update_config(automatic_settings(delay=0)))
+    _resolve_unavailable(manager, hass, set_now, datetime(2026, 8, 26, tzinfo=UTC))
+    before, during = [replace(manager.history[0], event_id=f"{i:032x}") for i in [1, 2]]
+    manager._pending_history = [before]
+
+    async def fail(*args):
+        manager._pending_history.append(during)
+        raise OSError("failed to commit retention")
+
+    monkeypatch.setattr(manager, "_async_save_main_store", fail)
+    with pytest.raises(OSError):
+        run(manager.async_set_history_limit(0))
+    assert manager.config["history_limit"] == DEFAULT_HISTORY_LIMIT
+    assert manager._pending_history == [before, during]
+    assert len(manager.history) == len(hass.stores[HISTORY_STORAGE_KEY]["events"]) == 1

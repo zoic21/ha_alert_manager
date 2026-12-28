@@ -1012,60 +1012,66 @@ class Rule:
         if self.duration < 0 or self.duration > 31_536_000:
             raise ValueError("Duration must be between 0 and 31536000 seconds")
         if self.source in TRANSITION_SOURCES:
-            if self.resolve_mode not in ("duration", "state", "condition"):
-                raise ValueError("Unsupported transition resolution mode")
-            if self.resolve_mode == "condition":
-                condition = self.resolve_condition
-                if (
-                    not isinstance(condition, dict)
-                    or set(condition) != {"operator", "value"}
-                    or not isinstance(condition["operator"], str)
-                    or condition["operator"] not in OPERATORS
-                    or condition["operator"] == "unchanged"
-                ):
-                    raise ValueError("Invalid resolution condition")
-                replace(
-                    self,
-                    source="value",
-                    steps=[],
-                    sequence_timeout=0,
-                    resolve_condition=None,
-                    operator=condition["operator"],
-                    value=condition["value"],
-                    condition_template=None,
-                ).validate()
-            else:
-                self.resolve_condition = None
+            self._validate_resolution()
         if self.source == "value_sequence":
             self._validate_sequence()
             return
         if self.steps or self.sequence_timeout:
             raise ValueError("Sequence fields require a sequence source")
         if self.source in TRANSITION_SOURCES:
-            for value in (self.from_value, self.to_value):
-                if not isinstance(
-                    value, str | int | float | bool
-                ) or not normalize_scalar(value):
-                    raise ValueError("Transition values must be non-empty scalars")
-                if isinstance(value, float) and safe_float(value) is None:
-                    raise ValueError("Transition values must be finite")
-                if normalize_scalar(value) in ("unknown", "unavailable"):
-                    raise ValueError(
-                        "Transition values cannot be unknown or unavailable"
-                    )
-            if normalize_scalar(self.from_value) == normalize_scalar(self.to_value):
-                raise ValueError("Transition departure and arrival must differ")
+            self._validate_transition()
+            return
+        if self.has_comparison:
+            self._validate_comparison()
+
+    def _validate_resolution(self) -> None:
+        if self.resolve_mode not in ("duration", "state", "condition"):
+            raise ValueError("Unsupported transition resolution mode")
+        if self.resolve_mode == "condition":
+            condition = self.resolve_condition
             if (
-                isinstance(self.auto_resolve, bool)
-                or not isinstance(self.auto_resolve, int)
-                or not 1 <= self.auto_resolve <= 31_536_000
+                not isinstance(condition, dict)
+                or set(condition) != {"operator", "value"}
+                or not isinstance(condition["operator"], str)
+                or condition["operator"] not in OPERATORS
+                or condition["operator"] == "unchanged"
             ):
-                raise ValueError(
-                    "Automatic resolution must be between 1 and 31536000 seconds"
-                )
-            return
-        if not self.has_comparison:
-            return
+                raise ValueError("Invalid resolution condition")
+            replace(
+                self,
+                source="value",
+                steps=[],
+                sequence_timeout=0,
+                resolve_condition=None,
+                operator=condition["operator"],
+                value=condition["value"],
+                condition_template=None,
+            ).validate()
+        else:
+            self.resolve_condition = None
+
+    def _validate_transition(self) -> None:
+        for value in (self.from_value, self.to_value):
+            if not isinstance(value, str | int | float | bool) or not normalize_scalar(
+                value
+            ):
+                raise ValueError("Transition values must be non-empty scalars")
+            if isinstance(value, float) and safe_float(value) is None:
+                raise ValueError("Transition values must be finite")
+            if normalize_scalar(value) in ("unknown", "unavailable"):
+                raise ValueError("Transition values cannot be unknown or unavailable")
+        if normalize_scalar(self.from_value) == normalize_scalar(self.to_value):
+            raise ValueError("Transition departure and arrival must differ")
+        if (
+            isinstance(self.auto_resolve, bool)
+            or not isinstance(self.auto_resolve, int)
+            or not 1 <= self.auto_resolve <= 31_536_000
+        ):
+            raise ValueError(
+                "Automatic resolution must be between 1 and 31536000 seconds"
+            )
+
+    def _validate_comparison(self) -> None:
         if self.operator not in OPERATORS:
             raise ValueError(f"Unsupported operator: {self.operator}")
         if self.source in VARIATION_SOURCES and (

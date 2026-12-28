@@ -1,53 +1,14 @@
-import { readFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
+import { sourceNames, dashboardNames } from "./frontend-modules.mjs";
 
-const filenames = [
-  "alert-manager-panel.js",
-  "api/transport.js",
-  "api/dashboard.js",
-  "utils/alert-labels.js",
-  "utils/navigation.js",
-  "dashboard/frontend-ready.js",
-  "dashboard/translations.js",
-  "dashboard/groups.js",
-  "dashboard/editor.js",
-  "dashboard/card.js",
-  "styles/dashboard-styles.js",
-  "api/alert-manager-api.js",
-  "components/duration-field.js",
-  "components/alert-table.js",
-  "components/config-backups.js",
-  "components/confirmation-dialog.js",
-  "components/configuration-drawer.js",
-  "components/configuration-yaml.js",
-  "components/notification-profiles.js",
-  "components/history-rule.js",
-  "components/rule-preview.js",
-  "components/rule-test.js",
-  "components/rule-editor.js",
-  "styles/base-styles.js",
-  "styles/table-styles.js",
-  "styles/settings-styles.js",
-  "styles/rule-editor-styles.js",
-  "styles/state-styles.js",
-  "styles/responsive-styles.js",
-  "styles/panel-styles.js",
-  "utils/constants.js",
-  "utils/integration-entities.js",
-  "utils/permissions.js",
-  "utils/escaping.js",
-  "utils/formatting.js",
-  "utils/pack-settings.js",
-  "utils/table-preferences.js",
-  "utils/translations.js",
-  "views/automatic.js",
-  "views/entity-replacement.js",
-  "views/coherence.js",
-  "views/history.js",
-  "views/overview.js",
-  "views/rules.js",
-  "views/settings.js",
-];
+const filenames = new Set([...sourceNames, ...dashboardNames]);
+const sourceFiles = await readdir(new URL("../frontend-src/", import.meta.url), { recursive: true });
+for (const filename of sourceFiles) {
+  if (filename.endsWith(".js") && !filenames.has(filename.replaceAll("\\", "/"))) {
+    throw new Error(`Source missing from both frontend bundles: ${filename}`);
+  }
+}
 
 const sources = new Map();
 for (const filename of filenames) {

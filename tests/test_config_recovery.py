@@ -5,14 +5,18 @@ from __future__ import annotations
 import asyncio
 import threading
 from copy import deepcopy
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from unittest.mock import AsyncMock
 
 import pytest
+from test_history import _resolve_unavailable
 
 from custom_components.alert_manager import manager_api as manager_api_module
 from custom_components.alert_manager import storage as storage_module
 from custom_components.alert_manager.const import (
     CONFIG_BACKUP_STORAGE_KEY,
+    HISTORY_STORAGE_KEY,
     RECOVERY_NOTIFICATION_ID,
 )
 from custom_components.alert_manager.manager import AlertManager
@@ -456,3 +460,59 @@ def test_new_input_still_rejects_unknown_fields():
             validate({"information_labels": []})
     with pytest.raises(ValueError, match="Unknown"):
         parse_config_yaml("version: 1\nconfig:\n  information_labels: []\n")
+
+
+@pytest.mark.parametrize(
+    ("use_backup", "limit"), [(False, 250), (True, 250), (False, 0), (True, 0)]
+)
+def test_recovery_preserves_local_retention_and_history_through_failed_import(
+    hass, entry, set_now, monkeypatch, use_backup, limit
+):
+    start = datetime(2026, 8, 30, 3, tzinfo=UTC)
+    manager = AlertManager(hass, entry)
+    run(manager.async_setup())
+    run(manager.async_update_config({"automatic": {"unavailable": {"delay": 0}}}))
+    _resolve_unavailable(manager, hass, set_now, start)
+    content = dump_config_yaml(manager.get_config())
+    assert "history_limit" not in content
+    backup = run(manager.config_backup_storage.async_create(content, created_at=start))
+    run(manager.async_unload())
+    if limit:
+        events = [replace(manager.history[0], event_id=f"{i:032x}") for i in range(120)]
+        run(manager.history_storage.async_save(events))
+    else:
+        run(manager.history_storage.async_save([]))
+    hass.stores["alert_manager"]["config"].update(
+        rules=[{"id": "incomplete"}], history_limit=limit
+    )
+    original = deepcopy(hass.stores)
+    manager = AlertManager(hass, entry)
+    run(manager.async_setup())
+    assert manager.recovery_active
+    assert len(manager.history) == (120 if limit else 0)
+    assert manager.config["history_limit"] == limit
+
+    def recover():
+        if use_backup:
+            return manager.async_restore_config_backup(backup["id"])
+        return manager.async_import_config(content)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            manager.storage, "async_save", AsyncMock(side_effect=OSError("full"))
+        )
+        with pytest.raises(OSError):
+            run(recover())
+    assert manager.recovery_active and not manager._persistence_ready
+    assert hass.stores == original
+    run(recover())
+    assert not manager.recovery_active and manager._persistence_ready
+    _resolve_unavailable(
+        manager, hass, set_now, start + timedelta(minutes=5), "sensor.new"
+    )
+    assert len(hass.stores[HISTORY_STORAGE_KEY]["events"]) == (121 if limit else 0)
+    run(manager.async_unload())
+    restarted = AlertManager(hass, entry)
+    run(restarted.async_setup())
+    assert restarted.config["history_limit"] == limit
+    assert restarted.history == manager.history

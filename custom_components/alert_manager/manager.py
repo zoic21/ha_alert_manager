@@ -11,6 +11,7 @@ from typing import Any
 from homeassistant.config_entries import SIGNAL_CONFIG_ENTRY_CHANGED, ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED, EVENT_STATE_CHANGED
 from homeassistant.core import CoreState, HassJob, HomeAssistant
+from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
@@ -221,34 +222,8 @@ class AlertManager(
         if self._runtime_phase is RuntimePhase.STOPPING:
             return False
         await self.entity_rename_history.async_load()
-        loaded_config: dict[str, Any] | None = None
-        try:
-            loaded_config, records, migrated = await self.storage.async_load()
-            candidate = validate_config(loaded_config)
-            self._validate_config_rule_sources(candidate)
-        except Exception as err:
-            _LOGGER.exception(
-                "Stored configuration is unusable; starting with defaults without "
-                "writing them"
-            )
-            self._enter_config_recovery()
-            self.config = validate_config({})
-            if isinstance(err, ConfigMigrationError):
-                self.config["monitoring_enabled"] = False
-            records = {}
-            migrated = False
-            self.storage.variation_baselines = {}
-            self.storage.pack_runtime = {}
-            history, history_migrated = [], False
-        else:
-            self.config = candidate
-            try:
-                history, history_migrated = await self.history_storage.async_load()
-            except Exception:
-                _LOGGER.exception(
-                    "Unable to load alert history; starting with an empty view"
-                )
-                history, history_migrated = [], False
+        records, migrated = await self._async_load_main_store()
+        history_migrated = await self._async_load_history()
         self._variation_baselines = self.storage.variation_baselines
         self._pack_runtime = self.storage.pack_runtime
         occurrence_pack_ids = {pack.id for pack in OCCURRENCE_PACKS}
@@ -277,10 +252,6 @@ class AlertManager(
                 migrated = True
         self._unverified_restored_alert_ids = set(records)
         self._rebuild_record_index()
-        # Legacy entries may also contain trace text in the statistics grouping name.
-        self.history = [self._shared_details(item) for item in history]
-        if self._trim_history():
-            history_migrated = True
         if self._remove_own_rule_sources():
             migrated = True
         if self._remove_own_records():
@@ -311,39 +282,7 @@ class AlertManager(
             # registry or pack workers against a restored snapshot.
             self._runtime_phase = RuntimePhase.STARTUP_GRACE
 
-        self._unsubscribers.append(self._health.stop)
-        self._health.start(self.records.keys())
-        self._unsubscribers.extend(
-            (
-                self.hass.bus.async_listen(EVENT_STATE_CHANGED, self._state_changed),
-                self.hass.bus.async_listen(
-                    er.EVENT_ENTITY_REGISTRY_UPDATED, self._registry_changed
-                ),
-                self.hass.bus.async_listen(
-                    dr.EVENT_DEVICE_REGISTRY_UPDATED, self._registry_changed
-                ),
-                self.hass.bus.async_listen(
-                    lr.EVENT_LABEL_REGISTRY_UPDATED, self._registry_changed
-                ),
-                self.hass.bus.async_listen(
-                    ar.EVENT_AREA_REGISTRY_UPDATED, self._registry_changed
-                ),
-                async_dispatcher_connect(
-                    self.hass,
-                    SIGNAL_CONFIG_ENTRY_CHANGED,
-                    self._config_entry_changed,
-                ),
-                self.hass.async_add_shutdown_job(
-                    HassJob(self._begin_shutdown, "alert_manager shutdown")
-                ),
-            )
-        )
-        if self.hass.state is not CoreState.running:
-            self._unsubscribers.append(
-                self.hass.bus.async_listen_once(
-                    EVENT_HOMEASSISTANT_STARTED, self._home_assistant_started
-                )
-            )
+        self._register_listeners()
 
         async with self._config_mutation_lock:
             if (
@@ -397,6 +336,75 @@ class AlertManager(
             )
         return self._runtime_phase is not RuntimePhase.STOPPING
 
+    async def _async_load_main_store(self) -> tuple[dict[str, AlertRecord], bool]:
+        """Validate configuration separately from the history store."""
+        try:
+            loaded_config, records, migrated = await self.storage.async_load()
+            candidate = validate_config(loaded_config)
+            self._validate_config_rule_sources(candidate)
+        except Exception as err:
+            _LOGGER.exception(
+                "Stored configuration is unusable; starting with defaults without "
+                "writing them"
+            )
+            self._enter_config_recovery()
+            self.config = validate_config({})
+            if self.storage.loaded_history_limit is not None:
+                self.config["history_limit"] = self.storage.loaded_history_limit
+            if isinstance(err, ConfigMigrationError):
+                self.config["monitoring_enabled"] = False
+            records = {}
+            migrated = False
+            self.storage.variation_baselines = {}
+            self.storage.pack_runtime = {}
+        else:
+            self.config = candidate
+        return records, migrated
+
+    async def _async_load_history(self) -> bool:
+        """Never allow a failed read to turn into a destructive empty save."""
+        try:
+            history, migrated = await self.history_storage.async_load()
+        except Exception as err:
+            raise ConfigEntryNotReady("Unable to load alert history") from err
+        self.history = [self._shared_details(item) for item in history]
+        if self.recovery_active:
+            return False
+        return self._trim_history() or migrated
+
+    def _register_listeners(self) -> None:
+        """Keep all successful subscriptions available to partial setup cleanup."""
+        self._unsubscribers.append(self._health.stop)
+        self._health.start(self.records.keys())
+        self._unsubscribers.append(
+            self.hass.bus.async_listen(EVENT_STATE_CHANGED, self._state_changed)
+        )
+        for event in (
+            er.EVENT_ENTITY_REGISTRY_UPDATED,
+            dr.EVENT_DEVICE_REGISTRY_UPDATED,
+            lr.EVENT_LABEL_REGISTRY_UPDATED,
+            ar.EVENT_AREA_REGISTRY_UPDATED,
+        ):
+            self._unsubscribers.append(
+                self.hass.bus.async_listen(event, self._registry_changed)
+            )
+        self._unsubscribers.append(
+            async_dispatcher_connect(
+                self.hass, SIGNAL_CONFIG_ENTRY_CHANGED, self._config_entry_changed
+            )
+        )
+        self._unsubscribers.append(
+            self.hass.async_add_shutdown_job(
+                HassJob(self._begin_shutdown, "alert_manager shutdown")
+            )
+        )
+        if self.hass.state is not CoreState.running:
+            self._unsubscribers.append(
+                self.hass.bus.async_listen_once(
+                    EVENT_HOMEASSISTANT_STARTED, self._home_assistant_started
+                )
+            )
+
     def _refresh_coherence_schedule(self) -> None:
         """Replace the optional low-frequency coherence scan listener."""
         if self._coherence_schedule_unsubscribe is not None:
@@ -415,7 +423,10 @@ class AlertManager(
 
         async def persist_final_snapshot() -> None:
             """Drain any in-flight mutation and persist its rolled-back result."""
-            await self.entity_rename_history.async_flush()
+            try:
+                await self.entity_rename_history.async_flush()
+            except Exception:
+                _LOGGER.exception("Unable to flush entity rename history during unload")
             async with self._config_mutation_lock:
                 if self._persistence_ready and not self.recovery_active:
                     await self._async_save_state()

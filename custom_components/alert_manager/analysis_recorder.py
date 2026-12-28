@@ -180,7 +180,7 @@ async def async_analyze(
                 )
             except (
                 HomeAssistantError,
-                TimeoutError,
+                OSError,
                 ValueError,
                 TypeError,
                 KeyError,

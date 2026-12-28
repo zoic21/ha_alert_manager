@@ -74,25 +74,55 @@ export function validateDurationFields(root, panel, onInvalid) {
   return valid;
 }
 
+async function revealInvalidControl(field) {
+  const section = field.closest?.(".rule-information, .rule-advanced, .rule-options");
+  if (section) {
+    if (!section.expanded) section.expanded = true;
+    await section.updateComplete;
+  }
+  await field.updateComplete;
+  if (field.isConnected === false) return;
+  field.scrollIntoView?.({ block: "center", inline: "nearest" });
+  field.focus?.({ preventScroll: true });
+}
+
+function showRuleDurationError(panel, form, message) {
+  panel._ruleEditorError = message;
+  panel._captureRuleDraft(form);
+  // Keep the invalid native selector mounted, including its value and helper.
+  const actions = panel.shadowRoot?.querySelector?.(".rule-editor-actions");
+  if (!actions) return;
+  let error = actions.querySelector(".rule-editor-error");
+  if (!error) {
+    error = document.createElement("ha-alert");
+    error.className = "rule-editor-error";
+    error.setAttribute("alert-type", "error");
+    error.setAttribute("role", "alert");
+    actions.prepend(error);
+  }
+  error.textContent = message;
+}
+
 export function reportFormValidity(form, { includeDrawer = true } = {}) {
   let valid = form.reportValidity?.() ?? true;
-  form.querySelectorAll?.("ha-input").forEach((field) => {
-    if (typeof field.reportValidity === "function") {
-      const fieldValid = field.reportValidity();
-      if (!fieldValid) {
-        const panel = field.closest?.(".rule-information, .rule-advanced, .rule-options");
-        if (panel && !panel.expanded) {
-          panel.expanded = true;
-          panel.updateComplete?.then(() => field.focus?.());
-        }
-      }
-      valid = fieldValid && valid;
-    } else if (field.required && String(field.value ?? "") === "") {
-      valid = false;
+  let firstInvalid;
+  const rememberInvalid = (field) => {
+    // Duration selectors and native inputs can be interleaved in the same form.
+    if (!firstInvalid || (firstInvalid.compareDocumentPosition?.(field)
+      & firstInvalid.DOCUMENT_POSITION_PRECEDING)) {
+      firstInvalid = field;
     }
+  };
+  form.querySelectorAll?.("ha-input").forEach((field) => {
+    const fieldValid = typeof field.reportValidity === "function"
+      ? field.reportValidity()
+      : !field.required || String(field.value ?? "") !== "";
+    if (!fieldValid) rememberInvalid(field);
+    valid = fieldValid && valid;
   });
   let durationError;
   if (!validateDurationFields(form, this, (field) => {
+    rememberInvalid(field);
     if (durationError) return;
     const label = field.getAttribute?.("aria-label");
     const step = field.dataset.field?.match(/^sequence-(\d+)-/);
@@ -101,15 +131,14 @@ export function reportFormValidity(form, { includeDrawer = true } = {}) {
     }) : this._t("errors.duration_field_range");
   })) {
     if (this._editingRule) {
-      this._ruleEditorError = durationError;
-      this._captureRuleDraft(form);
-      this._refreshRuleEditor();
+      showRuleDurationError(this, form, durationError);
     } else {
       this[includeDrawer ? "_notice" : "_pageNotice"] = { kind: "error", text: durationError };
     }
     this._refreshUiState();
     valid = false;
   }
+  if (firstInvalid) void revealInvalidControl(firstInvalid);
   const kind = this._configurationDrawer?.kind;
   if (includeDrawer && ["automatic", "settings"].includes(kind) && form.id === `${kind}-form`) {
     const drawer = this.shadowRoot?.querySelector?.(".configuration-drawer");

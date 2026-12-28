@@ -236,10 +236,12 @@
       "test": "Test"
     },
     "confirmations": {
-      "clear_history_title": "Clear all alert history?",
+      "clear_history_title": "Clear history?",
       "delete_detail": "This action cannot be undone.",
       "discard_detail": "Your unsaved changes will be lost.",
-      "import_title": "Replace the current configuration?"
+      "import_title": "Import YAML?",
+      "discard_title": "Leave without saving?",
+      "delete_title": "Delete?"
     },
     "conditions": {
       "automatic": {
@@ -322,10 +324,11 @@
       "export": {
         "button": "Export entities (JSON)",
         "download": "Download",
-        "warning": "Known sensitive attributes (tokens, credentials, picture URLs, GPS coordinates, MAC and IP addresses) are masked. Names, identifiers, states and other attributes remain: review the file before sharing it publicly.",
+        "warning": "The JSON file contains your Home Assistant entities. Known sensitive attributes (tokens, credentials, picture URLs, GPS coordinates, MAC and IP addresses) are masked. Names, identifiers, states and other attributes remain: review the file before sharing it publicly.",
         "loading": "Exporting…",
         "attribute_error": "Export failed because this attribute cannot be converted to JSON: {attribute}.",
-        "error": "Unable to export entities. Check the Home Assistant connection and that their attributes can be represented as JSON."
+        "error": "Unable to export entities. Check the Home Assistant connection and that their attributes can be represented as JSON.",
+        "title": "JSON export"
       },
       "deleted_entities": {
         "button": "Deleted entities",
@@ -406,8 +409,8 @@
       "replacement": {
         "button": "Entity replacement",
         "preview_title": "Replacement preview",
-        "old": "Previous entity ID",
-        "new": "New entity ID",
+        "old": "Entity to replace",
+        "new": "New entity",
         "help": "Search for an entity or type its ID. The new entity must exist in Home Assistant. YAML files and dashboards are checked, including blueprint inputs.",
         "preview": "Preview",
         "apply": "Replace",
@@ -626,6 +629,7 @@
       "test": "Test",
       "test_failed": "Test failed for: {targets}",
       "test_message": "This confirms that the notification profile works.",
+      "test_partial": "Test sent to {count} of {total} targets. Failed for {targets}.",
       "test_success": "Test notification sent.",
       "test_title": "Alert Manager — Test notification",
       "title": "Notifications",
@@ -654,7 +658,9 @@
       "presentation_standard": "Standard",
       "presentation_neutral": "Informational",
       "presentation_help": "Neutral title, blue icon.",
-      "neutral_title": "Notification"
+      "neutral_title": "Notification",
+      "new_title": "New profile",
+      "edit_title": "Edit profile"
     },
     "recovery": {
       "backups_help": "The three newest daily valid configuration exports are kept independently from runtime and history.",
@@ -712,10 +718,11 @@
       "summary_acknowledged": "Acknowledged alerts",
       "summary_active": "Active alerts",
       "summary_pending": "Upcoming alerts",
-      "summary_tracked": "Total monitored",
+      "summary_tracked": "Monitored checks",
       "summary_tracked_calculating": "Calculating…",
       "unacknowledge": "Unacknowledge",
-      "reevaluate": "Reevaluate"
+      "reevaluate": "Reevaluate",
+      "summary_tracked_help": "Each enabled rule and eligible entity pair counts once. Unique automatic monitoring sources are added to that count."
     },
     "packs": {
       "execution_errors": {
@@ -1178,8 +1185,8 @@
       "coherence_report_disabled_entities": "Report references to disabled entities",
       "coherence_report_disabled_entities_help": "Also reports references to entities disabled in Home Assistant. Off by default; takes effect on the next scan.",
       "coherence_ignored_entity_references": "References ignored by the coherence scan",
-      "coherence_ignored_entity_references_help": "Add an exact entity reference (toto.plop) or ZHA IEEE address (5c:02:72:ff:fe:d9:be:ec).",
-      "coherence_ignored_entity_reference_placeholder": "Example: toto.plop",
+      "coherence_ignored_entity_references_help": "Add appends to the current list. Enter an exact entity ID such as sensor.temperature_salon or a ZHA IEEE address such as 5c:02:72:ff:fe:d9:be:ec.",
+      "coherence_ignored_entity_reference_placeholder": "Example: sensor.temperature_salon",
       "coherence_ignored_entity_reference_validation": "Enter a valid entity reference or ZHA IEEE address.",
       "coherence_settings": "Coherence analysis",
       "close_configuration_aria": "Close {name} configuration",
@@ -1213,7 +1220,7 @@
       "general": "General",
       "history_settings": "History",
       "label_exclusions": "Labels excluded from automatic monitoring",
-      "labels_help": "Custom rules ignore these labels.",
+      "labels_help": "These exclusions only apply to automatic monitoring.",
       "no_delay": "No entity-specific delays.",
       "quick_access": "Quick access",
       "save": "Save settings",
@@ -1225,7 +1232,8 @@
       "import_read_error": "Unable to read the selected file.",
       "yaml_help": "Only this panel’s settings are edited. Durations are in seconds. Changes are saved with Save.",
       "yaml_invalid": "Invalid configuration: {error}",
-      "yaml_rows_invalid": "Complete each row and remove duplicate entries before switching to YAML."
+      "yaml_rows_invalid": "Complete each row and remove duplicate entries before switching to YAML.",
+      "save_scope": "Save settings applies page settings and monitoring switches. Each drawer saves its own changes."
     },
     "success": {
       "alert_acknowledged": "Alert acknowledged",
@@ -1338,7 +1346,12 @@
       "history": "History",
       "overview": "Overview",
       "rules": "Custom rules",
-      "settings": "Configuration"
+      "settings": "Configuration",
+      "short_overview": "Alerts",
+      "short_history": "History",
+      "short_coherence": "Checks",
+      "short_rules": "Rules",
+      "short_settings": "Settings"
     },
     "unavailable": "Configuration unavailable.",
     "units": {

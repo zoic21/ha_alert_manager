@@ -6,7 +6,7 @@ import asyncio
 import json
 import logging
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from io import StringIO
 from pathlib import Path
 from typing import Any
@@ -47,6 +47,19 @@ class ReplacementFile:
     dashboard: Any = None
     dashboard_wrapped: bool = False
     native_updates: list[dict[str, Any]] = field(default_factory=list)
+    rollback_from: bytes | None = None
+
+
+class _StalePreview(ValueError):
+    """No write was attempted because the source had already changed."""
+
+
+class _InvalidYamlWrite(ValueError):
+    """Keep the exact unreadable bytes observed after an atomic save."""
+
+    def __init__(self, data: bytes) -> None:
+        super().__init__("replacement_yaml_invalid")
+        self.data = data
 
 
 def _validate_yaml(content: str, targets: set[str] | None = None) -> None:
@@ -240,9 +253,29 @@ def verify_files(changes: list[tuple[ReplacementFile, str]]) -> None:
 
 
 def save_yaml(item: ReplacementFile, content: str) -> None:
-    """Save with HA's fsync-backed atomic helper and validate the persisted YAML."""
-    write_utf8_file_atomic(str(item.source.path), content.encode("utf-8"), mode="wb")
-    _validate_yaml(item.source.path.read_bytes().decode("utf-8"))
+    """Check immediately before each atomic change, including compensation."""
+    path = item.source.path
+    if path.is_symlink():
+        raise _StalePreview("replacement_preview_stale")
+    current = path.read_bytes()
+    original = item.content.encode("utf-8")
+    if item.rollback_from is not None and current == original:
+        return
+    expected = original if item.rollback_from is None else item.rollback_from
+    if current != expected:
+        raise _StalePreview("replacement_preview_stale")
+    candidate = content.encode("utf-8")
+    write_utf8_file_atomic(str(path), candidate, mode="wb")
+    if path.is_symlink():
+        raise ValueError("replacement_preview_stale")
+    saved = path.read_bytes()
+    try:
+        _validate_yaml(saved.decode("utf-8"))
+    except (yaml.YAMLError, ValueError) as err:
+        raise _InvalidYamlWrite(saved) from err
+    if saved != candidate:
+        # A valid concurrent edit must never become our rollback target.
+        raise ValueError("replacement_preview_stale")
 
 
 def native_config_updates(
@@ -593,6 +626,23 @@ class EntityReplacement:
             self._async_apply(preview_id, set(occurrence_ids))
         )
 
+    async def _async_save_dashboard(
+        self, item: ReplacementFile, content: str, *, restore: bool
+    ) -> None:
+        """Compare a fresh native snapshot just before applying or undoing a save."""
+        original = await self.hass.async_add_executor_job(
+            dashboard_configuration, item, item.content
+        )
+        candidate = await self.hass.async_add_executor_job(
+            dashboard_configuration, item, content
+        )
+        current = await item.dashboard.async_load(False)
+        if restore and current == original:
+            return
+        if current != (candidate if restore else original):
+            raise _StalePreview("replacement_preview_stale")
+        await item.dashboard.async_save(original if restore else candidate)
+
     async def _async_apply(self, preview_id: str, selected: set[str]) -> dict[str, Any]:
         async with self._lock:
             if preview_id != self._preview_id or selected != self._prepared_ids:
@@ -611,39 +661,50 @@ class EntityReplacement:
                     )
                     if current != original:
                         raise ValueError("replacement_preview_stale")
-            written: list[ReplacementFile] = []
+            written: list[tuple[ReplacementFile, str]] = []
             try:
                 for item, content in changes:
                     if item.native_updates:
                         continue
-                    written.append(item)
-                    if item.dashboard is None:
-                        await self.hass.async_add_executor_job(save_yaml, item, content)
-                    else:
-                        candidate = await self.hass.async_add_executor_job(
-                            dashboard_configuration, item, content
-                        )
-                        await item.dashboard.async_save(candidate)
-            except Exception as err:
-                _LOGGER.exception("Entity reference replacement failed")
-                rollback_failed = False
-                for item in reversed(written):
+                    written.append((item, content))
                     try:
                         if item.dashboard is None:
                             await self.hass.async_add_executor_job(
-                                save_yaml, item, item.content
+                                save_yaml, item, content
                             )
                         else:
-                            original = await self.hass.async_add_executor_job(
-                                dashboard_configuration, item, item.content
+                            await self._async_save_dashboard(
+                                item, content, restore=False
                             )
-                            await item.dashboard.async_save(original)
+                    except _StalePreview:
+                        written.pop()
+                        raise
+                    except _InvalidYamlWrite as err:
+                        written[-1] = (replace(item, rollback_from=err.data), content)
+                        raise
+            except Exception as err:
+                _LOGGER.exception("Entity reference replacement failed")
+                rollback_failed = False
+                for item, content in reversed(written):
+                    try:
+                        if item.dashboard is not None:
+                            await self._async_save_dashboard(
+                                item, content, restore=True
+                            )
+                            continue
+                        if item.rollback_from is None:
+                            item = replace(item, rollback_from=content.encode("utf-8"))
+                        await self.hass.async_add_executor_job(
+                            save_yaml, item, item.content
+                        )
                     except Exception:
                         rollback_failed = True
                         _LOGGER.exception(
                             "Could not restore replacement source %s",
                             item.source.relative_path,
                         )
+                if not rollback_failed and isinstance(err, _StalePreview):
+                    raise
                 raise ValueError(
                     "replacement_rollback_failed"
                     if rollback_failed

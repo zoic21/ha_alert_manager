@@ -495,8 +495,8 @@ export async function deleteRule(ruleId) {
     const rule = (this._config?.rules ?? []).find((item) => item.id === ruleId);
     if (!rule) return;
     if (!await this._confirmAction({
-      title: this._t("rules.delete_confirm", { name: rule.name }),
-      message: this._t("confirmations.delete_detail"),
+      title: this._t("confirmations.delete_title"),
+      message: `${this._t("rules.delete_confirm", { name: rule.name })}\n${this._t("confirmations.delete_detail")}`,
       action: this._t("buttons.delete"),
     })) return;
     const result = await this._call(

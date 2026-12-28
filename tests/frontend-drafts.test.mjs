@@ -632,3 +632,73 @@ test("the unavailable device percentage is a pack setting only", async () => {
   assert.match(html, /automatic\.fields\.device_threshold\.help/);
   assert.doesNotMatch(html, /overrides-0-device_threshold/);
 });
+
+for (const interruption of ["none", "tab", "drawer", "dialog", "disconnected"]) {
+  test(`recreated coherence opener waits for its own render, interruption: ${interruption}`, async () => {
+    const p = panel();
+    p._activeTab = "coherence";
+    const button = { isConnected: false, dataset: { action: "open-entity-renames" } };
+    let ready;
+    let focuses = 0;
+    const replacement = {
+      isConnected: true, dataset: button.dataset,
+      updateComplete: new Promise((resolve) => { ready = resolve; }),
+      focus() { focuses++; },
+    };
+    p._drawerFocus = { element: {}, opener: { button, tab: p._activeTab } };
+    p.shadowRoot.controls.set("[data-action]", [replacement]);
+    syncSideDrawer.call(p);
+    assert.equal(focuses, 0);
+    if (interruption === "tab") p._activeTab = "history";
+    if (interruption === "drawer") p._drawerFocus = { element: {} };
+    if (interruption === "dialog") p._dismissConfirmation = () => {};
+    if (interruption === "disconnected") replacement.isConnected = false;
+    ready();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(focuses, interruption === "none" ? 1 : 0);
+  });
+}
+
+test("page switches send only changed flags while preserving remote settings and open drafts", async () => {
+  const p = panel();
+  p._config.automatic.other = { enabled: true };
+  p._config.automatic.third = { enabled: false };
+  p._packs.push({ id: "other", config_fields: [] }, { id: "third", config_fields: [] });
+  p._ensureSettingsDraft();
+  p._ensureAutomaticDraft();
+  p._automaticMapDraft.battery.delay = 45;
+  p._configurationDrawer = { kind: "automatic", id: "battery", original: JSON.stringify(p._automaticMapDraft.battery) };
+  p.shadowRoot.controls.set("#settings-form", { querySelectorAll: () => [] });
+  const controlOne = control(p, "#auto-battery-enabled", { checked: false });
+  control(p, "#auto-other-enabled", { checked: true });
+  const third = control(p, "#auto-third-enabled", { checked: true });
+  const remote = structuredClone(p._config);
+  remote.automatic.battery.delay = 900;
+  remote.automatic.other.enabled = false;
+  remote.excluded_labels = ["remote"];
+  remote.coherence_ignored_entity_references = ["sensor.remote"];
+  const calls = [];
+  p._api.call = async (message) => {
+    calls.push(message);
+    for (const [id, changes] of Object.entries(message.config.automatic)) {
+      Object.assign(remote.automatic[id], changes);
+    }
+    return structuredClone(remote);
+  };
+  p._automaticDirty = true;
+  assert.equal(await p._saveConfiguration(), true);
+  assert.deepEqual(calls, [{ type: "alert_manager/config/update",
+    config: { automatic: { battery: { enabled: false }, third: { enabled: true } } } }]);
+  assert.equal(p._config.automatic.battery.delay, 900);
+  assert.deepEqual(p._config.excluded_labels, ["remote"]);
+  assert.deepEqual(p._config.coherence_ignored_entity_references, ["sensor.remote"]);
+  assert.equal(p._automaticMapDraft.battery.delay, 45);
+  assert.equal(p._automaticMapDraft.other.enabled, false);
+  controlOne.checked = true;
+  controlOne.checked = false;
+  p._automaticDirty = true;
+  assert.equal(third.checked, true);
+  assert.equal(await p._saveConfiguration(), true);
+  assert.equal(calls.length, 1);
+  assert.equal(p._automaticDirty, false);
+});

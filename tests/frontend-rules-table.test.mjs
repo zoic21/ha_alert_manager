@@ -636,3 +636,19 @@ test("rules refresh on registry changes without refreshing on ordinary state upd
   panel.hass = { ...panel._hass, areas: {} };
   assert.equal(refreshes, 3);
 });
+
+test("invalid or inaccessible preferences restore name defaults during panel initialization", () => {
+  const storage = window.localStorage;
+  try {
+    for (const raw of ["null", "[]", "false", "{", "denied"]) {
+      window.localStorage = { getItem() { if (raw === "denied") throw new Error("blocked"); return raw; } };
+      const Panel = customElements.get("alert-manager-panel");
+      const panel = new Panel();
+      assert.ok(panel._tableState.overview && panel._tableState.history);
+      const state = panel._ensureRulesTableState();
+      assert.equal(state.sortBy, "name");
+      assert.deepEqual(state.columnOrder, ["name", "entities", "condition", "duration", "enabled"]);
+      assert.deepEqual(state.hiddenColumns, []);
+    }
+  } finally { window.localStorage = storage; }
+});

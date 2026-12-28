@@ -236,10 +236,12 @@
       "test": "Tester"
     },
     "confirmations": {
-      "clear_history_title": "Effacer tout l’historique des alertes ?",
+      "clear_history_title": "Effacer l’historique ?",
       "delete_detail": "Cette action est irréversible.",
       "discard_detail": "Les modifications non enregistrées seront perdues.",
-      "import_title": "Remplacer la configuration actuelle ?"
+      "import_title": "Importer le YAML ?",
+      "discard_title": "Quitter sans enregistrer ?",
+      "delete_title": "Supprimer ?"
     },
     "conditions": {
       "automatic": {
@@ -322,10 +324,11 @@
       "export": {
         "button": "Exporter les entités (JSON)",
         "download": "Télécharger",
-        "warning": "Les attributs sensibles connus (jetons, identifiants d’accès, URLs des images, coordonnées GPS, adresses MAC et IP) sont masqués. Les noms, identifiants, états et autres attributs restent présents : vérifiez le fichier avant de le partager publiquement.",
+        "warning": "Le fichier JSON contient les entités de Home Assistant. Les attributs sensibles connus (jetons, identifiants d’accès, URLs des images, coordonnées GPS, adresses MAC et IP) sont masqués. Les noms, identifiants, états et autres attributs restent présents : vérifiez le fichier avant de le partager publiquement.",
         "loading": "Export en cours…",
         "attribute_error": "L’export a échoué. Cet attribut ne peut pas être converti en JSON : {attribute}.",
-        "error": "Impossible d’exporter les entités. Vérifiez la connexion à Home Assistant et que leurs attributs peuvent être représentés en JSON."
+        "error": "Impossible d’exporter les entités. Vérifiez la connexion à Home Assistant et que leurs attributs peuvent être représentés en JSON.",
+        "title": "Export JSON"
       },
       "deleted_entities": {
         "button": "Entités supprimées",
@@ -406,8 +409,8 @@
       "replacement": {
         "button": "Remplacement d’entité",
         "preview_title": "Aperçu du remplacement",
-        "old": "Ancien identifiant d’entité",
-        "new": "Nouvel identifiant d’entité",
+        "old": "Entité à remplacer",
+        "new": "Nouvelle entité",
         "help": "Recherchez une entité ou saisissez son identifiant. La nouvelle entité doit exister dans Home Assistant. Les fichiers YAML et dashboards sont analysés, y compris les entrées des blueprints.",
         "preview": "Prévisualiser",
         "apply": "Remplacer",
@@ -626,6 +629,7 @@
       "test": "Tester",
       "test_failed": "Échec du test pour : {targets}",
       "test_message": "Ce message confirme que le profil de notification fonctionne.",
+      "test_partial": "Test réussi pour {count} sur {total}. Échec pour {targets}.",
       "test_success": "Notification de test envoyée.",
       "test_title": "Alert Manager — Notification de test",
       "title": "Notifications",
@@ -654,7 +658,9 @@
       "presentation_standard": "Standard",
       "presentation_neutral": "Informative",
       "presentation_help": "Titre neutre, icône bleue.",
-      "neutral_title": "Notification"
+      "neutral_title": "Notification",
+      "new_title": "Nouveau profil",
+      "edit_title": "Modifier le profil"
     },
     "recovery": {
       "backups_help": "Les trois derniers exports quotidiens valides de la configuration sont conservés indépendamment du runtime et de l’historique.",
@@ -712,10 +718,11 @@
       "summary_acknowledged": "Alertes acquittées",
       "summary_active": "Alertes actives",
       "summary_pending": "Alertes à venir",
-      "summary_tracked": "Total suivi",
+      "summary_tracked": "Surveillances",
       "summary_tracked_calculating": "Calcul en cours…",
       "unacknowledge": "Désacquitter",
-      "reevaluate": "Réévaluer"
+      "reevaluate": "Réévaluer",
+      "summary_tracked_help": "Chaque couple règle activée et entité éligible compte une fois. Les sources de surveillance automatique sont ajoutées sans doublon."
     },
     "packs": {
       "execution_errors": {
@@ -1178,8 +1185,8 @@
       "coherence_report_disabled_entities": "Signaler les références aux entités désactivées",
       "coherence_report_disabled_entities_help": "Signale aussi les références aux entités désactivées dans Home Assistant. Décoché par défaut ; s’applique à la prochaine analyse.",
       "coherence_ignored_entity_references": "Références ignorées par l’analyse de cohérence",
-      "coherence_ignored_entity_references_help": "Ajoutez une référence exacte d’entité (toto.plop) ou une adresse IEEE ZHA (5c:02:72:ff:fe:d9:be:ec).",
-      "coherence_ignored_entity_reference_placeholder": "Exemple : toto.plop",
+      "coherence_ignored_entity_references_help": "« Ajouter » complète la liste en cours. Saisissez un identifiant exact comme sensor.temperature_salon ou une adresse IEEE ZHA comme 5c:02:72:ff:fe:d9:be:ec.",
+      "coherence_ignored_entity_reference_placeholder": "Exemple : sensor.temperature_salon",
       "coherence_ignored_entity_reference_validation": "Saisissez une référence d’entité ou une adresse IEEE ZHA valide.",
       "coherence_settings": "Analyse de cohérence",
       "close_configuration_aria": "Fermer la configuration de {name}",
@@ -1213,7 +1220,7 @@
       "general": "Général",
       "history_settings": "Historique",
       "label_exclusions": "Labels exclus des surveillances automatiques",
-      "labels_help": "Une règle personnalisée ignore ces labels.",
+      "labels_help": "Ces exclusions s’appliquent uniquement à la surveillance automatique.",
       "no_delay": "Aucun délai particulier.",
       "quick_access": "Accès rapide",
       "save": "Enregistrer les paramètres",
@@ -1225,7 +1232,8 @@
       "import_read_error": "Impossible de lire le fichier sélectionné.",
       "yaml_help": "Seuls les réglages de ce volet sont modifiés. Les durées sont en secondes. Utilisez Enregistrer pour appliquer les changements.",
       "yaml_invalid": "Configuration invalide : {error}",
-      "yaml_rows_invalid": "Complétez chaque ligne et supprimez les doublons avant de passer en YAML."
+      "yaml_rows_invalid": "Complétez chaque ligne et supprimez les doublons avant de passer en YAML.",
+      "save_scope": "Enregistrer les paramètres applique les réglages de la page et les interrupteurs de surveillance. Chaque volet enregistre ses propres modifications."
     },
     "success": {
       "alert_acknowledged": "Alerte acquittée",
@@ -1338,7 +1346,12 @@
       "history": "Historique",
       "overview": "Vue d’ensemble",
       "rules": "Règles personnalisées",
-      "settings": "Configuration"
+      "settings": "Configuration",
+      "short_overview": "Alertes",
+      "short_history": "Journal",
+      "short_coherence": "Contrôle",
+      "short_rules": "Règles",
+      "short_settings": "Config."
     },
     "unavailable": "Configuration indisponible.",
     "units": {

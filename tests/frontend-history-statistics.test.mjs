@@ -232,3 +232,23 @@ test("period controls and summary share one card on desktop and mobile without a
   assert.doesNotMatch(banner, /<h2>|history.statistics.title/);
   assert.equal((html.match(/data-history-statistics-summary/g) ?? []).length, 1);
 });
+
+test("each ranking has one loading or empty explanation and contains long names", async () => {
+  const { settingsStyles } = await import("../frontend-src/styles/settings-styles.js");
+  const t = (key) => key;
+  const empty = renderHistoryStatisticsLeaders({ statistics: { groups: {} }, t });
+  const loading = renderHistoryStatisticsLeaders({ statistics: null, t });
+  assert.equal(empty.match(/history\.statistics\.empty/g).length, 6);
+  assert.equal(loading.match(/loading/g).length, 6);
+  assert.doesNotMatch(loading, /history\.statistics\.empty/);
+  const name = "Long".repeat(90);
+  const groups = Object.fromEntries(["entity", "device", "integration", "pack", "custom_rule", "profile"]
+    .map((kind) => [kind, [{ id: kind, name, occurrences: 234, total_duration_seconds: 90000 }]]));
+  const html = renderHistoryStatisticsLeaders({ statistics: { groups }, t, integrationLabel: () => name,
+    duration: () => "1d 1h", exactDuration: () => "25h" });
+  assert.equal(html.split(name).length - 1, 22);
+  assert.equal(html.match(/>234</g).length, 6);
+  assert.equal(html.match(/>1d 1h</g).length, 5);
+  assert.match(settingsStyles, /\.history-statistics-ranking\s*\{[^}]*grid-template-columns: minmax\(0, 1fr\)/);
+  assert.match(settingsStyles, /\.history-statistics-leader-value\s*\{[^}]*flex: none/);
+});

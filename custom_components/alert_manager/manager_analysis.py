@@ -80,28 +80,46 @@ class _AnalysisMixin:
     async def _async_run_analysis(self, generation: int) -> None:
         """Serialize reads with manual checks, never with configuration changes."""
         async with self._analysis_lock:
-            async with self._config_mutation_lock:
-                if (
-                    generation != self._analysis_generation
-                    or not self._periodic_check_ready()
-                ):
-                    return
-                now = dt_util.now()
-                utcnow = now.astimezone(UTC)
-                rules = [
-                    r
-                    for r in self._rules
-                    if r.id in self._analysis_due and self._analysis_due[r.id] <= utcnow
-                ]
-                active = {}
-                for rule in rules:
-                    for entity_id in rule.entity_ids:
-                        key = f"rule:{rule.id}:{entity_id}"
-                        record = self.records.get(key)
-                        if record and record.details.source == rule.source:
-                            active[key] = record.details.condition_params or {}
-            results = await async_analyze(self.hass, rules, now, active=active)
-            await self._async_apply_analysis(generation, now, rules, results)
+            try:
+                await self._async_analyze_due_rules(generation)
+            except Exception:
+                _LOGGER.exception("Unexpected error in scheduled history analysis")
+                async with self._config_mutation_lock:
+                    if (
+                        generation != self._analysis_generation
+                        or not self._periodic_check_ready()
+                        or self._analysis_cancel is not None
+                    ):
+                        return
+                    now = dt_util.utcnow()
+                    for key, due in self._analysis_due.items():
+                        if due <= now:
+                            self._analysis_due[key] = now + timedelta(minutes=5)
+                    self._schedule_analysis()
+
+    async def _async_analyze_due_rules(self, generation: int) -> None:
+        async with self._config_mutation_lock:
+            if (
+                generation != self._analysis_generation
+                or not self._periodic_check_ready()
+            ):
+                return
+            now = dt_util.now()
+            utcnow = now.astimezone(UTC)
+            rules = [
+                r
+                for r in self._rules
+                if r.id in self._analysis_due and self._analysis_due[r.id] <= utcnow
+            ]
+            active = {}
+            for rule in rules:
+                for entity_id in rule.entity_ids:
+                    key = f"rule:{rule.id}:{entity_id}"
+                    record = self.records.get(key)
+                    if record and record.details.source == rule.source:
+                        active[key] = record.details.condition_params or {}
+        results = await async_analyze(self.hass, rules, now, active=active)
+        await self._async_apply_analysis(generation, now, rules, results)
 
     async def _async_apply_analysis(
         self, generation: int, now: datetime, rules: list[Rule], results: dict[str, Row]

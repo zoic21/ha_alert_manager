@@ -1,4 +1,4 @@
-import { canUsePanelAction, canViewTab, panelTabs } from "./utils/permissions.js";
+import { canUsePanelAction, canViewTab, observePanelTabs, panelTabs } from "./utils/permissions.js";
 import { hydrateDurationFields, renderDurationField, reportFormValidity } from "./components/duration-field.js";
 import { AlertManagerApi, call, load, refreshAlerts, refreshCoherence, refreshHistory,
   refreshNotificationStats, refreshTabData, rememberPanelState, restorePanelState, setHass, syncSensor,
@@ -369,6 +369,7 @@ class AlertManagerPanel extends HTMLElement {
     for (const property of ["panel", "route", "narrow", "hass"]) {
       this._upgradeProperty(property);
     }
+    observePanelTabs.call(this);
     this.toggleAttribute?.("companion-app", isCompanionApp());
     if (this._narrow) void this._loadNativeBottomSheet();
     this._render();
@@ -383,6 +384,7 @@ class AlertManagerPanel extends HTMLElement {
     }
   }
   disconnectedCallback() {
+    this._tabObserver?.disconnect();
     disconnectMobileTableLayout.call(this);
     if (this._timer) window.clearInterval(this._timer);
     this._timer = null;
@@ -674,9 +676,6 @@ class AlertManagerPanel extends HTMLElement {
     }
   }
   _handleInput(event) {
-    if (event.target?.id === "ignored-reference-input") {
-      this._ignoredReferenceDraft = String(event.target.value ?? "");
-    }
     handleSettingsInput.call(this, event);
     this._markConfigurationControlDirty(event.target);
     this._handleRuleInput(event);
@@ -701,10 +700,7 @@ class AlertManagerPanel extends HTMLElement {
     if (dismissDrawerOnEscape.call(this, event)) return;
     if (event.target?.id === "ignored-reference-input" && ["Enter", ","].includes(event.key)) {
       event.preventDefault();
-      if (this._commitIgnoredReferenceInput()) {
-        this._notice = null;
-      }
-      this._render();
+      void handleSettingsAction.call(this, "add-ignored-reference");
       return;
     }
     if (event.target.closest?.(".rule-editor-resize") && ["ArrowLeft", "ArrowRight"].includes(event.key)) {

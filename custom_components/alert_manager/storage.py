@@ -47,7 +47,7 @@ from .pack_migration import (
     migrate_flapping_precedence,
     migrate_pack_config,
 )
-from .validation import remove_unknown_stored_config_fields
+from .validation import remove_unknown_stored_config_fields, validate_history_limit
 from .yaml_io import parse_config_yaml
 
 _LOGGER = logging.getLogger(__name__)
@@ -252,6 +252,7 @@ class AlertManagerStorage:
         self.variation_baselines: dict[str, float] = {}
         self.pack_runtime: dict[str, dict[str, Any]] = {}
         self.has_stored_snapshot = False
+        self.loaded_history_limit: int | None = None
         self._disk_usage_lock = asyncio.Lock()
         self._disk_usage_cached_at = 0.0
         self._disk_usage_snapshot: dict[str, Any] | None = None
@@ -278,6 +279,7 @@ class AlertManagerStorage:
     ) -> tuple[dict[str, Any], dict[str, AlertRecord], bool]:
         """Load stored data and reject unusable configuration without writing."""
         self.has_stored_snapshot = False
+        self.loaded_history_limit = None
         raw_snapshot = await self._async_read_store_snapshot()
         try:
             raw = await self._store.async_load()
@@ -307,6 +309,14 @@ class AlertManagerStorage:
         stored_config = raw.get("config")
         if not isinstance(stored_config, dict):
             raise ConfigStorageError("Stored configuration must be an object")
+        # Migration can reject the rules before the manager sees any config.
+        if "history_limit" in stored_config:
+            try:
+                self.loaded_history_limit = validate_history_limit(
+                    stored_config["history_limit"]
+                )
+            except ValueError:
+                _LOGGER.warning("Ignoring invalid stored history limit")
         loaded_payload = deepcopy(raw)
 
         migrated_config, migrated = self._migrate_config(stored_config)

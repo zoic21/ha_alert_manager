@@ -6,30 +6,35 @@ const TABS = [
     id: "overview",
     path: "/alert-manager/overview",
     translationKey: "tabs.overview",
+    shortTranslationKey: "tabs.short_overview",
     iconPath: "M19,5V7H15V5H19M9,5V11H5V5H9M19,13V19H15V13H19M9,17V19H5V17H9M21,3H13V9H21V3M11,3H3V13H11V3M21,11H13V21H21V11M11,15H3V21H11V15Z",
   },
   {
     id: "history",
     path: "/alert-manager/history",
     translationKey: "tabs.history",
+    shortTranslationKey: "tabs.short_history",
     iconPath: "M13.5,8H12V13L16.28,15.54L17,14.33L13.5,12.25V8M13,3C8.03,3 4,7.03 4,12H1L4.89,15.89L5,16L9,12H6C6,8.13 9.13,5 13,5C16.87,5 20,8.13 20,12C20,15.87 16.87,19 13,19C11.07,19 9.32,18.22 8.06,16.94L6.64,18.36C8.27,20 10.5,21 13,21C17.97,21 22,16.97 22,12C22,7.03 17.97,3 13,3Z",
   },
   {
     id: "coherence",
     path: "/alert-manager/coherence",
     translationKey: "tabs.coherence",
+    shortTranslationKey: "tabs.short_coherence",
     iconPath: "M9.8,17.7L4.1,12L5.5,10.6L9.8,14.9L18.5,6.2L19.9,7.6L9.8,17.7M12,2C6.5,2 2,6.5 2,12C2,17.5 6.5,22 12,22C17.5,22 22,17.5 22,12C22,6.5 17.5,2 12,2Z",
   },
   {
     id: "rules",
     path: "/alert-manager/rules",
     translationKey: "tabs.rules",
+    shortTranslationKey: "tabs.short_rules",
     iconPath: "M3,5H9V11H3V5M5,7V9H7V7H5M11,7H21V9H11V7M11,15H21V17H11V15M5,20L1.5,16.5L2.91,15.09L5,17.17L9.59,12.59L11,14L5,20Z",
   },
   {
     id: "settings",
     path: "/alert-manager/settings",
     translationKey: "tabs.settings",
+    shortTranslationKey: "tabs.short_settings",
     iconPath: "M8 13C6.14 13 4.59 14.28 4.14 16H2V18H4.14C4.59 19.72 6.14 21 8 21S11.41 19.72 11.86 18H22V16H11.86C11.41 14.28 9.86 13 8 13M8 19C6.9 19 6 18.1 6 17C6 15.9 6.9 15 8 15S10 15.9 10 17C10 18.1 9.1 19 8 19M19.86 6C19.41 4.28 17.86 3 16 3S12.59 4.28 12.14 6H2V8H12.14C12.59 9.72 14.14 11 16 11S19.41 9.72 19.86 8H22V6H19.86M16 9C14.9 9 14 8.1 14 7C14 5.9 14.9 5 16 5S18 5.9 18 7C18 8.1 17.1 9 16 9Z",
   },
 ];
@@ -184,9 +189,32 @@ function canUsePanelAction(readOnly, action, tab) {
   return !readOnly || (readOnlyActions.has(action) && (action !== "tab" || readOnlyTabs.has(tab)));
 }
 
+function compactTabNames(width) {
+  // Five native tabs need room for the longest translated label plus padding.
+  return width > 0 && width < 680;
+}
+
+function observePanelTabs() {
+  this._tabObserver?.disconnect();
+  if (!globalThis.ResizeObserver) return;
+  let compact = compactTabNames(this.clientWidth);
+  this._tabObserver = new ResizeObserver(() => {
+    const next = compactTabNames(this.clientWidth);
+    if (!this.isConnected || next === compact) return;
+    compact = next;
+    const tabs = this._tabs();
+    this.shadowRoot.querySelectorAll(
+      "#panel-shell, [data-alert-table-page], [data-coherence-table-page], [data-rules-table-page]",
+    ).forEach((page) => { page.tabs = tabs; });
+  });
+  this._tabObserver.observe(this);
+}
+
 function panelTabs() {
-  return TABS.filter((tab) => canViewTab(this._readOnly, tab.id)).map(({ path, translationKey, iconPath }) => ({
-    path, name: this._t(translationKey), iconPath,
+  const tabs = TABS.filter((tab) => canViewTab(this._readOnly, tab.id));
+  const compact = tabs.length > 2 && compactTabNames(this.clientWidth);
+  return tabs.map(({ path, translationKey, shortTranslationKey, iconPath }) => ({
+    path, name: this._t(compact ? shortTranslationKey : translationKey), iconPath,
   }));
 }
 
@@ -286,7 +314,7 @@ class AlertManagerApi {
         if (!sameReplacementConfiguration(current, update.before)) {
           throw Object.assign(new Error("replacement_preview_stale"), { code: "replacement_preview_stale" });
         }
-        written.push({ path, before: update.before });
+        written.push({ path, before: update.before, after: update.after });
         await this._getHass().callApi("POST", path, update.after);
       }
       applying = true;
@@ -301,6 +329,11 @@ class AlertManagerApi {
       const rollbackErrors = [];
       for (const update of written.reverse()) {
         try {
+          const current = await this._getHass().callApi("GET", update.path);
+          if (sameReplacementConfiguration(current, update.before)) continue;
+          if (!sameReplacementConfiguration(current, update.after)) {
+            throw new Error("replacement_preview_stale");
+          }
           await this._getHass().callApi("POST", update.path, update.before);
         } catch (rollbackError) {
           rollbackErrors.push({ path: update.path, error: rollbackError });
@@ -327,6 +360,7 @@ class AlertManagerApi {
 function sameReplacementConfiguration(left, right) {
   if (left === right) return true;
   if (!left || !right || typeof left !== "object" || typeof right !== "object") return false;
+  if (Array.isArray(left) !== Array.isArray(right)) return false;
   const keys = Object.keys(left);
   return keys.length === Object.keys(right).length
     && keys.every((key) => Object.hasOwn(right, key) && sameReplacementConfiguration(left[key], right[key]));
@@ -487,11 +521,15 @@ function saveTablePreferences() {
     }
 }
 
+function tablePreferencesObject(value) {
+    return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+}
+
 function ensureCoherenceTableState() {
     if (this._coherenceTableState) return this._coherenceTableState;
     let stored = {};
     try {
-      stored = JSON.parse(window.localStorage?.getItem(COHERENCE_TABLE_PREFERENCES_KEY) ?? "{}");
+      stored = tablePreferencesObject(JSON.parse(window.localStorage?.getItem(COHERENCE_TABLE_PREFERENCES_KEY) ?? "{}"));
     } catch (_error) {
       stored = {};
     }
@@ -541,7 +579,7 @@ function ensureRulesTableState() {
     if (this._tableState.rules) return this._tableState.rules;
     let stored = {};
     try {
-      stored = JSON.parse(window.localStorage?.getItem(RULES_TABLE_PREFERENCES_KEY) ?? "{}");
+      stored = tablePreferencesObject(JSON.parse(window.localStorage?.getItem(RULES_TABLE_PREFERENCES_KEY) ?? "{}"));
     } catch (_error) {
       stored = {};
     }
@@ -1546,25 +1584,55 @@ function validateDurationFields(root, panel, onInvalid) {
   return valid;
 }
 
+async function revealInvalidControl(field) {
+  const section = field.closest?.(".rule-information, .rule-advanced, .rule-options");
+  if (section) {
+    if (!section.expanded) section.expanded = true;
+    await section.updateComplete;
+  }
+  await field.updateComplete;
+  if (field.isConnected === false) return;
+  field.scrollIntoView?.({ block: "center", inline: "nearest" });
+  field.focus?.({ preventScroll: true });
+}
+
+function showRuleDurationError(panel, form, message) {
+  panel._ruleEditorError = message;
+  panel._captureRuleDraft(form);
+  // Keep the invalid native selector mounted, including its value and helper.
+  const actions = panel.shadowRoot?.querySelector?.(".rule-editor-actions");
+  if (!actions) return;
+  let error = actions.querySelector(".rule-editor-error");
+  if (!error) {
+    error = document.createElement("ha-alert");
+    error.className = "rule-editor-error";
+    error.setAttribute("alert-type", "error");
+    error.setAttribute("role", "alert");
+    actions.prepend(error);
+  }
+  error.textContent = message;
+}
+
 function reportFormValidity(form, { includeDrawer = true } = {}) {
   let valid = form.reportValidity?.() ?? true;
-  form.querySelectorAll?.("ha-input").forEach((field) => {
-    if (typeof field.reportValidity === "function") {
-      const fieldValid = field.reportValidity();
-      if (!fieldValid) {
-        const panel = field.closest?.(".rule-information, .rule-advanced, .rule-options");
-        if (panel && !panel.expanded) {
-          panel.expanded = true;
-          panel.updateComplete?.then(() => field.focus?.());
-        }
-      }
-      valid = fieldValid && valid;
-    } else if (field.required && String(field.value ?? "") === "") {
-      valid = false;
+  let firstInvalid;
+  const rememberInvalid = (field) => {
+    // Duration selectors and native inputs can be interleaved in the same form.
+    if (!firstInvalid || (firstInvalid.compareDocumentPosition?.(field)
+      & firstInvalid.DOCUMENT_POSITION_PRECEDING)) {
+      firstInvalid = field;
     }
+  };
+  form.querySelectorAll?.("ha-input").forEach((field) => {
+    const fieldValid = typeof field.reportValidity === "function"
+      ? field.reportValidity()
+      : !field.required || String(field.value ?? "") !== "";
+    if (!fieldValid) rememberInvalid(field);
+    valid = fieldValid && valid;
   });
   let durationError;
   if (!validateDurationFields(form, this, (field) => {
+    rememberInvalid(field);
     if (durationError) return;
     const label = field.getAttribute?.("aria-label");
     const step = field.dataset.field?.match(/^sequence-(\d+)-/);
@@ -1573,15 +1641,14 @@ function reportFormValidity(form, { includeDrawer = true } = {}) {
     }) : this._t("errors.duration_field_range");
   })) {
     if (this._editingRule) {
-      this._ruleEditorError = durationError;
-      this._captureRuleDraft(form);
-      this._refreshRuleEditor();
+      showRuleDurationError(this, form, durationError);
     } else {
       this[includeDrawer ? "_notice" : "_pageNotice"] = { kind: "error", text: durationError };
     }
     this._refreshUiState();
     valid = false;
   }
+  if (firstInvalid) void revealInvalidControl(firstInvalid);
   const kind = this._configurationDrawer?.kind;
   if (includeDrawer && ["automatic", "settings"].includes(kind) && form.id === `${kind}-form`) {
     const drawer = this.shadowRoot?.querySelector?.(".configuration-drawer");
@@ -2464,8 +2531,8 @@ function nativeEntityCell(row, narrow = false, kind = this._activeTab) {
       if (secondaryColumns.length) {
         const secondary = document.createElement("span");
         secondary.style.cssText = "display:block;min-width:0;overflow:hidden;color:var(--secondary-text-color,#727272);font-weight:var(--ha-font-weight-normal,400);text-overflow:ellipsis;white-space:nowrap";
-        secondaryColumns.forEach((column, index) => {
-          if (index) secondary.append(" · ");
+        let visible = 0;
+        secondaryColumns.forEach((column) => {
           let item;
           if (column === "timeline" && row.status === "pending" && this._monitoringEnabled) {
             item = document.createElement("span");
@@ -2478,6 +2545,7 @@ function nativeEntityCell(row, narrow = false, kind = this._activeTab) {
               : this._date(row.activated);
           } else {
             const rendered = this._nativeTableCell(kind, row, column);
+            if (rendered == null) return;
             item = typeof rendered === "object" && rendered !== null
               ? rendered
               : document.createElement("span");
@@ -2485,9 +2553,11 @@ function nativeEntityCell(row, narrow = false, kind = this._activeTab) {
               item.textContent = String(rendered);
             }
           }
+          if (item.textContent === "—" || item.textContent === "") return;
+          if (visible++) secondary.append(" · ");
           secondary.append(item);
         });
-        content.append(secondary);
+        if (visible) content.append(secondary);
       }
     }
     return content;
@@ -2505,6 +2575,151 @@ function nativeRuleCell(row) {
     return row.rule || "—";
 }
 
+function flappingDetails(params) {
+  const items = [];
+  const occurrenceDates = (Array.isArray(params.occurrences) ? params.occurrences : [])
+    .filter((value) => typeof value === "number" && Number.isFinite(value)
+      && Number.isFinite(new Date(value * 1000).getTime()))
+    .map((value) => new Date(value * 1000).toISOString());
+  const dateFormat = new Intl.DateTimeFormat(this._language, { dateStyle: "long" });
+  const timeFormat = new Intl.DateTimeFormat(this._language, { timeStyle: "medium" });
+  const groups = new Map();
+  for (const datetime of occurrenceDates) {
+    const date = new Date(datetime);
+    const day = dateFormat.format(date);
+    if (!groups.has(day)) groups.set(day, []);
+    groups.get(day).push({ datetime, value: timeFormat.format(date), date: this._date(datetime) });
+  }
+  items.push({
+    key: "flapping-occurrences",
+    entryLabel: this._t("alert_details.timeline_flapping"),
+    label: this._t("alert_details.flapping_show_times", { count: occurrenceDates.length }),
+    value: this._t("alert_details.flapping_occurrences_unavailable"),
+    groups: [...groups].map(([date, timestamps]) => ({ date, timestamps })),
+  });
+  return items;
+}
+
+function acknowledgementDetails(kind, row) {
+  const items = [];
+  const acknowledgementHistory = Array.isArray(row.acknowledgementHistory) ? row.acknowledgementHistory.slice(-10) : [];
+  for (const [index, event] of acknowledgementHistory.entries()) {
+    if (!["acknowledged", "unacknowledged"].includes(event.action) || !Number.isFinite(Date.parse(event.at))) continue;
+    const author = (typeof event.by === "string" ? event.by.trim() : "")
+      || (event.actor_user_id ? this._t("alert_details.actor_user") : "");
+    items.push({
+      key: event.action,
+      label: this._t(event.action === "acknowledged" ? "alert_details.acknowledged" : event.expired ? "alert_details.acknowledgement_expired" : "alert_details.unacknowledged"),
+      value: this._date(event.at), datetime: event.at,
+      actorIcon: event.actor_type === "automation" ? "mdi:robot" : event.actor_type === "script" ? "mdi:script-text-outline" : author ? "mdi:account" : "",
+      actorLabel: ["automation", "script"].includes(event.actor_type) ? this._t(`alert_details.actor_${event.actor_type}`) : author,
+      actorUserId: typeof event.actor_user_id === "string" ? event.actor_user_id : "",
+      pastAcknowledgement: index !== acknowledgementHistory.length - 1 || !row.acknowledged,
+    });
+  }
+  if (row.acknowledged && !acknowledgementHistory.length) {
+    const author = typeof row.acknowledgedBy === "string" ? row.acknowledgedBy.trim() : "";
+    items.push({
+      key: "acknowledged",
+      label: this._t("alert_details.acknowledged"),
+      value: row.acknowledgedAt
+        ? this._date(row.acknowledgedAt)
+        : this._t("overview.acknowledged"),
+      datetime: row.acknowledgedAt,
+      actorIcon: author ? "mdi:account" : "",
+      actorLabel: author,
+    });
+  }
+  if (kind === "overview" && row.acknowledged && row.acknowledgedUntil) {
+    items.push({
+      key: "acknowledged-until",
+      label: this._t("alert_details.acknowledged_until", { date: this._date(row.acknowledgedUntil) }),
+      value: row.acknowledgedUntil,
+      datetime: row.acknowledgedUntil,
+      relative: true,
+    });
+  }
+  return items;
+}
+
+function notificationDetails(kind, row) {
+  const items = [];
+  if (row.status !== "pending" && row.notifications) {
+    for (const notificationKind of kind === "history" ? ["alert", "reminder", "resolved"] : ["alert", "reminder"]) {
+      const stats = row.notifications[notificationKind] ?? { count: 0 };
+      items.push({
+        key: `notifications-${notificationKind}`,
+        label: this._t(`alert_details.notifications_${notificationKind}`),
+        timelineLabel: this._t(`alert_details.timeline_notification_${notificationKind}`),
+        value: this._t("alert_details.notifications_count", { count: stats.count }),
+        count: stats.count,
+        events: (stats.events ?? []).map((event) => ({
+          datetime: event.sent_at, date: this._date(event.sent_at), value: event.profile_name,
+          combined: event.kind === "started_resolved",
+          combinedLabel: event.kind === "started_resolved" ? this._t("alert_details.timeline_notification_started_resolved") : "",
+        })),
+      }, {
+        key: `notification-profiles-${notificationKind}`,
+        label: this._t("alert_details.notification_profiles"),
+        value: Object.values(stats.profiles || {}).join(", ") || "—",
+      });
+      items.push({
+        key: `notification-last-${notificationKind}`,
+        label: this._t("alert_details.notification_last"),
+        value: stats.last_sent ? this._date(stats.last_sent) : "—",
+        datetime: stats.last_sent,
+      });
+    }
+  }
+  return items;
+}
+
+function sequenceDetails(kind, row) {
+  const items = [];
+  if (row.source?.source === "value_sequence" || row.source?.condition_key === "rule.sequence") {
+    const sequence = row.source.condition_params ?? {};
+    const steps = (Array.isArray(sequence.evidence) ? sequence.evidence : []).slice(0, 20)
+      .filter((evidence) => evidence && Number.isInteger(evidence.step) && evidence.step > 0)
+      .map((evidence) => {
+        const step = sequence.steps?.[evidence.step - 1];
+        return {
+          label: this._t("rules.sequence_completed", { step: evidence.step }),
+          condition: step ? `${this._t(`operators.${step.operator}`)} ${Array.isArray(step.value) ? step.value.join(" / ") : step.value} · ${this._durationText(evidence.seconds)}` : "",
+          datetime: evidence.started_at,
+          date: evidence.started_at ? this._date(evidence.started_at) : "—",
+          value: evidence.started_value == null
+            ? this._t("alert_details.sequence_value_unavailable")
+            : this._displayValue(evidence.started_value, row.source?.unit, row.entityId),
+        };
+      });
+    const current = kind !== "history" && row.status === "pending" ? sequence.current_step : null;
+    const currentStep = current && sequence.steps?.[current.step - 1];
+    if (currentStep && current.started_at) {
+      const mode = currentStep.duration_mode ?? "at_least";
+      const minimum = Number(currentStep.duration ?? 0);
+      const maximum = Number(currentStep.duration_max ?? 0);
+      const timing = `${this._t(`rules.sequence_${mode}`)} ${this._durationText(minimum)}${mode === "between" ? ` – ${this._durationText(maximum)}` : ""}`;
+      steps.push({
+        label: this._t("alert_details.sequence_in_progress", { step: current.step }),
+        condition: `${this._t(`operators.${currentStep.operator}`)} ${Array.isArray(currentStep.value) ? currentStep.value.join(" / ") : currentStep.value} · ${timing}`,
+        datetime: current.started_at, date: this._date(current.started_at),
+        value: this._displayValue(current.started_value, row.source?.unit, row.entityId),
+        inProgress: true,
+        countdown: { startedAt: current.started_at, mode, minimum, maximum,
+          text: sequenceCountdown.call(this, current.started_at, mode, minimum, maximum) },
+      });
+    }
+    items.push({
+      key: "sequence-steps",
+      label: steps.length ? this._t("alert_details.sequence_steps", { count: steps.length }) : this._t("alert_details.sequence_timeline"),
+      value: String(steps.length),
+      unavailable: this._t("alert_details.sequence_unavailable"),
+      steps,
+    });
+  }
+  return items;
+}
+
 function alertDetailsItems(kind, row) {
     const linked = (key, label, value, action, data = {}) => ({
       key,
@@ -2520,10 +2735,6 @@ function alertDetailsItems(kind, row) {
       ? `${this._displayValue(transitionParams.from_value, row.source?.unit, row.entityId)} → ${this._displayValue(transitionParams.to_value, row.source?.unit, row.entityId)}` : row.value;
     const flapping = row.source?.type === "flapping";
     const params = flapping ? row.source.condition_params ?? {} : {};
-    const occurrenceDates = (Array.isArray(params.occurrences) ? params.occurrences : [])
-      .filter((value) => typeof value === "number" && Number.isFinite(value)
-        && Number.isFinite(new Date(value * 1000).getTime()))
-      .map((value) => new Date(value * 1000).toISOString());
     const integrationError = row.source?.type === "integration_errors";
     const stoppedApp = row.source?.condition_key === "automatic.system_app_stopped";
     const monitoringPack = !row.source?.rule_id && (this._packs ?? []).find((pack) => pack.id === row.source?.type);
@@ -2584,24 +2795,7 @@ function alertDetailsItems(kind, row) {
         datetime: row.detected,
       },
     ];
-    if (flapping) {
-      const dateFormat = new Intl.DateTimeFormat(this._language, { dateStyle: "long" });
-      const timeFormat = new Intl.DateTimeFormat(this._language, { timeStyle: "medium" });
-      const groups = new Map();
-      for (const datetime of occurrenceDates) {
-        const date = new Date(datetime);
-        const day = dateFormat.format(date);
-        if (!groups.has(day)) groups.set(day, []);
-        groups.get(day).push({ datetime, value: timeFormat.format(date), date: this._date(datetime) });
-      }
-      items.push({
-        key: "flapping-occurrences",
-        entryLabel: this._t("alert_details.timeline_flapping"),
-        label: this._t("alert_details.flapping_show_times", { count: occurrenceDates.length }),
-        value: this._t("alert_details.flapping_occurrences_unavailable"),
-        groups: [...groups].map(([date, timestamps]) => ({ date, timestamps })),
-      });
-    }
+    if (flapping) items.push(...flappingDetails.call(this, params));
     if (kind === "history") {
       items.push(
         {
@@ -2639,111 +2833,9 @@ function alertDetailsItems(kind, row) {
         datetime: row.activated,
       });
     }
-    const acknowledgementHistory = Array.isArray(row.acknowledgementHistory) ? row.acknowledgementHistory.slice(-10) : [];
-    for (const [index, event] of acknowledgementHistory.entries()) {
-      if (!["acknowledged", "unacknowledged"].includes(event.action) || !Number.isFinite(Date.parse(event.at))) continue;
-      const author = (typeof event.by === "string" ? event.by.trim() : "")
-        || (event.actor_user_id ? this._t("alert_details.actor_user") : "");
-      items.push({
-        key: event.action,
-        label: this._t(event.action === "acknowledged" ? "alert_details.acknowledged" : event.expired ? "alert_details.acknowledgement_expired" : "alert_details.unacknowledged"),
-        value: this._date(event.at), datetime: event.at,
-        actorIcon: event.actor_type === "automation" ? "mdi:robot" : event.actor_type === "script" ? "mdi:script-text-outline" : author ? "mdi:account" : "",
-        actorLabel: ["automation", "script"].includes(event.actor_type) ? this._t(`alert_details.actor_${event.actor_type}`) : author,
-        actorUserId: typeof event.actor_user_id === "string" ? event.actor_user_id : "",
-        pastAcknowledgement: index !== acknowledgementHistory.length - 1 || !row.acknowledged,
-      });
-    }
-    if (row.acknowledged && !acknowledgementHistory.length) {
-      const author = typeof row.acknowledgedBy === "string" ? row.acknowledgedBy.trim() : "";
-      items.push({
-        key: "acknowledged",
-        label: this._t("alert_details.acknowledged"),
-        value: row.acknowledgedAt
-          ? this._date(row.acknowledgedAt)
-          : this._t("overview.acknowledged"),
-        datetime: row.acknowledgedAt,
-        actorIcon: author ? "mdi:account" : "",
-        actorLabel: author,
-      });
-    }
-    if (kind === "overview" && row.acknowledged && row.acknowledgedUntil) {
-      items.push({
-        key: "acknowledged-until",
-        label: this._t("alert_details.acknowledged_until", { date: this._date(row.acknowledgedUntil) }),
-        value: row.acknowledgedUntil,
-        datetime: row.acknowledgedUntil,
-        relative: true,
-      });
-    }
-    if (row.status !== "pending" && row.notifications) {
-      for (const notificationKind of kind === "history" ? ["alert", "reminder", "resolved"] : ["alert", "reminder"]) {
-        const stats = row.notifications[notificationKind] ?? { count: 0 };
-        items.push({
-          key: `notifications-${notificationKind}`,
-          label: this._t(`alert_details.notifications_${notificationKind}`),
-          timelineLabel: this._t(`alert_details.timeline_notification_${notificationKind}`),
-          value: this._t("alert_details.notifications_count", { count: stats.count }),
-          count: stats.count,
-          events: (stats.events ?? []).map((event) => ({
-            datetime: event.sent_at, date: this._date(event.sent_at), value: event.profile_name,
-            combined: event.kind === "started_resolved",
-            combinedLabel: event.kind === "started_resolved" ? this._t("alert_details.timeline_notification_started_resolved") : "",
-          })),
-        }, {
-          key: `notification-profiles-${notificationKind}`,
-          label: this._t("alert_details.notification_profiles"),
-          value: Object.values(stats.profiles || {}).join(", ") || "—",
-        });
-        items.push({
-          key: `notification-last-${notificationKind}`,
-          label: this._t("alert_details.notification_last"),
-          value: stats.last_sent ? this._date(stats.last_sent) : "—",
-          datetime: stats.last_sent,
-        });
-      }
-    }
-    if (row.source?.source === "value_sequence" || row.source?.condition_key === "rule.sequence") {
-      const sequence = row.source.condition_params ?? {};
-      const steps = (Array.isArray(sequence.evidence) ? sequence.evidence : []).slice(0, 20)
-        .filter((evidence) => evidence && Number.isInteger(evidence.step) && evidence.step > 0)
-        .map((evidence) => {
-          const step = sequence.steps?.[evidence.step - 1];
-          return {
-            label: this._t("rules.sequence_completed", { step: evidence.step }),
-            condition: step ? `${this._t(`operators.${step.operator}`)} ${Array.isArray(step.value) ? step.value.join(" / ") : step.value} · ${this._durationText(evidence.seconds)}` : "",
-            datetime: evidence.started_at,
-            date: evidence.started_at ? this._date(evidence.started_at) : "—",
-            value: evidence.started_value == null
-              ? this._t("alert_details.sequence_value_unavailable")
-              : this._displayValue(evidence.started_value, row.source?.unit, row.entityId),
-          };
-        });
-      const current = kind !== "history" && row.status === "pending" ? sequence.current_step : null;
-      const currentStep = current && sequence.steps?.[current.step - 1];
-      if (currentStep && current.started_at) {
-        const mode = currentStep.duration_mode ?? "at_least";
-        const minimum = Number(currentStep.duration ?? 0);
-        const maximum = Number(currentStep.duration_max ?? 0);
-        const timing = `${this._t(`rules.sequence_${mode}`)} ${this._durationText(minimum)}${mode === "between" ? ` – ${this._durationText(maximum)}` : ""}`;
-        steps.push({
-          label: this._t("alert_details.sequence_in_progress", { step: current.step }),
-          condition: `${this._t(`operators.${currentStep.operator}`)} ${Array.isArray(currentStep.value) ? currentStep.value.join(" / ") : currentStep.value} · ${timing}`,
-          datetime: current.started_at, date: this._date(current.started_at),
-          value: this._displayValue(current.started_value, row.source?.unit, row.entityId),
-          inProgress: true,
-          countdown: { startedAt: current.started_at, mode, minimum, maximum,
-            text: sequenceCountdown.call(this, current.started_at, mode, minimum, maximum) },
-        });
-      }
-      items.push({
-        key: "sequence-steps",
-        label: steps.length ? this._t("alert_details.sequence_steps", { count: steps.length }) : this._t("alert_details.sequence_timeline"),
-        value: String(steps.length),
-        unavailable: this._t("alert_details.sequence_unavailable"),
-        steps,
-      });
-    }
+    items.push(...acknowledgementDetails.call(this, kind, row));
+    items.push(...notificationDetails.call(this, kind, row));
+    items.push(...sequenceDetails.call(this, kind, row));
     const dialog = this._alertDetailsDialog;
     if (dialog?.alertId === row.id && dialog.historyOccurrenceCount > 0) {
       items.push({
@@ -3672,8 +3764,8 @@ function confirmPanelAction({ title, message = "", action }) {
 
 function confirmDiscard(panel, key) {
   return panel._confirmAction({
-    title: panel._t(key),
-    message: panel._t("confirmations.discard_detail"),
+    title: panel._t("confirmations.discard_title"),
+    message: `${panel._t(key)}\n${panel._t("confirmations.discard_detail")}`,
     action: panel._t("buttons.discard"),
   });
 }
@@ -3734,7 +3826,14 @@ function restoreDrawerFocus(panel, opener) {
     (candidate.id && candidate.id === button.id)
     || (button.dataset?.action && Object.entries(button.dataset)
       .every(([key, value]) => candidate.dataset[key] === value)));
-  replacement?.focus();
+  if (!replacement) return;
+  // A freshly rendered HA button forwards focus to its inner control after Lit updates.
+  void Promise.resolve(replacement.updateComplete).then(() => {
+    if (!replacement.isConnected || panel._activeTab !== opener.tab
+      || panel._drawerFocus || panel._dismissConfirmation
+      || panel.shadowRoot.querySelector("ha-card.side-drawer, ha-dialog[open]")) return;
+    replacement.focus();
+  });
 }
 
 function syncSideDrawer() {
@@ -4366,7 +4465,7 @@ function renderNotificationProfileDrawer({
   </section>`;
   return renderConfigurationDrawer({
     resizeLabel: t("rules.aria_resize"),
-    title: draft.name || t("notifications.new"),
+    title: t(savedProfile ? "notifications.edit_title" : "notifications.new_title"),
     ariaLabel: t("notifications.close_aria"),
     headerAction: `<div slot="actionItems" class="notification-profile-header-toggle"><ha-switch id="notification-profile-enabled" title="${esc(t(draft.enabled ? "notifications.enabled" : "notifications.disabled"))}" aria-label="${esc(t("notifications.enabled"))}" ${draft.enabled ? "checked" : ""}></ha-switch><ha-dropdown data-notification-editor-menu size="m" placement="bottom-end"><ha-icon-button slot="trigger" aria-label="${esc(t("rules.aria_menu"))}" title="${esc(t("rules.aria_menu"))}"><ha-svg-icon path="${MDI_DOTS_VERTICAL}"></ha-svg-icon></ha-icon-button><ha-dropdown-item value="switch-editor"><ha-icon slot="icon" icon="mdi:playlist-edit"></ha-icon>${esc(t(mode === "yaml" ? "rules.edit_visually" : "rules.edit_yaml"))}</ha-dropdown-item><ha-dropdown-item value="duplicate-notification-profile" ${busy ? "disabled" : ""}><ha-icon slot="icon" icon="mdi:plus-circle-multiple-outline"></ha-icon>${esc(t("notifications.duplicate"))}</ha-dropdown-item><ha-dropdown-item value="test-notification-profile" title="${esc(t("notifications.test_saved_help"))}" ${busy || !savedProfile?.enabled ? "disabled" : ""}><ha-icon slot="icon" icon="mdi:send-check-outline"></ha-icon>${esc(t("notifications.test"))}</ha-dropdown-item><ha-dropdown-item value="delete-notification-profile" variant="danger" ${busy || !savedProfile ? "disabled" : ""}><ha-icon slot="icon" icon="mdi:delete"></ha-icon>${esc(t("buttons.delete"))}</ha-dropdown-item></ha-dropdown></div>`,
     banner: validationError
@@ -4756,8 +4855,8 @@ async function handleNotificationProfileAction(action, button) {
       (item) => item.id === button.dataset.profileId,
     );
     if (!profile || !await this._confirmAction({
-      title: this._t("notifications.delete_confirm", { name: profile.name }),
-      message: this._t("confirmations.delete_detail"),
+      title: this._t("confirmations.delete_title"),
+      message: `${this._t("notifications.delete_confirm", { name: profile.name })}\n${this._t("confirmations.delete_detail")}`,
       action: this._t("buttons.delete"),
     })) return true;
     await saveNotificationProfiles(
@@ -4778,12 +4877,19 @@ async function handleNotificationProfileAction(action, button) {
     const failed = (result.failed_targets ?? []).map(
       (item) => item.entity_id,
     ).join(", ");
-    this._notice = result.success
-      ? { kind: "success", text: this._t("notifications.test_success") }
-      : {
-        kind: "error",
-        text: this._t("notifications.test_failed", { targets: failed }),
+    const delivered = result.delivered_targets?.length ?? 0;
+    if (delivered && failed) {
+      this._notice = {
+        kind: "warning",
+        text: this._t("notifications.test_partial", {
+          count: delivered, total: delivered + result.failed_targets.length, targets: failed,
+        }),
       };
+    } else {
+      this._notice = result.success
+        ? { kind: "success", text: this._t("notifications.test_success") }
+        : { kind: "error", text: this._t("notifications.test_failed", { targets: failed }) };
+    }
     this._refreshUiState();
     return true;
   }
@@ -7217,7 +7323,7 @@ function renderOverview(context) {
         <ha-card outlined data-summary="active" data-action="filter-summary-status" data-status="active" tabindex="0" role="button" aria-pressed="${selected("active")}"><span>${esc(t("overview.summary_active"))}</span><strong class="danger">${alerts.active_count}</strong></ha-card>
         <ha-card outlined data-summary="pending" data-action="filter-summary-status" data-status="pending" tabindex="0" role="button" aria-pressed="${selected("pending")}"><span>${esc(t("overview.summary_pending"))}</span><strong class="pending">${alerts.pending_count}</strong></ha-card>
         <ha-card outlined data-summary="acknowledged" data-action="filter-summary-status" data-status="acknowledged" tabindex="0" role="button" aria-pressed="${selected("acknowledged")}"><span>${esc(t("overview.summary_acknowledged"))}</span><strong class="acknowledged">${alerts.acknowledge_count ?? alerts.acknowledge?.length ?? 0}</strong></ha-card>
-        <ha-card outlined data-summary="tracked"><span>${esc(t("overview.summary_tracked"))}</span><strong${alerts.startup?.in_progress ? ` class="summary-calculating" title="${esc(t("overview.summary_tracked_calculating"))}"` : ""}>${esc(alerts.startup?.in_progress ? t("overview.summary_tracked_calculating") : alerts.tracked_count ?? 0)}</strong></ha-card>
+        <ha-card outlined data-summary="tracked" role="group" aria-description="${esc(t("overview.summary_tracked_help"))}" title="${esc(t("overview.summary_tracked_help"))}"><span>${esc(t("overview.summary_tracked"))}</span><strong${alerts.startup?.in_progress ? ` class="summary-calculating" title="${esc(t("overview.summary_tracked_calculating"))}"` : ""}>${esc(alerts.startup?.in_progress ? t("overview.summary_tracked_calculating") : alerts.tracked_count ?? 0)}</strong></ha-card>
       </section>`;
     return renderAlertTable("overview", rows, summary);
 }
@@ -7509,8 +7615,10 @@ async function handleHistoryAction(action, button) {
       .map((event) => event.event_id);
     if (deleting && !eventIds.length) return true;
     if (!await this._confirmAction({
-      title: this._t(deleting ? "history.delete_confirm" : "confirmations.clear_history_title", { count: eventIds.length }),
-      message: this._t(deleting ? "confirmations.delete_detail" : "settings.history_clear_confirm"),
+      title: this._t(deleting ? "confirmations.delete_title" : "confirmations.clear_history_title"),
+      message: deleting
+        ? `${this._t("history.delete_confirm", { count: eventIds.length })}\n${this._t("confirmations.delete_detail")}`
+        : this._t("settings.history_clear_confirm"),
       action: this._t(deleting ? "buttons.delete" : "settings.history_clear"),
     })) return true;
     const result = await this._call(
@@ -7607,16 +7715,16 @@ function renderHistoryStatisticsLeaders({ statistics, t, integrationLabel, ruleL
     const rows = (statistics?.groups[kind] ?? []).filter((row) => row.id);
     return `<ha-card outlined class="history-statistics-ranking">
       <h2>${esc(t(`history.statistics.top_${kind}`))}</h2>
-      ${(kind === "profile" ? [["associated", "occurrences"]] : [["frequent", "occurrences"], ["longest", "total_duration_seconds"]]).map(([label, metric]) => {
+      ${!rows.length ? `<p>${esc(t(statistics ? "history.statistics.empty" : "loading"))}</p>` : (kind === "profile" ? [["associated", "occurrences"]] : [["frequent", "occurrences"], ["longest", "total_duration_seconds"]]).map(([label, metric]) => {
         const ranked = [...rows].sort((a, b) => b[metric] - a[metric]
           || String(a.id).localeCompare(String(b.id))).slice(0, 5);
         return `<section><h3>${esc(t(`history.statistics.${label}`))}</h3>
-          ${ranked.length ? `<ol>${ranked.map((row) => {
+          <ol>${ranked.map((row) => {
             const name = kind === "integration" ? integrationLabel(row.id) : kind === "pack" ? ruleLabel(row) : row.name || row.id;
             const value = metric === "occurrences" ? row.occurrences : duration(row.total_duration_seconds);
             const exact = metric === "occurrences" ? value : exactDuration(row.total_duration_seconds);
             return `<li><ha-button appearance="plain" data-action="history-statistics-leader" data-kind="${kind}" data-id="${esc(row.id)}" title="${esc(name)} — ${esc(exact)}"><ha-icon slot="start" icon="mdi:filter-outline" aria-hidden="true"></ha-icon><span class="history-statistics-leader-name">${esc(name)}</span><span class="history-statistics-leader-value">${esc(value)}</span></ha-button></li>`;
-          }).join("")}</ol>` : `<p>${esc(t(statistics ? "history.statistics.empty" : "loading"))}</p>`}
+          }).join("")}</ol>
         </section>`;
       }).join("")}
     </ha-card>`;
@@ -8265,7 +8373,7 @@ function coherenceIntroduction(t) {
 }
 
 function renderEntityExportDialog({ t }) {
-    return `<ha-dialog id="entity-export-dialog" type="alert" width="small" header-title="${esc(t("coherence.export.button"))}" aria-describedby="entity-export-warning">
+    return `<ha-dialog id="entity-export-dialog" type="alert" width="small" header-title="${esc(t("coherence.export.title"))}" aria-describedby="entity-export-warning">
       <ha-alert id="entity-export-warning" alert-type="warning">${esc(t("coherence.export.warning"))}</ha-alert>
       <ha-dialog-footer slot="footer">
         <ha-button slot="secondaryAction" appearance="plain" data-action="close-entity-export">${esc(t("buttons.cancel"))}</ha-button>
@@ -8970,8 +9078,8 @@ async function deleteRule(ruleId) {
     const rule = (this._config?.rules ?? []).find((item) => item.id === ruleId);
     if (!rule) return;
     if (!await this._confirmAction({
-      title: this._t("rules.delete_confirm", { name: rule.name }),
-      message: this._t("confirmations.delete_detail"),
+      title: this._t("confirmations.delete_title"),
+      message: `${this._t("rules.delete_confirm", { name: rule.name })}\n${this._t("confirmations.delete_detail")}`,
       action: this._t("buttons.delete"),
     })) return;
     const result = await this._call(
@@ -9703,6 +9811,7 @@ function renderSettings(context) {
     const ignoredReferences = settingsDraft.coherence_ignored_entity_references;
     return `<div class="stack settings-page">
       ${renderSettingsNavigation(t)}
+      <small id="settings-save-scope">${esc(t("settings.save_scope"))}</small>
       <form id="settings-form" class="stack settings-form">
       <ha-card id="settings-section-general" outlined class="panel settings-card settings-scroll-section"><h2>${esc(t("settings.general"))}</h2><div class="settings-grid">
         ${renderNumberField("pending-display-delay", t("settings.pending_display_delay"), settingsDraft.pending_display_delay ?? config.pending_display_delay, t("units.seconds"), 0, MAX_DURATION_SECONDS, { help: t("settings.pending_display_delay_help") })}
@@ -9724,9 +9833,10 @@ function renderSettings(context) {
           <div class="switch-field-row"><div class="field"><span class="field-label">${esc(t("coherence.alert_enabled"))}</span><small id="coherence-alert-help">${esc(t("coherence.alert_help"))}</small></div><ha-switch id="coherence-alert-enabled" aria-label="${esc(t("coherence.alert_enabled"))}" aria-describedby="coherence-alert-help" ${settingsDraft.coherence_alert_enabled ? "checked" : ""}></ha-switch></div>
         </div>
         <div class="field settings-wide ignored-references-field"><span class="field-label">${esc(t("settings.coherence_ignored_entity_references"))}</span>
-          ${ignoredReferences.length ? `<ha-chip-set class="ignored-reference-chips">${ignoredReferences.map((reference) => `<ha-input-chip selected label="${esc(reference)}" data-ignored-reference="${esc(reference)}">${esc(reference)}</ha-input-chip>`).join("")}</ha-chip-set>` : ""}
-          <div class="ignored-reference-add"><ha-input id="ignored-reference-input" type="text" value="${esc(ignoredReferenceDraft)}" placeholder="${esc(t("settings.coherence_ignored_entity_reference_placeholder"))}" aria-label="${esc(t("settings.coherence_ignored_entity_references"))}"></ha-input><ha-button type="button" appearance="plain" data-action="add-ignored-reference"><ha-svg-icon slot="start" path="${MDI_PLUS}"></ha-svg-icon>${esc(t("buttons.add"))}</ha-button></div>
-          <small>${esc(t("settings.coherence_ignored_entity_references_help"))}</small>
+          <div data-ignored-reference-list>${ignoredReferenceChips(ignoredReferences)}</div>
+          <div class="ignored-reference-add"><ha-input id="ignored-reference-input" type="text" aria-describedby="ignored-reference-error ignored-reference-help" value="${esc(ignoredReferenceDraft)}" placeholder="${esc(t("settings.coherence_ignored_entity_reference_placeholder"))}" aria-label="${esc(t("settings.coherence_ignored_entity_references"))}"></ha-input><ha-button type="button" appearance="plain" data-action="add-ignored-reference"><ha-svg-icon slot="start" path="${MDI_PLUS}"></ha-svg-icon>${esc(t("buttons.add"))}</ha-button></div>
+          <small id="ignored-reference-error" role="alert"></small>
+          <small id="ignored-reference-help">${esc(t("settings.coherence_ignored_entity_references_help"))}</small>
         </div>
       </div></ha-card>
 
@@ -9751,7 +9861,7 @@ function renderSettings(context) {
         labels: context.labels, notificationExpandedExceptions: context.notificationExpandedExceptions,
         busy, bottomSheetTag, t,
       })}
-      <div class="settings-fab-positioner"><ha-button type="button" slot="fab" size="l" class="${configurationDirty ? "dirty" : ""}" appearance="accent" variant="brand" data-action="save-configuration" ${busy || recoveryActive ? "disabled" : ""}>${esc(t("settings.save"))}</ha-button></div>
+      <div class="settings-fab-positioner"><ha-button type="button" slot="fab" size="l" class="${configurationDirty ? "dirty" : ""}" aria-describedby="settings-save-scope" appearance="accent" variant="brand" data-action="save-configuration" ${busy || recoveryActive ? "disabled" : ""}>${esc(t("settings.save"))}</ha-button></div>
     </div>`;
 }
 
@@ -9917,6 +10027,7 @@ function markConfigurationDirty(kind) {
     if (kind === "automatic") this._automaticDirty = true;
     if (kind === "settings") this._settingsDirty = true;
     this._updateConfigurationSaveButton();
+    keepSettingVisible(this, this.shadowRoot?.activeElement);
 }
 
 function markConfigurationControlDirty(control) {
@@ -9936,12 +10047,57 @@ async function saveConfiguration() {
     if (!settingsForm || !this._reportFormValidity(settingsForm, { includeDrawer: false })) return false;
     // The page owns only pack activation. Defaults and exceptions belong to the
     // drawer Save action, including when its YAML or target rows are incomplete.
-    const automatic = Object.fromEntries(this._packs.map((pack) => [pack.id, {
-      ...this._config.automatic[pack.id],
-      enabled: this.shadowRoot.querySelector(`#auto-${pack.id}-enabled`)?.checked
-        ?? this._config.automatic[pack.id].enabled,
-    }]));
-    return this._saveSettings({ automatic }, { preserveDrawer: true });
+    const automatic = {};
+    if (this._automaticDirty) {
+      for (const { id } of this._packs) {
+        const enabled = this.shadowRoot.querySelector(`#auto-${id}-enabled`)?.checked;
+        if (typeof enabled === "boolean" && enabled !== this._config.automatic[id].enabled) {
+          automatic[id] = { enabled };
+        }
+      }
+    }
+    const changed = Object.keys(automatic).length > 0;
+    if (!changed && !this._settingsDirty) {
+      this._automaticDirty = false;
+      this._updateConfigurationSaveButton();
+      return true;
+    }
+    return this._saveSettings(changed ? { automatic } : {}, { preserveDrawer: true });
+}
+
+function ignoredReferenceChips(ignoredReferences) {
+  return ignoredReferences.length ? `<ha-chip-set class="ignored-reference-chips">${ignoredReferences.map((reference) => `<ha-input-chip selected label="${esc(reference)}" data-ignored-reference="${esc(reference)}">${esc(reference)}</ha-input-chip>`).join("")}</ha-chip-set>` : "";
+}
+
+function hydrateIgnoredReferenceChips() {
+  this.shadowRoot.querySelectorAll("ha-input-chip[data-ignored-reference]").forEach((chip) => {
+    if (this._configuredControls.has(chip)) return;
+    chip.label = chip.dataset.ignoredReference;
+    chip.title = chip.label;
+    chip.selected = true;
+    chip.addEventListener("remove", (event) => {
+      event.stopPropagation();
+      this._removeIgnoredReference(chip.dataset.ignoredReference);
+    });
+    this._configuredControls.add(chip);
+  });
+}
+
+function updateIgnoredReferenceChips(panel) {
+  const list = panel.shadowRoot.querySelector("[data-ignored-reference-list]");
+  if (!list) return;
+  list.innerHTML = ignoredReferenceChips(panel._settingsDraft.coherence_ignored_entity_references);
+  hydrateIgnoredReferenceChips.call(panel);
+}
+
+function showIgnoredReferenceError(panel, input, message) {
+  const error = panel.shadowRoot.querySelector("#ignored-reference-error");
+  if (error) error.textContent = message;
+  if (message) {
+    input?.setAttribute?.("aria-invalid", "true");
+    input?.scrollIntoView?.({ block: "center" });
+    input?.focus?.();
+  } else input?.removeAttribute?.("aria-invalid");
 }
 
 function commitIgnoredReferenceInput(noticeKey = "_notice") {
@@ -9949,6 +10105,7 @@ function commitIgnoredReferenceInput(noticeKey = "_notice") {
     const rawReference = String(input?.value ?? this._ignoredReferenceDraft);
     this._ignoredReferenceDraft = rawReference;
     const reference = rawReference.trim().toLowerCase();
+    showIgnoredReferenceError(this, input, "");
     if (!reference) return true;
     if (!/^[a-z_][a-z0-9_]*\.[a-z0-9_]+$/.test(reference)
       && !/^(?:[0-9a-f]{2}:){7}[0-9a-f]{2}$/.test(reference)) {
@@ -9956,11 +10113,14 @@ function commitIgnoredReferenceInput(noticeKey = "_notice") {
         kind: "error",
         text: this._t("settings.coherence_ignored_entity_reference_validation"),
       };
+      showIgnoredReferenceError(this, input, this[noticeKey].text);
       return false;
     }
     this._ensureSettingsDraft();
     if (!this._settingsDraft.coherence_ignored_entity_references.includes(reference)) {
       this._settingsDraft.coherence_ignored_entity_references.push(reference);
+      this._markConfigurationDirty("settings");
+      updateIgnoredReferenceChips(this);
     }
     this._ignoredReferenceDraft = "";
     if (input) input.value = "";
@@ -9975,7 +10135,9 @@ function removeIgnoredReference(reference) {
       );
     this._notice = null;
     this._markConfigurationDirty("settings");
-    this._render();
+    updateIgnoredReferenceChips(this);
+    this.shadowRoot.querySelector("#ignored-reference-input")?.focus?.();
+    this._refreshUiState();
 }
 
 async function exportConfiguration() {
@@ -10031,18 +10193,19 @@ async function saveSettings(additionalChanges = {}, { preserveDrawer = false } =
     if (!preserveDrawer && !await validateConfigurationYaml(this)) return false;
     const noticeKey = preserveDrawer ? "_pageNotice" : "_notice";
     this._ensureSettingsDraft();
-    if (!this._commitIgnoredReferenceInput(noticeKey)) {
+    const saveGeneral = !preserveDrawer || this._settingsDirty;
+    if (saveGeneral && !this._commitIgnoredReferenceInput(noticeKey)) {
       this._refreshUiState();
       return false;
     }
     if (!preserveDrawer) this._captureEntityDelayValues();
-    const historyLimit = Number(this.shadowRoot.querySelector("#history-limit").value);
+    const historyLimit = Number(saveGeneral ? this.shadowRoot.querySelector("#history-limit").value : this._historyConfig.retention_limit);
     if (!Number.isInteger(historyLimit) || historyLimit < 0 || historyLimit > 1000) {
       this[noticeKey] = { kind: "error", text: this._t("settings.history_limit_validation") };
       this._refreshUiState();
       return false;
     }
-    const changes = {
+    const changes = saveGeneral ? {
       ...additionalChanges,
       pending_display_delay: Number(durationFieldValue(this.shadowRoot.querySelector("#pending-display-delay"))),
       notification_batch_delay: Number(this._settingsDraft.notification_batch_delay ?? 30),
@@ -10056,7 +10219,7 @@ async function saveSettings(additionalChanges = {}, { preserveDrawer = false } =
         ...this._settingsDraft.coherence_ignored_entity_references,
       ],
       excluded_labels: [...this._settingsDraft.excluded_labels],
-    };
+    } : additionalChanges;
     const historyChanged = historyLimit !== Number(this._historyConfig.retention_limit);
     this._busy = true;
     this[noticeKey] = null;
@@ -10068,19 +10231,19 @@ async function saveSettings(additionalChanges = {}, { preserveDrawer = false } =
         config: changes,
       });
       this._config = config;
-      if (additionalChanges.automatic) {
-        if (preserveDrawer) {
-          for (const [id, pack] of Object.entries(config.automatic)) {
-            if (this._automaticMapDraft?.[id]) this._automaticMapDraft[id].enabled = pack.enabled;
-          }
-          this._automaticDirty = false;
-          if (this._configurationDrawer?.kind === "automatic" && this._configurationDrawer.original) {
-            const original = JSON.parse(this._configurationDrawer.original);
-            original.enabled = config.automatic[this._configurationDrawer.id].enabled;
-            this._configurationDrawer.original = JSON.stringify(original);
-          }
-        } else this._resetAutomaticDraft();
-      }
+      if (preserveDrawer) {
+        for (const [id, pack] of Object.entries(config.automatic ?? {})) {
+          const control = this.shadowRoot.querySelector(`#auto-${id}-enabled`);
+          if (control) control.checked = pack.enabled;
+          if (this._automaticMapDraft?.[id]) this._automaticMapDraft[id].enabled = pack.enabled;
+        }
+        this._automaticDirty = false;
+        if (this._configurationDrawer?.kind === "automatic" && this._configurationDrawer.original) {
+          const original = JSON.parse(this._configurationDrawer.original);
+          original.enabled = config.automatic[this._configurationDrawer.id].enabled;
+          this._configurationDrawer.original = JSON.stringify(original);
+        }
+      } else if (additionalChanges.automatic) this._resetAutomaticDraft();
       if (historyChanged) {
         this._historyConfig = await this._api.call({
           type: "alert_manager/history/config/update",
@@ -10147,6 +10310,10 @@ function ensureSettingsDraft() {
 }
 
 function handleSettingsInput(event) {
+    if (event.target?.id === "ignored-reference-input") {
+      this._ignoredReferenceDraft = String(event.target.value ?? "");
+      showIgnoredReferenceError(this, event.target, "");
+    }
     if (event.target?.id === "coherence-alert-enabled") {
       this._ensureSettingsDraft();
       this._settingsDraft.coherence_alert_enabled = Boolean(event.target.checked);
@@ -10201,7 +10368,20 @@ function setEntityDelayEntity(index, value) {
     this._entityDelayDraft[index].entity_id = entityId;
 }
 
+function keepSettingVisible(panel, field) {
+  if (!field?.getBoundingClientRect || (!panel._settingsDirty && !panel._automaticDirty)) return;
+  const clearance = panel._narrow ? 156 : 88;
+  if (field.getBoundingClientRect().bottom > window.innerHeight - clearance) {
+    field.scrollIntoView({ block: "center" });
+  }
+}
+
 function hydrateSettingsControls() {
+  const form = this.shadowRoot.querySelector("#settings-form");
+  if (form && !this._configuredControls.has(form)) {
+    form.addEventListener("focusin", (event) => keepSettingVisible(this, event.target));
+    this._configuredControls.add(form);
+  }
   hydrateConfigurationYaml(this);
   this._ensureSettingsDraft();
   this._configureSelect(
@@ -10215,16 +10395,7 @@ function hydrateSettingsControls() {
       this._settingsDraft.coherence_schedule = value;
     },
   );
-  this.shadowRoot.querySelectorAll("ha-input-chip[data-ignored-reference]").forEach((chip) => {
-    if (this._configuredControls.has(chip)) return;
-    chip.label = chip.dataset.ignoredReference;
-    chip.selected = true;
-    chip.addEventListener("remove", (event) => {
-      event.stopPropagation();
-      this._removeIgnoredReference(chip.dataset.ignoredReference);
-    });
-    this._configuredControls.add(chip);
-  });
+  hydrateIgnoredReferenceChips.call(this);
   this._configureSelector(
     "excluded-labels",
     { label: { multiple: true } },
@@ -10364,7 +10535,7 @@ async function handleSettingsAction(action, button) {
   if (action === "add-ignored-reference") {
     const previousCount = this._settingsDraft?.coherence_ignored_entity_references?.length ?? 0;
     if (this._commitIgnoredReferenceInput()) this._notice = null;
-    this._render();
+    this._refreshUiState();
     if ((this._settingsDraft?.coherence_ignored_entity_references?.length ?? 0) > previousCount) {
       revealAddedRow(this.shadowRoot, ".ignored-reference-chips > :last-child");
     }
@@ -10480,6 +10651,15 @@ const baseStyles = `
   .pending {
     /* Keep the amber count legible on both the card and its darker hover background. */
     color: color-mix(in srgb, var(--warning-color) 67%, var(--primary-text-color));
+  }
+  ha-dialog[type="alert"],
+  .configuration-drawer ha-dialog-header {
+    --ha-dialog-header-white-space: normal;
+    --ha-dialog-header-title-height: auto;
+  }
+  .configuration-drawer ha-dialog-header [slot="title"],
+  .action-confirmation-description {
+    overflow-wrap: anywhere;
   }
   .action-confirmation-description {
     white-space: pre-line;
@@ -10978,6 +11158,13 @@ const settingsStyles = `
     max-width: 1120px;
     margin-inline: auto;
   }
+  .settings-page {
+    --settings-save-clearance: calc(88px + var(--safe-area-inset-bottom, 0px));
+    padding-bottom: var(--settings-save-clearance);
+  }
+  .settings-form :is(ha-input, ha-select, ha-selector, ha-switch, ha-button) {
+    scroll-margin-bottom: var(--settings-save-clearance);
+  }
   .settings-card {
     display: grid;
     gap: 18px;
@@ -11074,6 +11261,17 @@ const settingsStyles = `
   .configuration-section-heading ha-button {
     flex: none;
   }
+  [data-ignored-reference-list]:empty,
+  #ignored-reference-error:empty {
+    display: none;
+  }
+  #ignored-reference-error {
+    color: var(--error-color);
+  }
+  .ignored-reference-chips ha-input-chip {
+    min-width: 0;
+    max-width: 100%;
+  }
   .ignored-reference-chips {
     display: flex;
     flex-wrap: wrap;
@@ -11093,7 +11291,9 @@ const settingsStyles = `
   }
   .ignored-reference-add ha-button {
     flex: none;
-    margin-top: 8px;
+  }
+  .ignored-reference-add ha-button::part(base) {
+    min-height: 56px;
   }
   .history-settings {
     display: grid;
@@ -11406,6 +11606,12 @@ const settingsStyles = `
     color: var(--secondary-text-color);
     margin: 20px 0 4px;
   }
+  .history-statistics-ranking section,
+  .history-statistics-ranking li,
+  .history-statistics-ranking ol {
+    min-width: 0;
+    max-width: 100%;
+  }
   .history-statistics-ranking ol {
     list-style: none;
     padding: 0;
@@ -11413,9 +11619,14 @@ const settingsStyles = `
   }
   .history-statistics-ranking ha-button {
     display: block;
+    min-width: 0;
+    max-width: 100%;
     width: 100%;
   }
   .history-statistics-ranking ha-button::part(base) {
+    box-sizing: border-box;
+    min-width: 0;
+    max-width: 100%;
     width: 100%;
     padding-inline: 0;
   }
@@ -11460,6 +11671,7 @@ const settingsStyles = `
     display: grid;
     grid-row: span 3;
     grid-template-rows: subgrid;
+    grid-template-columns: minmax(0, 1fr);
     row-gap: 0;
     width: 100%;
     min-width: 0;
@@ -11507,7 +11719,7 @@ const settingsStyles = `
     min-width: 0;
   }
   .entity-replacement-content p { margin: 0; }
-  .entity-replacement-fields { display: grid; gap: 16px; }
+  .entity-replacement-fields { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
   .entity-replacement-list { display: grid; gap: 4px; }
   .entity-replacement-row {
     display: flex;
@@ -12967,10 +13179,12 @@ const responsiveStyles = `
     --expansion-panel-content-padding: 0 0 8px;
   }
   :host([narrow]) .coherence-actions {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
     width: 100%;
     gap: 6px;
   }
   :host([narrow]) .coherence-action-column {
+    min-width: 0;
     gap: 6px;
   }
   :host([narrow]) .coherence-actions ha-button {
@@ -12978,9 +13192,14 @@ const responsiveStyles = `
     min-width: 0;
   }
   :host([narrow]) .coherence-actions ha-button::part(base) {
+    min-height: 40px;
+    height: auto;
+    padding-block: 6px;
     padding-inline: 8px;
   }
   :host([narrow]) .coherence-actions ha-button::part(label) {
+    min-width: 0;
+    overflow-wrap: anywhere;
     white-space: normal;
   }
   :host([narrow]) .coherence-stats {
@@ -13026,6 +13245,9 @@ const responsiveStyles = `
   }
 
   /* Match hass-tabs-subpage's native FAB offset above mobile navigation. */
+  :host([narrow]) .settings-page {
+    --settings-save-clearance: calc(156px + var(--safe-area-inset-bottom, 0px));
+  }
   :host([narrow]) .settings-fab-positioner ha-button[slot="fab"].dirty {
     bottom: calc(84px + var(--safe-area-inset-bottom, 0px));
   }
@@ -13092,7 +13314,7 @@ const responsiveStyles = `
     row-gap: 8px;
   }
   :host([narrow]) .rule-editor-drawer ha-dialog-header,
-  :host([narrow]) .configuration-drawer:has(.automatic-configuration-fields) ha-dialog-header {
+  :host([narrow]) .configuration-drawer ha-dialog-header {
     --ha-dialog-header-white-space: normal;
     --ha-dialog-header-title-height: auto;
   }
@@ -13222,7 +13444,9 @@ const responsiveStyles = `
     }
     .ignored-reference-add ha-button {
       width: 100%;
-      margin-top: 0;
+    }
+    .ignored-reference-add ha-button::part(base) {
+      min-height: 40px;
     }
     .config-backup-row {
       grid-template-columns: 1fr;
@@ -13755,6 +13979,7 @@ class AlertManagerPanel extends HTMLElement {
     for (const property of ["panel", "route", "narrow", "hass"]) {
       this._upgradeProperty(property);
     }
+    observePanelTabs.call(this);
     this.toggleAttribute?.("companion-app", isCompanionApp());
     if (this._narrow) void this._loadNativeBottomSheet();
     this._render();
@@ -13769,6 +13994,7 @@ class AlertManagerPanel extends HTMLElement {
     }
   }
   disconnectedCallback() {
+    this._tabObserver?.disconnect();
     disconnectMobileTableLayout.call(this);
     if (this._timer) window.clearInterval(this._timer);
     this._timer = null;
@@ -14060,9 +14286,6 @@ class AlertManagerPanel extends HTMLElement {
     }
   }
   _handleInput(event) {
-    if (event.target?.id === "ignored-reference-input") {
-      this._ignoredReferenceDraft = String(event.target.value ?? "");
-    }
     handleSettingsInput.call(this, event);
     this._markConfigurationControlDirty(event.target);
     this._handleRuleInput(event);
@@ -14087,10 +14310,7 @@ class AlertManagerPanel extends HTMLElement {
     if (dismissDrawerOnEscape.call(this, event)) return;
     if (event.target?.id === "ignored-reference-input" && ["Enter", ","].includes(event.key)) {
       event.preventDefault();
-      if (this._commitIgnoredReferenceInput()) {
-        this._notice = null;
-      }
-      this._render();
+      void handleSettingsAction.call(this, "add-ignored-reference");
       return;
     }
     if (event.target.closest?.(".rule-editor-resize") && ["ArrowLeft", "ArrowRight"].includes(event.key)) {

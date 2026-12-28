@@ -606,3 +606,40 @@ test("coherence Open uses the rule editor and respects read-only access", () => 
   panel._nativeCoherenceActionCell(row).children[0].listeners.click({ stopPropagation() {} });
   assert.equal(opened.length, 1);
 });
+
+test("short names follow width for shell and native tables without changing routes or reader tabs", async () => {
+  const { observePanelTabs } = await import("../frontend-src/utils/permissions.js");
+  const p = new Panel();
+  p._hass = { user: { is_admin: true } };
+  p._t = (key) => key;
+  p._narrow = true;
+  p.clientWidth = 820;
+  const full = p._tabs();
+  let callback;
+  let disconnected = false;
+  const pages = Array.from({ length: 4 }, () => ({}));
+  p.shadowRoot.querySelectorAll = () => pages;
+  const original = globalThis.ResizeObserver;
+  try {
+    globalThis.ResizeObserver = class {
+      constructor(fn) { callback = fn; }
+      observe(target) { assert.equal(target, p); }
+      disconnect() { disconnected = true; }
+    };
+    observePanelTabs.call(p);
+    for (const width of [320, 390, 820, 1280]) {
+      p.clientWidth = width;
+      callback();
+      for (const page of pages) {
+        assert.deepEqual(page.tabs.map(({ path, iconPath }) => [path, iconPath]), full.map(({ path, iconPath }) => [path, iconPath]));
+        assert.deepEqual(page.tabs.map(({ name }) => name), full.map(({ name }) => width < 680 ? name.replace("tabs.", "tabs.short_") : name));
+      }
+    }
+    p.clientWidth = 320;
+    p._hass.user.is_admin = false;
+    assert.deepEqual(p._tabs(), full.slice(0, 2));
+    p._stopRuleEditorResize = () => {};
+    p.disconnectedCallback();
+    assert.equal(disconnected, true);
+  } finally { globalThis.ResizeObserver = original; }
+});

@@ -228,3 +228,30 @@ test("sequence summaries display common entity units through the full editor", a
   assert.equal(panel._editingRule.auto_resolve, 1);
   assert.equal(normalizeRuleDraft({ auto_resolve: 600 }).auto_resolve, 600);
 });
+
+for (const action of ["test-rule", "save-rule"]) {
+  for (const expanded of [true, false]) {
+    test(`${action} reveals only the first invalid input in an ${expanded ? "open" : "initially closed"} section`, async () => {
+      const { handleRulesAction } = await import("../frontend-src/views/rules.js");
+      const panel = new AlertManagerPanel();
+      panel._hass = { user: { is_admin: true } };
+      panel._editingRule = rule();
+      const section = { expanded, updateComplete: Promise.resolve() };
+      const events = [];
+      const field = {
+        reportValidity: () => false, closest: () => section,
+        focus() { events.push("focus"); },
+        scrollIntoView(options) { events.push(options.block); },
+      };
+      const later = { reportValidity: () => false, focus() { assert.fail("later field stole focus"); } };
+      const form = { querySelectorAll: (selector) => selector === "ha-input" ? [field, later] : [] };
+      panel.shadowRoot.querySelector = () => form;
+      panel._saveRule = panel._testRule = () => assert.fail("invalid forms must not be sent");
+      await handleRulesAction.call(panel, action, {});
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.equal(section.expanded, true);
+      assert.deepEqual(events, ["center", "focus"]);
+      assert.deepEqual(panel._editingRule, rule());
+    });
+  }
+}

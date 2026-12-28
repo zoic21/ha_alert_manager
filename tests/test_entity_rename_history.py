@@ -269,3 +269,22 @@ def test_rename_history_websocket_returns_snapshot(hass, entry):
     asyncio.run(websocket_entity_renames_list(hass, connection, {"id": 42}))
     assert results == [(42, manager.entity_renames_snapshot())]
     assert hass.store_save_count == 0
+
+
+@pytest.mark.parametrize("recovery", [False, True])
+def test_unload_isolates_rename_errors_without_bypassing_recovery(
+    hass, entry, recovery, caplog
+):
+    from unittest.mock import AsyncMock
+
+    if recovery:
+        hass.stores["alert_manager"] = {"config": {"rules": [{"id": "invalid"}]}}
+    manager = AlertManager(hass, entry)
+    asyncio.run(manager.async_setup())
+    manager.entity_rename_history.async_flush = AsyncMock(
+        side_effect=OSError("disk full")
+    )
+    manager._async_save_state = AsyncMock(wraps=manager._async_save_state)
+    asyncio.run(manager.async_unload())
+    assert manager._async_save_state.await_count == int(not recovery)
+    assert "Unable to flush entity rename history" in caplog.text

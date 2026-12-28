@@ -410,8 +410,16 @@ test("native configuration APIs validate and save each object before backend fin
   assert.equal(calls.at(-1), "alert_manager/coherence/entity_replacement/apply");
 });
 
+function nativeStore() {
+  const values = new Map(updates.map(({ domain, key, before }) => [
+    `config/${domain}/config/${encodeURIComponent(key)}`, before,
+  ]));
+  return values;
+}
+
 for (const failure of ["native", "backend"]) {
   test(`${failure} failure rolls back all attempted native writes through HA APIs`, async () => {
+    const values = nativeStore();
     const writes = [];
     const api = new AlertManagerApi(() => ({
       async callWS(message) {
@@ -420,7 +428,8 @@ for (const failure of ["native", "backend"]) {
         assert.fail("a failed HA validation must prevent external YAML writes");
       },
       async callApi(method, path, value) {
-        if (method === "GET") return path.includes("automation") ? updates[0].before : updates[1].before;
+        if (method === "GET") return values.get(path);
+        values.set(path, value);
         writes.push({ path, value });
         if (failure === "native" && writes.length === 2) throw new Error("HA validation rejected this object");
       },
@@ -448,6 +457,7 @@ test("a concurrent native editor change is preserved and prevents its replacemen
 test("a failed native restoration still restores earlier objects and preserves the apply error", async () => {
   const failure = new Error("native save failed");
   const restoreFailure = new Error("native restore failed");
+  const values = nativeStore();
   const writes = [];
   const api = new AlertManagerApi(() => ({
     async callWS(message) {
@@ -455,7 +465,8 @@ test("a failed native restoration still restores earlier objects and preserves t
       assert.fail("backend apply must not start after a native save fails");
     },
     async callApi(method, path, value) {
-      if (method === "GET") return path.includes("automation") ? updates[0].before : updates[1].before;
+      if (method === "GET") return values.get(path);
+      values.set(path, value);
       writes.push({ path, value });
       if (writes.length === 2) throw failure;
       if (writes.length === 3) throw restoreFailure;
@@ -475,6 +486,7 @@ test("a failed native restoration still restores earlier objects and preserves t
 for (const code of ["replacement_failed", "replacement_rollback_failed"]) {
   test(`confirmed backend ${code} restores native objects and retains the backend error`, async () => {
     const failure = { body: { code } };
+    const values = nativeStore();
     const writes = [];
     const api = new AlertManagerApi(() => ({
       async callWS(message) {
@@ -482,7 +494,8 @@ for (const code of ["replacement_failed", "replacement_rollback_failed"]) {
         throw failure;
       },
       async callApi(method, path, value) {
-        if (method === "GET") return path.includes("automation") ? updates[0].before : updates[1].before;
+        if (method === "GET") return values.get(path);
+        values.set(path, value);
         writes.push(value);
       },
     }));
@@ -493,7 +506,8 @@ for (const code of ["replacement_failed", "replacement_rollback_failed"]) {
 
 test("a lost backend apply reply does not undo only the native part of a committed batch", async () => {
   const failure = new Error("connection lost after commit");
-  const writes = [];
+  const values = nativeStore();
+    const writes = [];
   let backendCommitted = false;
   const api = new AlertManagerApi(() => ({
     async callWS(message) {
@@ -502,7 +516,8 @@ test("a lost backend apply reply does not undo only the native part of a committ
       throw failure;
     },
     async callApi(method, path, value) {
-      if (method === "GET") return path.includes("automation") ? updates[0].before : updates[1].before;
+      if (method === "GET") return values.get(path);
+      values.set(path, value);
       writes.push(value);
     },
   }));
@@ -528,3 +543,43 @@ for (const code of ["replacement_rollback_failed", "replacement_incomplete"]) {
     assert.equal(context._entityReplacement.result, undefined);
   });
 }
+
+for (const conflict of ["edited", "unreadable", "rejected"]) {
+  test(`native rollback preserves a target that is ${conflict} and restores the others`, async () => {
+    const values = nativeStore();
+    const [first, second] = values.keys();
+    const failure = new Error("failed while posting");
+    const writes = [];
+    const api = new AlertManagerApi(() => ({
+      async callWS() { return { native_updates: updates }; },
+      async callApi(method, path, value) {
+        if (method === "GET") {
+          if (conflict === "unreadable" && writes.length === 2 && path === second) throw new Error("offline");
+          return values.get(path);
+        }
+        writes.push(path);
+        if (path === second) {
+          if (conflict === "edited") values.set(path, { edited: true });
+          if (conflict === "unreadable") values.set(path, value);
+          throw failure;
+        }
+        values.set(path, value);
+      },
+    }));
+    await assert.rejects(api.applyEntityReplacement("preview", ["one", "two"]), (error) => {
+      if (conflict === "rejected") return error === failure;
+      return error.code === "replacement_rollback_failed" && error.cause === failure;
+    });
+    assert.deepEqual(writes, [first, second, first]);
+    assert.deepEqual(values.get(first), updates[0].before);
+    if (conflict === "edited") assert.deepEqual(values.get(second), { edited: true });
+  });
+}
+
+test("empty lists and mappings are distinct replacement targets", async () => {
+  const api = new AlertManagerApi(() => ({
+    async callWS() { return { native_updates: [{ ...updates[0], before: { list: [] } }] }; },
+    async callApi(method) { assert.equal(method, "GET"); return { list: {} }; },
+  }));
+  await assert.rejects(api.applyEntityReplacement("preview", ["one"]), { code: "replacement_preview_stale" });
+});

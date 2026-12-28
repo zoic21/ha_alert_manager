@@ -706,3 +706,31 @@ def test_cancelled_import_between_stores_finishes_complete_import(hass, entry):
         await manager.async_unload()
 
     asyncio.run(scenario())
+
+
+def test_cancelled_unload_waits_for_mutation_despite_failed_rename_flush(hass, entry):
+    from unittest.mock import AsyncMock
+
+    async def scenario():
+        manager, _ = await _active_rule_manager(hass, entry)
+        flushed = asyncio.Event()
+
+        async def fail():
+            flushed.set()
+            raise OSError("rename history unavailable")
+
+        manager.entity_rename_history.async_flush = fail
+        manager._async_save_state = AsyncMock(wraps=manager._async_save_state)
+        async with manager._config_mutation_lock:
+            unload = asyncio.create_task(manager.async_unload())
+            await flushed.wait()
+            unload.cancel()
+            await asyncio.sleep(0)
+            assert not unload.done()
+            manager._async_save_state.assert_not_awaited()
+        with pytest.raises(asyncio.CancelledError):
+            await unload
+        manager._async_save_state.assert_awaited_once()
+        assert not manager._unsubscribers
+
+    asyncio.run(scenario())

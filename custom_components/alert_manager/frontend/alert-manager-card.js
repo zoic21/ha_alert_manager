@@ -17,30 +17,35 @@ const TABS = [
     id: "overview",
     path: "/alert-manager/overview",
     translationKey: "tabs.overview",
+    shortTranslationKey: "tabs.short_overview",
     iconPath: "M19,5V7H15V5H19M9,5V11H5V5H9M19,13V19H15V13H19M9,17V19H5V17H9M21,3H13V9H21V3M11,3H3V13H11V3M21,11H13V21H21V11M11,15H3V21H11V15Z",
   },
   {
     id: "history",
     path: "/alert-manager/history",
     translationKey: "tabs.history",
+    shortTranslationKey: "tabs.short_history",
     iconPath: "M13.5,8H12V13L16.28,15.54L17,14.33L13.5,12.25V8M13,3C8.03,3 4,7.03 4,12H1L4.89,15.89L5,16L9,12H6C6,8.13 9.13,5 13,5C16.87,5 20,8.13 20,12C20,15.87 16.87,19 13,19C11.07,19 9.32,18.22 8.06,16.94L6.64,18.36C8.27,20 10.5,21 13,21C17.97,21 22,16.97 22,12C22,7.03 17.97,3 13,3Z",
   },
   {
     id: "coherence",
     path: "/alert-manager/coherence",
     translationKey: "tabs.coherence",
+    shortTranslationKey: "tabs.short_coherence",
     iconPath: "M9.8,17.7L4.1,12L5.5,10.6L9.8,14.9L18.5,6.2L19.9,7.6L9.8,17.7M12,2C6.5,2 2,6.5 2,12C2,17.5 6.5,22 12,22C17.5,22 22,17.5 22,12C22,6.5 17.5,2 12,2Z",
   },
   {
     id: "rules",
     path: "/alert-manager/rules",
     translationKey: "tabs.rules",
+    shortTranslationKey: "tabs.short_rules",
     iconPath: "M3,5H9V11H3V5M5,7V9H7V7H5M11,7H21V9H11V7M11,15H21V17H11V15M5,20L1.5,16.5L2.91,15.09L5,17.17L9.59,12.59L11,14L5,20Z",
   },
   {
     id: "settings",
     path: "/alert-manager/settings",
     translationKey: "tabs.settings",
+    shortTranslationKey: "tabs.short_settings",
     iconPath: "M8 13C6.14 13 4.59 14.28 4.14 16H2V18H4.14C4.59 19.72 6.14 21 8 21S11.41 19.72 11.86 18H22V16H11.86C11.41 14.28 9.86 13 8 13M8 19C6.9 19 6 18.1 6 17C6 15.9 6.9 15 8 15S10 15.9 10 17C10 18.1 9.1 19 8 19M19.86 6C19.41 4.28 17.86 3 16 3S12.59 4.28 12.14 6H2V8H12.14C12.59 9.72 14.14 11 16 11S19.41 9.72 19.86 8H22V6H19.86M16 9C14.9 9 14 8.1 14 7C14 5.9 14.9 5 16 5S18 5.9 18 7C18 8.1 17.1 9 16 9Z",
   },
 ];
@@ -556,7 +561,7 @@ class AlertManagerApi {
         if (!sameReplacementConfiguration(current, update.before)) {
           throw Object.assign(new Error("replacement_preview_stale"), { code: "replacement_preview_stale" });
         }
-        written.push({ path, before: update.before });
+        written.push({ path, before: update.before, after: update.after });
         await this._getHass().callApi("POST", path, update.after);
       }
       applying = true;
@@ -571,6 +576,11 @@ class AlertManagerApi {
       const rollbackErrors = [];
       for (const update of written.reverse()) {
         try {
+          const current = await this._getHass().callApi("GET", update.path);
+          if (sameReplacementConfiguration(current, update.before)) continue;
+          if (!sameReplacementConfiguration(current, update.after)) {
+            throw new Error("replacement_preview_stale");
+          }
           await this._getHass().callApi("POST", update.path, update.before);
         } catch (rollbackError) {
           rollbackErrors.push({ path: update.path, error: rollbackError });
@@ -597,6 +607,7 @@ class AlertManagerApi {
 function sameReplacementConfiguration(left, right) {
   if (left === right) return true;
   if (!left || !right || typeof left !== "object" || typeof right !== "object") return false;
+  if (Array.isArray(left) !== Array.isArray(right)) return false;
   const keys = Object.keys(left);
   return keys.length === Object.keys(right).length
     && keys.every((key) => Object.hasOwn(right, key) && sameReplacementConfiguration(left[key], right[key]));

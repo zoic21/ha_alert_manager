@@ -1060,3 +1060,20 @@ def test_label_configuration_payload_after_update_and_import(hass, entry):
     assert manager.config["rules"][0]["id"] == created["id"]
     assert "level" not in manager.config["rules"][0]
     assert "level:" not in asyncio.run(manager.async_export_config_yaml())
+
+
+def test_explicit_null_automatic_rejected_before_config_merge(hass, entry):
+    manager = AlertManager(hass, entry)
+    asyncio.run(manager.async_setup())
+    hass.data[DATA_MANAGER] = manager
+    before = manager.get_config()
+    changes = {"automatic": None, "pending_display_delay": 123}
+    with pytest.raises(ValueError, match="automatic must be an object"):
+        asyncio.run(manager.async_update_config(changes))
+    connection = Connection(admin=True)
+    asyncio.run(
+        websocket_config_update(hass, connection, {"id": 13, "config": changes})
+    )
+    assert connection.errors == [(13, "invalid_format", "automatic must be an object")]
+    assert not connection.results
+    assert manager.get_config() == before

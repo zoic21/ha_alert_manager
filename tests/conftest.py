@@ -240,6 +240,11 @@ class TemplateError(Exception):
     pass
 
 
+class ConfigEntryNotReady(HomeAssistantError):
+    pass
+
+
+exceptions.ConfigEntryNotReady = ConfigEntryNotReady
 exceptions.ServiceValidationError = ServiceValidationError
 exceptions.HomeAssistantError = HomeAssistantError
 exceptions.TemplateError = TemplateError

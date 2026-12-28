@@ -57,7 +57,14 @@ function restoreDrawerFocus(panel, opener) {
     (candidate.id && candidate.id === button.id)
     || (button.dataset?.action && Object.entries(button.dataset)
       .every(([key, value]) => candidate.dataset[key] === value)));
-  replacement?.focus();
+  if (!replacement) return;
+  // A freshly rendered HA button forwards focus to its inner control after Lit updates.
+  void Promise.resolve(replacement.updateComplete).then(() => {
+    if (!replacement.isConnected || panel._activeTab !== opener.tab
+      || panel._drawerFocus || panel._dismissConfirmation
+      || panel.shadowRoot.querySelector("ha-card.side-drawer, ha-dialog[open]")) return;
+    replacement.focus();
+  });
 }
 
 export function syncSideDrawer() {

@@ -36,6 +36,13 @@ export const settingsStyles = `
     max-width: 1120px;
     margin-inline: auto;
   }
+  .settings-page {
+    --settings-save-clearance: calc(88px + var(--safe-area-inset-bottom, 0px));
+    padding-bottom: var(--settings-save-clearance);
+  }
+  .settings-form :is(ha-input, ha-select, ha-selector, ha-switch, ha-button) {
+    scroll-margin-bottom: var(--settings-save-clearance);
+  }
   .settings-card {
     display: grid;
     gap: 18px;
@@ -132,6 +139,17 @@ export const settingsStyles = `
   .configuration-section-heading ha-button {
     flex: none;
   }
+  [data-ignored-reference-list]:empty,
+  #ignored-reference-error:empty {
+    display: none;
+  }
+  #ignored-reference-error {
+    color: var(--error-color);
+  }
+  .ignored-reference-chips ha-input-chip {
+    min-width: 0;
+    max-width: 100%;
+  }
   .ignored-reference-chips {
     display: flex;
     flex-wrap: wrap;
@@ -151,7 +169,9 @@ export const settingsStyles = `
   }
   .ignored-reference-add ha-button {
     flex: none;
-    margin-top: 8px;
+  }
+  .ignored-reference-add ha-button::part(base) {
+    min-height: 56px;
   }
   .history-settings {
     display: grid;
@@ -464,6 +484,12 @@ export const settingsStyles = `
     color: var(--secondary-text-color);
     margin: 20px 0 4px;
   }
+  .history-statistics-ranking section,
+  .history-statistics-ranking li,
+  .history-statistics-ranking ol {
+    min-width: 0;
+    max-width: 100%;
+  }
   .history-statistics-ranking ol {
     list-style: none;
     padding: 0;
@@ -471,9 +497,14 @@ export const settingsStyles = `
   }
   .history-statistics-ranking ha-button {
     display: block;
+    min-width: 0;
+    max-width: 100%;
     width: 100%;
   }
   .history-statistics-ranking ha-button::part(base) {
+    box-sizing: border-box;
+    min-width: 0;
+    max-width: 100%;
     width: 100%;
     padding-inline: 0;
   }
@@ -518,6 +549,7 @@ export const settingsStyles = `
     display: grid;
     grid-row: span 3;
     grid-template-rows: subgrid;
+    grid-template-columns: minmax(0, 1fr);
     row-gap: 0;
     width: 100%;
     min-width: 0;
@@ -565,7 +597,7 @@ export const settingsStyles = `
     min-width: 0;
   }
   .entity-replacement-content p { margin: 0; }
-  .entity-replacement-fields { display: grid; gap: 16px; }
+  .entity-replacement-fields { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
   .entity-replacement-list { display: grid; gap: 4px; }
   .entity-replacement-row {
     display: flex;

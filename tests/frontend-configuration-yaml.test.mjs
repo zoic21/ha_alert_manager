@@ -231,18 +231,23 @@ for (const kind of ["settings", "automatic", "notification"]) {
       p._api.call = async (request) => {
         calls.push(request);
         assert.equal(request.type, "alert_manager/config/update");
-        return { ...p._config, ...request.config };
+        assert.deepEqual(request.config.automatic, { flapping: { enabled: true } });
+        return { ...p._config, ...request.config, automatic: {
+          flapping: { ...p._config.automatic.flapping, ...request.config.automatic.flapping },
+        } };
       };
       p._saveSettings = saveSettings.bind(p);
       assert.equal(await saveConfiguration.call(p), true);
       assert.equal(calls.length, 1);
-      assert.deepEqual(calls[0].config.automatic.flapping, { enabled: true, label_ids: [], entity_overrides: {} });
+      assert.deepEqual(calls[0].config.automatic.flapping, { enabled: true });
+      assert.deepEqual(p._config.automatic.flapping, { enabled: true, label_ids: [], entity_overrides: {} });
       assert.equal(calls[0].config.pending_display_delay, 15);
       assert.equal(calls[0].config.notification_profiles, undefined);
       assert.equal(p._configurationDrawer, drawer);
       assert.deepEqual(p._pageNotice, { kind: "success", text: "success.settings_saved" });
       assert.deepEqual(drawer.notice, { kind: "info", text: "Drawer feedback" });
       p._automaticDirty = true;
+      controls["#auto-flapping-enabled"].checked = false;
       p._api.call = async () => { throw new Error("Save failed"); };
       assert.equal(await saveConfiguration.call(p), false);
       assert.deepEqual(p._pageNotice, { kind: "error", text: "Save failed" });

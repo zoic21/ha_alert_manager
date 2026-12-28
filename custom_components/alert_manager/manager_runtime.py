@@ -1785,33 +1785,18 @@ class _RuntimeMixin:
             became_active = self._advance_record(record, now)
             if emit_events:
                 self._count_pending_transition(record, previous_status)
-            if became_active:
-                persisted_changed = True
-                immediate_changed = True
-                self._cancel_timer(alert_id)
-                if emit_events:
-                    self._fire_started(record)
-            elif alert_id not in self._timers and (
-                record.status is AlertStatus.PENDING
-                or record.acknowledged_until is not None
-            ):
-                self._schedule_timer(record)
+            self._finalize_record_timer(record, became_active, emit_events)
+            persisted_changed |= became_active
+            immediate_changed |= became_active
 
         for alert_id in preserved_ids - candidates.keys():
             record = self.records.get(alert_id)
             if record is None:
                 continue
-            if self._advance_record(record, now):
-                persisted_changed = True
-                immediate_changed = True
-                self._cancel_timer(alert_id)
-                if emit_events:
-                    self._fire_started(record)
-            elif alert_id not in self._timers and (
-                record.status is AlertStatus.PENDING
-                or record.acknowledged_until is not None
-            ):
-                self._schedule_timer(record)
+            became_active = self._advance_record(record, now)
+            self._finalize_record_timer(record, became_active, emit_events)
+            persisted_changed |= became_active
+            immediate_changed |= became_active
 
         removed = self._remove_missing_candidates(
             existing_ids - candidates.keys() - preserved_ids,
@@ -1831,6 +1816,21 @@ class _RuntimeMixin:
         ):
             self._publish_if_changed()
         return persisted_changed
+
+    def _finalize_record_timer(
+        self, record: AlertRecord, became_active: bool, emit_events: bool
+    ) -> None:
+        """Schedule the next deadline or announce an activation after advancement."""
+        alert_id = record.details.id
+        if became_active:
+            self._cancel_timer(alert_id)
+            if emit_events:
+                self._fire_started(record)
+        elif alert_id not in self._timers and (
+            record.status is AlertStatus.PENDING
+            or record.acknowledged_until is not None
+        ):
+            self._schedule_timer(record)
 
     def _update_existing_record(
         self, record: AlertRecord, details: AlertDetails, delay: int, now: datetime
