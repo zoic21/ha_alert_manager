@@ -178,6 +178,17 @@ export const ruleEditorStyles = `
     flex: 1;
     flex-direction: column;
   }
+  .yaml-help {
+    flex: none;
+    min-width: 0;
+    margin-bottom: 8px;
+    overflow-wrap: anywhere;
+  }
+  .yaml-help small {
+    display: block;
+    padding: 0 12px 12px;
+    line-height: 1.5;
+  }
   .yaml-rule-section ha-code-editor {
     display: block;
     flex: 1;

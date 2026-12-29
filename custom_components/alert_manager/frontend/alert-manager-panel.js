@@ -959,6 +959,7 @@ function ruleInstabilitySummary(rule, pack, hass, t) {
 const PANEL_TRANSLATION_LOADING_KEY = "component.alert_manager.config_panel.loading";
 
 const VALIDATION_ERROR_KEYS = new Map([
+  ["Notification profile changed", "notification_profile_changed"],
   ["Invalid history settings", "invalid_history_settings"],
   ["History requires complete periods", "history_requires_complete_periods"],
   ["Invalid history metric", "invalid_history_metric"],
@@ -4174,9 +4175,15 @@ function renderConfigurationYamlMenu(drawer, t) {
   return `<ha-dropdown slot="actionItems" data-configuration-yaml-menu size="m" placement="bottom-end"><ha-icon-button slot="trigger" aria-label="${esc(t("rules.aria_menu"))}" title="${esc(t("rules.aria_menu"))}"><ha-svg-icon path="${MDI_DOTS_VERTICAL}"></ha-svg-icon></ha-icon-button><ha-dropdown-item value="switch-editor"><ha-icon slot="icon" icon="mdi:playlist-edit"></ha-icon>${esc(t(drawer.mode === "yaml" ? "rules.edit_visually" : "rules.edit_yaml"))}</ha-dropdown-item></ha-dropdown>`;
 }
 
+function renderYamlHelp(t, message) {
+  return `<ha-expansion-panel class="yaml-help" left-chevron header="${esc(t("rules.yaml_help_title"))}">
+    <small>${esc(t(message))}</small>
+  </ha-expansion-panel>`;
+}
+
 function renderConfigurationYamlContent(drawer, visualContent, t) {
   if (drawer.mode !== "yaml") return visualContent;
-  return `<section class="yaml-rule-section"><small>${esc(t("settings.yaml_help"))}</small><ha-code-editor id="configuration-yaml-editor" mode="yaml" aria-label="${esc(t("rules.edit_yaml"))}"></ha-code-editor></section>`;
+  return `<section class="yaml-rule-section">${renderYamlHelp(t, "settings.yaml_help")}<ha-code-editor id="configuration-yaml-editor" mode="yaml" aria-label="${esc(t("rules.edit_yaml"))}"></ha-code-editor></section>`;
 }
 
 // Keep the same mapping representation as configuration export/import. Only the
@@ -4441,7 +4448,7 @@ function renderNotificationProfileDrawer({
   if (!draft) return "";
   const policy = draft.default_policy;
   const content = mode === "yaml"
-    ? `<section class="yaml-rule-section"><small>${esc(t("notifications.yaml_help"))}</small><ha-code-editor id="notification-yaml-editor" mode="yaml" aria-label="${esc(t("notifications.yaml_title"))}"></ha-code-editor></section>`
+    ? `<section class="yaml-rule-section">${renderYamlHelp(t, "notifications.yaml_help")}<ha-code-editor id="notification-yaml-editor" mode="yaml" aria-label="${esc(t("notifications.yaml_title"))}"></ha-code-editor></section>`
     : `<div class="fields configuration-drawer-fields notification-profile-fields">
     <div class="field full"><span class="field-label">${esc(t("notifications.name"))}</span><ha-input id="notification-profile-name" type="text" value="${esc(draft.name)}" required aria-label="${esc(t("notifications.name"))}"></ha-input></div>
     <div class="field full"><span class="field-label">${esc(t("notifications.targets"))}</span><ha-selector id="notification-targets"></ha-selector><small>${esc(t("notifications.targets_help"))}</small></div>
@@ -4701,7 +4708,57 @@ function invalidReminder(value) {
   );
 }
 
-async function saveNotificationProfiles(panel, candidateProfiles, savedDraft = false) {
+async function sendNotificationTest(panel, profileId) {
+  const saved = panel._settingsDraft?.notification_profiles?.find((profile) => profile.id === profileId);
+  if (panel._busy || !saved?.enabled) return;
+  const result = await panel._call({
+    type: "alert_manager/notifications/test",
+    profile_id: profileId,
+    expected_targets: saved.targets,
+  }, "");
+  if (!result) return;
+  const failed = (result.failed_targets ?? []).map(
+    (item) => item.entity_id,
+  ).join(", ");
+  const delivered = result.delivered_targets?.length ?? 0;
+  if (delivered && failed) {
+    panel._notice = {
+      kind: "warning",
+      text: panel._t("notifications.test_partial", {
+        count: delivered, total: delivered + result.failed_targets.length, targets: failed,
+      }),
+    };
+  } else {
+    panel._notice = result.success
+      ? { kind: "success", text: panel._t("notifications.test_success") }
+      : { kind: "error", text: panel._t("notifications.test_failed", { targets: failed }) };
+  }
+  panel._refreshUiState();
+}
+
+function offerNotificationTest(panel, profile) {
+  // Closing a drawer restores focus deep in the list. A native toast stays visible.
+  let sent = false;
+  const test = async () => {
+    if (sent || panel._busy || panel._readOnly || !panel.isConnected || !profile.enabled
+      || !panel._settingsDraft?.notification_profiles?.includes(profile)) return;
+    sent = true;
+    await sendNotificationTest(panel, profile.id);
+    if (panel._notice?.text) panel.dispatchEvent(new CustomEvent("hass-notification", {
+      bubbles: true, composed: true, detail: { message: panel._notice.text },
+    }));
+  };
+  panel.dispatchEvent(new CustomEvent("hass-notification", {
+    bubbles: true, composed: true,
+    detail: {
+      message: panel._t("notifications.saved", { name: profile.name }),
+      duration: 10000,
+      action: { text: panel._t("notifications.send_test"), action: test },
+    },
+  }));
+}
+
+async function saveNotificationProfiles(panel, candidateProfiles, savedId = null) {
   const profiles = candidateProfiles.map(cloneNotificationProfile);
   panel._busy = true;
   panel._notice = null;
@@ -4715,11 +4772,9 @@ async function saveNotificationProfiles(panel, candidateProfiles, savedDraft = f
     panel._settingsDraft.notification_profiles = (
       panel._config.notification_profiles ?? []
     ).map(cloneNotificationProfile);
-    if (savedDraft) {
-      panel._notificationProfileDraft = null;
-      panel._notificationProfileId = null;
-      panel._notificationProfileOriginal = null;
-    }
+    panel._notificationProfileDraft = null;
+    panel._notificationProfileId = null;
+    panel._notificationProfileOriginal = null;
     panel._configurationDrawer = null;
     panel._notice = { kind: "success", text: panel._t("success.settings_saved") };
     saved = true;
@@ -4728,8 +4783,11 @@ async function saveNotificationProfiles(panel, candidateProfiles, savedDraft = f
     panel._notificationProfileValidationError = panel._errorText(error);
   } finally {
     panel._busy = false;
-    if (saved) panel._render();
-    else panel._refreshSettingsConfigurationDrawer();
+    if (saved) {
+      panel._render();
+      const profile = panel._settingsDraft.notification_profiles.find((item) => item.id === savedId);
+      if (profile?.enabled) offerNotificationTest(panel, profile);
+    } else panel._refreshSettingsConfigurationDrawer();
   }
 }
 
@@ -4765,12 +4823,7 @@ async function handleNotificationProfileMenuSelection(panel, event) {
   if (panel._busy) return;
   const action = event.detail?.item?.value;
   if (action === "switch-editor") return switchNotificationEditor(panel);
-  if (action === "test-notification-profile") {
-    const saved = panel._settingsDraft.notification_profiles.find(
-      (profile) => profile.id === panel._notificationProfileId,
-    );
-    if (!saved?.enabled) return;
-  } else if (!["duplicate-notification-profile", "delete-notification-profile"].includes(action)) return;
+  if (!["test-notification-profile", "duplicate-notification-profile", "delete-notification-profile"].includes(action)) return;
   return handleNotificationProfileAction.call(panel, action, {
     dataset: { profileId: panel._notificationProfileId },
   });
@@ -4846,7 +4899,7 @@ async function handleNotificationProfileAction(action, button) {
     const index = profiles.findIndex((item) => item.id === this._notificationProfileId);
     if (index < 0) profiles.push(profile);
     else profiles[index] = profile;
-    await saveNotificationProfiles(this, profiles, true);
+    await saveNotificationProfiles(this, profiles, profile.id);
     return true;
   }
   if (action === "delete-notification-profile") {
@@ -4864,33 +4917,11 @@ async function handleNotificationProfileAction(action, button) {
       this._settingsDraft.notification_profiles.filter(
         (item) => item.id !== profile.id,
       ),
-      true,
     );
     return true;
   }
   if (action === "test-notification-profile") {
-    const result = await this._call({
-      type: "alert_manager/notifications/test",
-      profile_id: button.dataset.profileId,
-    }, "");
-    if (!result) return true;
-    const failed = (result.failed_targets ?? []).map(
-      (item) => item.entity_id,
-    ).join(", ");
-    const delivered = result.delivered_targets?.length ?? 0;
-    if (delivered && failed) {
-      this._notice = {
-        kind: "warning",
-        text: this._t("notifications.test_partial", {
-          count: delivered, total: delivered + result.failed_targets.length, targets: failed,
-        }),
-      };
-    } else {
-      this._notice = result.success
-        ? { kind: "success", text: this._t("notifications.test_success") }
-        : { kind: "error", text: this._t("notifications.test_failed", { targets: failed }) };
-    }
-    this._refreshUiState();
+    await sendNotificationTest(this, button.dataset.profileId);
     return true;
   }
   if (action === "add-notification-exception") {
@@ -6515,7 +6546,7 @@ function renderRuleConditionSection(context) {
 
 function renderRuleYamlEditor({ yamlError, t }) {
     return `<section class="rule-editor-section yaml-rule-section">
-      <div class="rule-section-heading"><div><h3>${esc(t("rules.yaml_title"))}</h3><small>${esc(t("rules.yaml_help"))}</small></div></div>
+      ${renderYamlHelp(t, "rules.yaml_help")}
       <ha-code-editor id="rule-yaml-editor" mode="yaml" aria-label="${esc(t("rules.yaml_title"))}"></ha-code-editor>
       ${yamlError ? `<div class="yaml-error" role="alert">${esc(yamlError)}</div>` : ""}
     </section>`;
@@ -12381,6 +12412,17 @@ const ruleEditorStyles = `
     display: flex;
     flex: 1;
     flex-direction: column;
+  }
+  .yaml-help {
+    flex: none;
+    min-width: 0;
+    margin-bottom: 8px;
+    overflow-wrap: anywhere;
+  }
+  .yaml-help small {
+    display: block;
+    padding: 0 12px 12px;
+    line-height: 1.5;
   }
   .yaml-rule-section ha-code-editor {
     display: block;

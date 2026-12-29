@@ -177,9 +177,13 @@ class _ApiMixin:
             )
         return {**self.public_snapshot(), "entity_ids": entity_ids}
 
-    async def async_test_notification_profile(self, profile_id: str) -> dict[str, Any]:
+    async def async_test_notification_profile(
+        self, profile_id: str, *, expected_targets: list[str] | None = None
+    ) -> dict[str, Any]:
         """Send a test without creating or changing any alert state."""
-        return await self.notifications.async_test_profile(profile_id)
+        return await self.notifications.async_test_profile(
+            profile_id, expected_targets=expected_targets
+        )
 
     async def _async_refresh_notification_runtime(
         self, *, reset_reminders: bool = False

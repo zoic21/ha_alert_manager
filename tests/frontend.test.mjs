@@ -1550,6 +1550,14 @@ test("rule create errors remain visible without clearing the draft", async () =>
   assert.deepEqual(panel._editingRule.value, ["0"]);
 });
 
+test("stale test actions explain how to verify notification recipients", () => {
+  const panel = tablePanel();
+  assert.equal(
+    panel._errorText({ code: "invalid_format", message: "Notification profile changed" }),
+    "Test annulé. Rechargez le profil et vérifiez ses destinataires.",
+  );
+});
+
 test("backend rule validation errors are localized without leaking English", () => {
   const Panel = customElements.get("alert-manager-panel");
   const panel = new Panel();
@@ -3733,6 +3741,55 @@ test("settings action serializes exclusions and entity delays", async () => {
   assert.deepEqual(panel._historyConfig, { retention_limit: 250, enabled: true });
 });
 
+for (const mode of ["visual", "yaml"]) {
+  test(`saving a ${mode} profile offers an explicit test of the saved identity`, async () => {
+    const panel = tablePanel();
+    panel._activeTab = "settings";
+    panel._ensureSettingsDraft();
+    panel._render = () => {};
+    panel._configurationDrawer = { kind: "notification" };
+    const draft = {
+      id: "phone", name: "Phone", enabled: true, targets: ["notify.phone"],
+      label_ids: [], exceptions: [],
+      default_policy: { notify_on_start: true, notify_on_resolved: true, reminder_interval: null },
+    };
+    panel._notificationProfileDraft = draft;
+    panel._notificationEditorMode = mode;
+    const calls = [];
+    panel._hass.callWS = async (message) => {
+      calls.push(message);
+      if (message.type === "alert_manager/notifications/yaml/validate") return draft;
+      if (message.type === "alert_manager/notifications/test") return { success: true };
+      return { ...panel._config, notification_profiles: [{ ...draft, name: "Phone <saved>" }] };
+    };
+    await panel._handleClick(actionEvent("save-notification-profile"));
+    assert.deepEqual(calls.map((message) => message.type), [
+      ...(mode === "yaml" ? ["alert_manager/notifications/yaml/validate"] : []),
+      "alert_manager/config/update",
+    ]);
+    assert.equal(panel._configurationDrawer, null);
+    assert.equal(panel.dispatchedEvent.type, "hass-notification");
+    const { message, action } = panel.dispatchedEvent.detail;
+    assert.match(message, /Phone <saved>/);
+    assert.equal(action.text, panel._t("notifications.send_test"));
+    const saved = panel._settingsDraft.notification_profiles;
+    panel._settingsDraft.notification_profiles = [{ ...saved[0], targets: ["notify.someone_else"] }];
+    await action.action();
+    panel._settingsDraft.notification_profiles = saved;
+    panel._hass.user.is_admin = false;
+    await action.action();
+    panel._hass.user.is_admin = true;
+    assert.equal(calls.at(-1).type, "alert_manager/config/update");
+    await Promise.all([action.action(), action.action()]);
+    assert.deepEqual(calls.filter((message) => message.type.endsWith("/test")), [
+      { type: "alert_manager/notifications/test", profile_id: "phone", expected_targets: ["notify.phone"] },
+    ]);
+    assert.equal(panel._notice.text, panel._t("notifications.test_success"));
+    assert.equal(panel.dispatchedEvent.detail.message, panel._notice.text);
+    assert.equal(panel.dispatchedEvent.detail.action, undefined);
+  });
+}
+
 test("deleting a notification profile saves only profiles", async () => {
   const Panel = customElements.get("alert-manager-panel");
   const panel = new Panel();
@@ -3776,6 +3833,7 @@ test("deleting a notification profile saves only profiles", async () => {
   }]);
   assert.equal(panel._settingsDraft.global_delay, "321");
   assert.deepEqual(panel._settingsDraft.notification_profiles, [otherProfile]);
+  assert.equal(panel.dispatchedEvent?.detail.action, undefined);
 });
 
 test("native Home Assistant selectors are configured for multiple values", () => {
@@ -5588,11 +5646,11 @@ for (const outcome of ["success", "partial-failure", "request-failure"]) {
       return { success: outcome === "success", failed_targets: [{ entity_id: "notify.phone" }] };
     };
     panel._notificationProfileId = "profile-1";
-    panel._settingsDraft = { notification_profiles: [{ id: "profile-1", enabled: true }] };
+    panel._settingsDraft = { notification_profiles: [{ id: "profile-1", enabled: true, targets: ["notify.phone"] }] };
     await handleNotificationProfileMenuSelection(panel, {
       detail: { item: { value: "test-notification-profile" } },
     });
-    assert.deepEqual(calls, [{ type: "alert_manager/notifications/test", profile_id: "profile-1" }]);
+    assert.deepEqual(calls, [{ type: "alert_manager/notifications/test", profile_id: "profile-1", expected_targets: ["notify.phone"] }]);
     const notice = panel._notice;
     assert.equal(notice.kind, outcome === "success" ? "success" : "error");
     assert.match(container.innerHTML, new RegExp(`alert-type="${notice.kind}"`));

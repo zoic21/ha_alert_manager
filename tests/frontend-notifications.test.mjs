@@ -297,6 +297,7 @@ test("a valid notification profile is serialized once and closes the drawer", as
     _t: t,
     _refreshUiState: () => {},
     _render: () => { renders += 1; },
+    dispatchEvent: (event) => assert.equal(event.type, "hass-notification"),
     _api: {
       call: async (request) => {
         requests.push(request);
@@ -513,6 +514,7 @@ test("moving exceptions preserves edited values and saves their new priority ord
     _t: t,
     _refreshUiState() {},
     _render() {},
+    dispatchEvent: (event) => assert.equal(event.detail.action.text, "notifications.send_test"),
     _api: { call: async ({ config }) => { saved = config; return config; } },
   };
   moveNotificationException(panel, 0, 2);
@@ -760,6 +762,7 @@ for (const mode of ["visual", "yaml"]) {
     copy.exceptions[0].selector_ids.push("extra");
     assert.deepEqual(cloneNotificationProfile(source), expected);
     panel._render = () => {};
+    panel.dispatchEvent = () => assert.fail("A disabled copy must not offer a test");
     await handleNotificationProfileAction.call(panel, "save-notification-profile", {});
     assert.equal(panel._settingsDraft.notification_profiles.length, 2);
     assert.deepEqual(panel._settingsDraft.notification_profiles[0], saved[0]);
@@ -809,7 +812,7 @@ test("menu testing uses the saved identity and is blocked for new, disabled or b
   let calls = 0;
   panel._call = async (message) => {
     calls++;
-    assert.deepEqual(message, { type: "alert_manager/notifications/test", profile_id: profile.id });
+    assert.deepEqual(message, { type: "alert_manager/notifications/test", profile_id: profile.id, expected_targets: profile.targets });
     return { success: true, failed_targets: [] };
   };
   panel._notificationProfileDraft = { ...profile, targets: ["notify.unsaved"] };

@@ -5,6 +5,47 @@ Development, beta and release-candidate entries summarize user-facing changes. I
 implementation details, cosmetic adjustments, temporary experiments and changes reverted
 before a stable release are intentionally omitted.
 
+## 2.19.0-dev.6 — December 29, 2026
+
+### English
+
+Development prerelease.
+
+- **Test an active notification profile after saving it.** The test sends a real
+  notification only when you choose to run it.
+- **Make room for YAML on a phone.** Expand the help beside the editor
+  when you need the technical details.
+- **More reliable recovery.** An unsuccessful edit preserves deferred
+  template updates. A cancelled sequence stays stopped during shutdown.
+  Recorder checks discard results from a rule that has changed.
+- **Protect history and concurrent edits.** Failed writes preserve pending
+  history entries and changes made during an entity replacement.
+
+If you are upgrading from 2.18, review the consecutive intervals in your
+period rules. Save a copy of any custom sensitivity settings before updating.
+Since 2.19.0-dev.2, loading a rule replaces custom sensitivity with Normal.
+
+### Français
+
+Préversion de développement.
+
+- **Testez un profil de notification actif dès son enregistrement.** Le test
+  envoie une vraie notification uniquement lorsque vous le demandez.
+- **Gagnez de la place dans l’éditeur YAML sur téléphone.** Dépliez l’aide
+  près du champ pour retrouver les détails techniques.
+- **Reprise après erreur.** Si un enregistrement échoue, les mises à jour
+  différées des modèles restent programmées. Les séquences annulées restent
+  arrêtées pendant la fermeture. Une règle modifiée pendant la lecture de
+  l’historique ignore désormais les résultats devenus obsolètes.
+- **Protection des données.** En cas d’échec d’écriture, les événements
+  en attente d’archivage et les modifications effectuées en parallèle d’un
+  remplacement d’entité sont préservés.
+
+Si vous venez de la version 2.18, vérifiez les tranches consécutives de vos
+règles « Sur une période ». Conservez une copie de vos réglages de sensibilité
+personnalisée avant la mise à jour. Depuis la 2.19.0-dev.2, le chargement
+d’une règle remplace cette sensibilité par « Normale ».
+
 ## 2.19.0-dev.5 — December 28, 2026
 
 ### English

@@ -3,6 +3,7 @@ import { esc } from "./escaping.js";
 const PANEL_TRANSLATION_LOADING_KEY = "component.alert_manager.config_panel.loading";
 
 const VALIDATION_ERROR_KEYS = new Map([
+  ["Notification profile changed", "notification_profile_changed"],
   ["Invalid history settings", "invalid_history_settings"],
   ["History requires complete periods", "history_requires_complete_periods"],
   ["Invalid history metric", "invalid_history_metric"],

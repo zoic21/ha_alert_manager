@@ -8,6 +8,7 @@ import { integrationEntityId } from "../utils/integration-entities.js";
 import { esc } from "../utils/escaping.js";
 import { comparisonFreeRule, durationText, isAnalysisSource, newRuleDefaults, normalizeRuleTarget, ruleToYaml, supportsEvaluationInterval } from "../utils/formatting.js";
 import { hydrateConfigurationSorting, renderSideDrawer, renderConfigurationRemove, renderDrawerResizeHandle, replaceBottomSheetContent } from "./configuration-drawer.js";
+import { renderYamlHelp } from "./configuration-yaml.js";
 import { confirmDiscard } from "./confirmation-dialog.js";
 
 function consumeRuleEditorNotice(panel, fallback) {
@@ -716,7 +717,7 @@ export function renderRuleConditionSection(context) {
 
 export function renderRuleYamlEditor({ yamlError, t }) {
     return `<section class="rule-editor-section yaml-rule-section">
-      <div class="rule-section-heading"><div><h3>${esc(t("rules.yaml_title"))}</h3><small>${esc(t("rules.yaml_help"))}</small></div></div>
+      ${renderYamlHelp(t, "rules.yaml_help")}
       <ha-code-editor id="rule-yaml-editor" mode="yaml" aria-label="${esc(t("rules.yaml_title"))}"></ha-code-editor>
       ${yamlError ? `<div class="yaml-error" role="alert">${esc(yamlError)}</div>` : ""}
     </section>`;

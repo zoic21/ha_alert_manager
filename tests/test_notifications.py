@@ -439,6 +439,24 @@ def test_test_notification_attempts_all_targets_without_creating_runtime_state(
     assert attempted[0][2] == "This confirms that the notification profile works."
 
 
+@pytest.mark.parametrize("change", ["targets", "disabled", "removed"])
+def test_stale_notification_test_never_contacts_another_recipient(hass, change) -> None:
+    """The test action can outlive a change made from another panel."""
+    profile = _profile()
+    expected = list(profile["targets"])
+    profiles = [profile]
+    if change == "targets":
+        profile["targets"] = ["notify.replacement"]
+    elif change == "disabled":
+        profile["enabled"] = False
+    else:
+        profiles.clear()
+    manager = NotificationManager(hass, lambda: profiles)
+    with pytest.raises(ValueError, match="Notification profile changed"):
+        asyncio.run(manager.async_test_profile("loic", expected_targets=expected))
+    assert not hass.services.calls
+
+
 def test_profile_test_does_not_increment_recent_usage(hass, entry) -> None:
     """Successful test deliveries stay outside production profile statistics."""
 

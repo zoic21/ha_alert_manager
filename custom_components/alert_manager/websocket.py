@@ -11,7 +11,7 @@ from homeassistant.components.websocket_api import ActiveConnection
 from homeassistant.core import HomeAssistant
 
 from .coherence import async_run_coherence_scan
-from .const import DATA_COHERENCE_RESULT, DATA_MANAGER
+from .const import DATA_COHERENCE_RESULT, DATA_MANAGER, MAX_NOTIFICATION_TARGETS
 from .entity_export import EntityExportAttributeError, async_export_entities
 from .manager import AlertManager
 
@@ -490,6 +490,10 @@ async def websocket_rule_test(
     {
         vol.Required("type"): "alert_manager/notifications/test",
         vol.Required("profile_id"): vol.All(str, vol.Length(min=1, max=64)),
+        vol.Optional("expected_targets"): vol.All(
+            [vol.All(str, vol.Length(min=1, max=255))],
+            vol.Length(min=1, max=MAX_NOTIFICATION_TARGETS),
+        ),
     }
 )
 async def websocket_notification_test(
@@ -499,7 +503,9 @@ async def websocket_notification_test(
     if (manager := _manager(hass, connection, msg["id"])) is None:
         return
     try:
-        result = await manager.async_test_notification_profile(msg["profile_id"])
+        result = await manager.async_test_notification_profile(
+            msg["profile_id"], expected_targets=msg.get("expected_targets")
+        )
     except ValueError as err:
         connection.send_error(msg["id"], ERR_VALIDATION, str(err))
         return

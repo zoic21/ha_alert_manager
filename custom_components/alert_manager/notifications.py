@@ -101,14 +101,24 @@ class NotificationManager:
             f"component.{DOMAIN}.config_panel.notifications.{key}", fallback
         )
 
-    async def async_test_profile(self, profile_id: str) -> dict[str, Any]:
+    async def async_test_profile(
+        self, profile_id: str, *, expected_targets: list[str] | None = None
+    ) -> dict[str, Any]:
         """Send a stateless test through the production delivery path."""
         profile = next(
             (item for item in self._profiles() if item.get("id") == profile_id),
             None,
         )
-        if profile is None:
+        if profile is None and expected_targets is None:
             raise ValueError(f"Unknown notification profile id: {profile_id}")
+        # A concurrent edit can change the recipients while the test is offered.
+        # Only send to configured targets, never to targets provided by a client.
+        if (
+            profile is None
+            or not profile.get("enabled", True)
+            or (expected_targets is not None and expected_targets != profile["targets"])
+        ):
+            raise ValueError("Notification profile changed")
         return await self.async_send(
             targets=profile["targets"],
             title=self.text("test_title", _TEST_TITLE),

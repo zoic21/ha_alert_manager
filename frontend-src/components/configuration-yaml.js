@@ -18,9 +18,15 @@ export function renderConfigurationYamlMenu(drawer, t) {
   return `<ha-dropdown slot="actionItems" data-configuration-yaml-menu size="m" placement="bottom-end"><ha-icon-button slot="trigger" aria-label="${esc(t("rules.aria_menu"))}" title="${esc(t("rules.aria_menu"))}"><ha-svg-icon path="${MDI_DOTS_VERTICAL}"></ha-svg-icon></ha-icon-button><ha-dropdown-item value="switch-editor"><ha-icon slot="icon" icon="mdi:playlist-edit"></ha-icon>${esc(t(drawer.mode === "yaml" ? "rules.edit_visually" : "rules.edit_yaml"))}</ha-dropdown-item></ha-dropdown>`;
 }
 
+export function renderYamlHelp(t, message) {
+  return `<ha-expansion-panel class="yaml-help" left-chevron header="${esc(t("rules.yaml_help_title"))}">
+    <small>${esc(t(message))}</small>
+  </ha-expansion-panel>`;
+}
+
 export function renderConfigurationYamlContent(drawer, visualContent, t) {
   if (drawer.mode !== "yaml") return visualContent;
-  return `<section class="yaml-rule-section"><small>${esc(t("settings.yaml_help"))}</small><ha-code-editor id="configuration-yaml-editor" mode="yaml" aria-label="${esc(t("rules.edit_yaml"))}"></ha-code-editor></section>`;
+  return `<section class="yaml-rule-section">${renderYamlHelp(t, "settings.yaml_help")}<ha-code-editor id="configuration-yaml-editor" mode="yaml" aria-label="${esc(t("rules.edit_yaml"))}"></ha-code-editor></section>`;
 }
 
 // Keep the same mapping representation as configuration export/import. Only the
