@@ -32,16 +32,15 @@ test("replacement is available before a scan and previews escaped source names w
   assert.equal(state.selected.size, 1);
 });
 
-test("manual replacement preview can wrap all three footer actions on small screens", async () => {
-  const { tableStyles } = await import("../frontend-src/styles/table-styles.js");
-  const markup = renderEntityReplacement({ state: { preview, selected: new Set(["one"]) }, t: translate });
-  const footer = markup.match(/<div slot="footer" class="entity-replacement-actions">([\s\S]*?)<\/div>/)?.[1];
-  assert.ok(footer);
-  assert.deepEqual([...footer.matchAll(/data-action="([^"]+)"/g)].map((match) => match[1]), [
-    "close-entity-replacement", "back-entity-replacement", "apply-entity-replacement",
-  ]);
-  assert.match(tableStyles, /\.entity-replacement-actions\s*\{\s*flex-wrap: wrap;/);
-  assert.match(tableStyles, /\.entity-replacement-actions\s*\{\s*display: flex;/);
+test("manual replacement uses the native right drawer or bottom sheet with apply in its header", () => {
+  const context = { state: { preview, selected: new Set(["one"]) }, t: translate };
+  const markup = renderEntityReplacement(context);
+  assert.match(markup, /side-drawer configuration-drawer/);
+  assert.match(markup, /slot="actionItems"[^>]+apply-entity-replacement/);
+  assert.match(markup, /back-entity-replacement/);
+  assert.doesNotMatch(markup, /slot="footer"/);
+  const mobile = renderEntityReplacement({ ...context, bottomSheetTag: "ha-snap-bottom-sheet" });
+  assert.match(mobile, /ha-snap-bottom-sheet[^>]+data-close-action="close-entity-replacement"/);
 });
 
 test("native autocomplete allows typed IDs and hydration never stacks callbacks", () => {
@@ -57,7 +56,7 @@ test("native autocomplete allows typed IDs and hydration never stacks callbacks"
       entities: { "light.disabled": {} },
       formatEntityName: () => "Bureau Lumière",
     },
-    _t: translate, _render() {},
+    _t: translate, _refreshCoherenceDrawer() {},
   };
   hydrateEntityReplacement(root, context);
   const callback = old.handlers["value-changed"];
@@ -69,7 +68,7 @@ test("native autocomplete allows typed IDs and hydration never stacks callbacks"
   callback({ detail: { value: "light.typed" } });
   assert.equal(context._entityReplacement.old_entity_id, "light.typed");
   assert.equal(old.value, "light.typed");
-  assert.equal(dialog.open, true);
+
 });
 
 test("unchecking the last occurrence disables Replace without a full render", () => {
@@ -88,8 +87,15 @@ test("unchecking the last occurrence disables Replace without a full render", ()
   checkbox.handlers.change();
   assert.equal(context._entityReplacement.selected.size, 0);
   assert.equal(apply.disabled, true);
-  assert.match(count.textContent, /&?"count":0/);
+  assert.match(count.textContent, /coherence.overview.none_selected/);
+  assert.match(apply.textContent, /"count":0/);
   checkbox.checked = true;
+  checkbox.handlers.change();
+  assert.equal(apply.disabled, false);
+  assert.match(count.textContent, /coherence.overview.files_one/);
+  assert.match(apply.textContent, /"count":1/);
+  context._entityReplacement = null;
+  checkbox.checked = false;
   checkbox.handlers.change();
   assert.equal(apply.disabled, false);
 });
@@ -107,7 +113,7 @@ test("dialog previews before applying, retains selection on error and blocks dup
         applied = { id, ids }; throw { code: "replacement_entity_missing" };
       },
     },
-    _t: translate, _render() {}, _errorText: () => "generic",
+    _t: translate, _refreshCoherenceDrawer() {}, _errorText: () => "generic",
   };
   await handleEntityReplacementAction.call(context, "open-entity-replacement");
   context._entityReplacement.old_entity_id = "light.old";
@@ -127,7 +133,7 @@ test("dialog previews before applying, retains selection on error and blocks dup
   assert.equal(context._entityReplacement.old_entity_id, "light.old");
 });
 
-test("returning to entity IDs ignores the replaced preview dialog's closing event", async () => {
+test("returning to entity IDs restores editor fields across panel refreshes", async () => {
   const state = {
     old_entity_id: "light.old", new_entity_id: "light.new",
     preview, selected: new Set(["one"]), busy: false, error: "previous error",
@@ -137,6 +143,7 @@ test("returning to entity IDs ignores the replaced preview dialog's closing even
   const root = { querySelector: () => dialog };
   const context = {
     _entityReplacement: state, _t: translate, shadowRoot: root,
+    _refreshCoherenceDrawer() { this._render(); },
     _render() {
       if (!this._entityReplacement) { dialog = null; return; }
       dialog = element();
@@ -157,15 +164,15 @@ test("returning to entity IDs ignores the replaced preview dialog's closing even
   context._render();
   const editorDialog = dialog;
   assert.notEqual(editorDialog, previewDialog);
-  previewDialog.handlers.closed({ target: previewDialog });
+
   assert.equal(context._entityReplacement, state);
   assert.equal(dialog, editorDialog);
-  assert.equal(editorDialog.open, true);
+
   assert.equal(state.preview, null);
   assert.equal(state.error, null);
   assert.deepEqual(fields.map((field) => field.value), ["light.old", "light.new"]);
 
-  editorDialog.handlers.closed({ target: editorDialog });
+  await handleEntityReplacementAction.call(context, "close-entity-replacement");
   assert.equal(context._entityReplacement, null);
   assert.equal(dialog, null);
 });
@@ -186,7 +193,7 @@ for (const outcome of ["success", "failure"]) {
     const context = {
       _entityReplacement: state,
       _coherence: { scanned_at: "before-replacement", results: [{ entity_id: "light.old" }] },
-      _selectedCoherenceIds: new Set(["old-finding"]),
+
       shadowRoot: { querySelector: () => dialog },
       _t: translate, _errorText: () => "generic",
       _render() { assert.fail("Updating replacement progress must keep the mounted dialog"); },
@@ -202,7 +209,8 @@ for (const outcome of ["success", "failure"]) {
               : reject({ code: "replacement_failed" });
           });
         },
-        scanCoherence() {
+        scanCoherence(options) {
+          assert.deepEqual(options, { afterCurrent: true });
           scans++;
           scanStarted();
           return new Promise((resolve) => { completeScan = () => resolve(updatedReport); });
@@ -211,8 +219,7 @@ for (const outcome of ["success", "failure"]) {
     };
     const pending = handleEntityReplacementAction.call(context, "apply-entity-replacement");
     assert.equal(state.busy, true);
-    assert.equal(dialog.open, true);
-    assert.equal(dialog.preventScrimClose, true);
+
     assert.match(dialog.innerHTML, /aria-busy="true"/);
     assert.match(dialog.innerHTML, /data-action="apply-entity-replacement" disabled loading/);
     await handleEntityReplacementAction.call(context, "apply-entity-replacement");
@@ -225,14 +232,11 @@ for (const outcome of ["success", "failure"]) {
       await scanning;
       assert.equal(state.busy, true);
       assert.equal(context.shadowRoot.querySelector(), dialog);
-      assert.equal(dialog.preventScrimClose, true);
-      assert.equal(context._selectedCoherenceIds.size, 0);
       completeScan();
     }
     await pending;
     assert.equal(context.shadowRoot.querySelector(), dialog);
-    assert.equal(dialog.open, true);
-    assert.equal(dialog.preventScrimClose, false);
+
     assert.equal(state.busy, false);
     assert.match(dialog.innerHTML, /aria-busy="false"/);
     if (outcome === "success") {
@@ -240,13 +244,12 @@ for (const outcome of ["success", "failure"]) {
       assert.equal(refreshes, 1);
       assert.equal(context._coherence, updatedReport);
       assert.equal(context._coherenceScannedAt, "after-replacement");
-      assert.equal(dialog.headerTitle, translate("coherence.replacement.button"));
+      assert.match(dialog.innerHTML, /coherence.overview.completed/);
       assert.match(dialog.innerHTML, /alert-type="success"/);
       assert.doesNotMatch(dialog.innerHTML, /data-action="apply-entity-replacement"/);
     } else {
       assert.equal(scans, 0);
       assert.equal(refreshes, 0);
-      assert.equal(context._selectedCoherenceIds.size, 1);
       assert.equal(context._coherence.scanned_at, "before-replacement");
       assert.match(dialog.innerHTML, /coherence.replacement.errors.replacement_failed/);
       assert.match(dialog.innerHTML, /data-action="apply-entity-replacement"/);
@@ -261,9 +264,9 @@ test("a failed post-replacement scan preserves the successful replacement and pr
   const result = { replacement_count: 1, file_count: 1, yaml_changed: true };
   const context = {
     _entityReplacement: state, _coherence: report,
-    _selectedCoherenceIds: new Set(),
     _t: translate, _errorText: (error) => error.message,
-    _render() {}, _refreshCoherenceData() {},
+    _refreshCoherenceDrawer() {},
+    _refreshCoherenceData() {},
     _api: {
       async applyEntityReplacement() { return result; },
       async scanCoherence() { throw new Error("Scan failed"); },
@@ -271,7 +274,7 @@ test("a failed post-replacement scan preserves the successful replacement and pr
   };
   await handleEntityReplacementAction.call(context, "apply-entity-replacement");
   assert.equal(state.result, result);
-  assert.equal(state.error, null);
+  assert.equal(state.error, "Scan failed");
   assert.equal(state.busy, false);
   assert.equal(context._coherence, report);
   assert.deepEqual(context._notice, { kind: "error", text: "Scan failed" });
@@ -292,7 +295,7 @@ test("a prefilled replacement previews every source and selects all occurrences"
     replacements: preview.replacements.map((row, index) => ({ ...row, file: `${index}.yaml` })),
   };
   const context = {
-    _render() {}, _t: translate, _errorText: () => "generic",
+    _refreshCoherenceDrawer() {}, _t: translate, _errorText: () => "generic",
     _api: {
       async previewEntityReplacement(...ids) {
         assert.deepEqual(ids, ["light.old", "light.new"]);
@@ -310,78 +313,55 @@ test("a prefilled replacement previews every source and selects all occurrences"
   assert.deepEqual([...context._entityReplacement.selected], ["one", "two"]);
 });
 
-test("single and bulk coherence corrections preview only selected rows and wait for confirmation", async () => {
-  const rows = [
-    { id: "a", index: 0, selectable: true },
-    { id: "b", index: 1, selectable: true },
-    { id: "deleted", index: 2, selectable: false },
-  ];
-  let requested;
+test("combined review groups changes, keeps individual positions and applies only confirmed occurrences", async () => {
+  const changes = preview.replacements.map((row) => ({ ...row, old_entity_id: "light.old", new_entity_id: "light.current" }));
+  const state = { coherenceCorrection: true, scannedAt: "report", rowIndices: [1], selected: new Set(),
+    findings: [{ entity: "light.old", target: "light.current", selectable: true, file: "automations.yaml", line: "3" }] };
   let writes = 0;
-  let scans = 0;
-  let refreshes = 0;
-  const correctionPreview = {
-    ...preview,
-    replacements: preview.replacements.map((row) => ({ ...row, old_entity_id: "light.old", new_entity_id: "light.current" })),
-    coherence_correction: true,
-  };
   const context = {
-    _coherence: { scanned_at: "scan-time" },
-    _selectedCoherenceIds: new Set(["a", "b", "deleted"]),
-    _coherenceTableRows: () => rows,
-    _t: translate, _errorText: () => "generic", _render() {},
-    _refreshCoherenceData() { refreshes++; },
+    _entityReplacement: state, _t: translate, _refreshCoherenceDrawer() {}, _refreshCoherenceData() {}, _errorText: String,
     _api: {
-      async previewCoherenceCorrections(scannedAt, indices) { requested = { scannedAt, indices }; return correctionPreview; },
-      async applyEntityReplacement(id, ids) {
-        writes++;
-        assert.equal(id, "preview");
-        assert.deepEqual(ids, ["one", "two"]);
-        return { replacement_count: 2, file_count: 1, yaml_changed: true };
+      async previewCoherenceCorrections(scan, indices) {
+        assert.equal(scan, "report"); assert.deepEqual(indices, [1]);
+        return { ...preview, replacements: changes };
       },
-      async scanCoherence() { scans++; return { scanned_at: "after-fix", results: [] }; },
+      async applyEntityReplacement(id, ids) {
+        writes++; assert.equal(id, "preview"); assert.deepEqual(ids, ["two"]);
+        return { replacement_count: 1, file_count: 1, yaml_changed: true };
+      },
+      async scanCoherence() { return { scanned_at: "after" }; },
     },
   };
-  await handleEntityReplacementAction.call(context, "correct-coherence", { dataset: { rowIndex: "1" } });
-  assert.deepEqual(requested, { scannedAt: "scan-time", indices: [1] });
+  await handleEntityReplacementAction.call(context, "preview-entity-replacement");
   assert.equal(writes, 0);
-  const markup = renderEntityReplacement({ state: context._entityReplacement, t: translate });
-  assert.match(markup, /light.old → light.current/);
-  assert.match(markup, /coherence.correction.confirm/);
+  const markup = renderEntityReplacement({ state, t: translate });
+  assert.equal((markup.match(/class="co-pair"/g) ?? []).length, 1);
+  assert.match(markup, /automations.yaml:3:8/);
+  assert.match(markup, /automations.yaml:3:22/);
   assert.doesNotMatch(markup, /back-entity-replacement|data-replacement-field/);
-  await handleEntityReplacementAction.call(context, "close-entity-replacement");
-  assert.equal(writes, 0);
-  assert.equal(context._selectedCoherenceIds.size, 3);
-  await handleEntityReplacementAction.call(context, "correct-selected-coherence");
-  assert.deepEqual(requested, { scannedAt: "scan-time", indices: [0, 1] });
+  state.selected.delete("one");
   await handleEntityReplacementAction.call(context, "apply-entity-replacement");
+  await handleEntityReplacementAction.call(context, "apply-entity-replacement");
+  assert.equal(context._coherenceScannedAt, "after");
   assert.equal(writes, 1);
-  assert.equal(scans, 1);
-  assert.equal(refreshes, 1);
-  assert.equal(context._selectedCoherenceIds.size, 0);
-  assert.deepEqual(context._coherence.results, []);
-  assert.equal(context._coherenceScannedAt, "after-fix");
-  assert.ok(context._entityReplacement.result);
 });
 
-test("correction preview failures and noneditable selections never write", async () => {
-  const context = {
-    _coherence: { scanned_at: "scan-time" },
-    _selectedCoherenceIds: new Set(["deleted"]),
-    _coherenceTableRows: () => [{ id: "deleted", index: 0, selectable: false }],
-    _render() {}, _t: translate, _errorText: () => "generic",
-    _api: { previewCoherenceCorrections() { assert.fail(); } },
-  };
-  await handleEntityReplacementAction.call(context, "correct-selected-coherence");
-  assert.equal(context._entityReplacement, undefined);
-  context._coherenceTableRows = () => [{ id: "editable", index: 1, selectable: true }];
-  context._api.previewCoherenceCorrections = async () => { throw { code: "replacement_preview_stale" }; };
-  await handleEntityReplacementAction.call(context, "correct-coherence", { dataset: { rowIndex: "1" } });
-  assert.match(context._entityReplacement.error, /replacement_preview_stale/);
-  assert.equal(context._entityReplacement.busy, false);
-  assert.doesNotMatch(renderEntityReplacement({ state: context._entityReplacement, t: translate }), /data-action="apply-entity-replacement"/);
-  context._readOnly = true;
-  await handleEntityReplacementAction.call(context, "correct-selected-coherence");
+test("a stale report or a target changed during preview never enables applying", async () => {
+  for (const stale of [true, false]) {
+    const state = { coherenceCorrection: true, scannedAt: "scan", rowIndices: [0], selected: new Set(),
+      findings: [{ selectable: true, entity: "light.old", target: "light.new" }] };
+    const context = {
+      _entityReplacement: state, _refreshCoherenceDrawer() {}, _t: translate, _errorText: String,
+      _api: { async previewCoherenceCorrections() {
+        if (stale) throw { code: "replacement_preview_stale" };
+        return { ...preview, replacements: [{ old_entity_id: "light.old", new_entity_id: "light.changed" }] };
+      } },
+    };
+    await handleEntityReplacementAction.call(context, "preview-entity-replacement");
+    assert.match(state.error, /replacement_preview_stale/);
+    assert.equal(state.busy, false);
+    assert.doesNotMatch(renderEntityReplacement({ state, t: translate }), /data-action="apply-entity-replacement"/);
+  }
 });
 
 const updates = [
@@ -535,7 +515,7 @@ for (const code of ["replacement_rollback_failed", "replacement_incomplete"]) {
     const context = {
       _entityReplacement: { preview, selected: new Set(["one"]), busy: false },
       _api: { async applyEntityReplacement() { throw { code }; } },
-      _t: translate, _render() {}, _errorText() { assert.fail("use the replacement diagnosis"); },
+      _t: translate, _refreshCoherenceDrawer() {}, _errorText() { assert.fail("use the replacement diagnosis"); },
     };
     await handleEntityReplacementAction.call(context, "apply-entity-replacement");
     assert.match(context._entityReplacement.error, new RegExp(`coherence.replacement.errors.${code}`));

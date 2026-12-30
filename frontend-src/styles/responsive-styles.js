@@ -115,53 +115,6 @@ export const responsiveStyles = `
     gap: 8px;
   }
 
-  .coherence-description-mobile {
-    display: none;
-  }
-  :host([narrow]) .coherence-panel {
-    padding: 12px;
-  }
-  :host([narrow]) .coherence-header {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 8px;
-  }
-  :host([narrow]) .coherence-header h2 {
-    font-size: var(--ha-font-size-l, 18px);
-    margin-bottom: 0;
-  }
-  :host([narrow]) .coherence-description-desktop {
-    display: none;
-  }
-  :host([narrow]) .coherence-description-mobile {
-    display: block;
-    --expansion-panel-summary-padding: 0;
-    --expansion-panel-content-padding: 0 0 8px;
-  }
-  :host([narrow]) .coherence-actions {
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
-    width: 100%;
-    gap: 6px;
-  }
-  :host([narrow]) .coherence-action-column {
-    min-width: 0;
-    gap: 6px;
-  }
-  :host([narrow]) .coherence-actions ha-button {
-    width: 100%;
-    min-width: 0;
-  }
-  :host([narrow]) .coherence-actions ha-button::part(base) {
-    min-height: 40px;
-    height: auto;
-    padding-block: 6px;
-    padding-inline: 8px;
-  }
-  :host([narrow]) .coherence-actions ha-button::part(label) {
-    min-width: 0;
-    overflow-wrap: anywhere;
-    white-space: normal;
-  }
   :host([narrow]) .coherence-stats {
     gap: 4px 12px;
     margin-top: 8px;
@@ -172,20 +125,15 @@ export const responsiveStyles = `
     width: 100%;
     gap: 8px;
   }
-  :host([narrow]) .history-panel .history-page-actions ha-button,
-  :host([narrow]) .entity-replacement-actions ha-button {
+  :host([narrow]) .history-panel .history-page-actions ha-button {
     flex: 1 1 auto;
     min-width: 0;
     width: auto;
   }
-  :host([narrow]) .history-panel .history-page-actions ha-button::part(base),
-  :host([narrow]) .entity-replacement-actions ha-button::part(base) {
+  :host([narrow]) .history-panel .history-page-actions ha-button::part(base) {
     padding-inline: 8px;
     height: auto;
     min-height: 40px;
-  }
-  :host([narrow]) .entity-replacement-actions ha-button[appearance="plain"]::part(base) {
-    padding-inline: var(--ha-space-1, 4px);
   }
   :host([narrow]) .history-panel .history-page-actions ha-button::part(label) {
     white-space: normal;
@@ -347,6 +295,32 @@ export const responsiveStyles = `
     }
   }
 
+  @container (max-width: 740px) {
+    .co-top { grid-template-columns: minmax(0, 1fr) auto; gap: 4px; padding-block: 10px; }
+    .co-top .am-signature { grid-column: 1/-1; grid-row: 2; height: 22px; transform: scale(.8,.62); }
+    .am-coherence .co-review { grid-template-columns: auto minmax(0,1fr) auto auto; gap: 3px 10px; }
+    .co-review .am-symbol, .co-review .co-link, .co-review > ha-icon { grid-row: 1/3; }
+    .co-review .co-link { grid-column: 3; }
+    .co-review > ha-icon { grid-column: 4; }
+    .co-review > small { grid-column: 2; text-align: start; }
+  }
+  @container (max-width: 560px) {
+    .am-coherence .co-banner { padding-inline: 10px; }
+    .co-top .co-heading { gap: 9px; }
+    .co-top .co-heading strong { font-size: var(--ha-font-size-l, 16px); }
+    .co-top .am-symbol { width: 34px; height: 34px; }
+    .co-toolbar [role="button"], .co-review .co-link, .co-links ha-icon { display: none; }
+    .co-links ha-button::part(base) { font-size: var(--ha-font-size-s, 13px); padding-inline: 2px; }
+    .co-top:has(ha-button) { grid-template-columns: 1fr; }
+    .co-top:has(ha-button) .co-toolbar { justify-content: center; }
+    .co-section { gap: 8px; flex-wrap: wrap; }
+    .am-coherence .am-cards { grid-template-columns: 1fr; }
+    .am-coherence .co-review { grid-template-columns: auto minmax(0, 1fr) auto; }
+    .co-review > ha-icon { grid-column: 3; }
+    .co-recent { flex-wrap: wrap; }
+    .co-recent small { width: 100%; padding-inline-start: 32px; }
+  }
+
   @container (max-width: 720px) {
     .am-cards { grid-template-columns: minmax(0, 1fr); }
     .am-activity .am-live { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 0; }
@@ -419,14 +393,14 @@ export const responsiveStyles = `
     .panel {
       padding: 15px;
     }
-    .coherence-panel, .history-panel {
+    .history-panel {
       padding: 15px;
     }
-    .coherence-header, .history-header {
+    .history-header {
       align-items: stretch;
       flex-direction: column;
     }
-    .coherence-header ha-button, .history-header ha-button {
+    .history-header ha-button {
       width: 100%;
     }
     .deleted-entity-row {

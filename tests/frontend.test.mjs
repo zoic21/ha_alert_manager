@@ -333,6 +333,7 @@ test("coherence scan runs only from its explicit action", async () => {
 test("deleted entities are loaded only when their drawer opens", async () => {
   const Panel = customElements.get("alert-manager-panel");
   const panel = new Panel();
+  panel._activeTab = "coherence";
   let renders = 0;
   panel._render = () => { renders += 1; };
   const response = {
@@ -399,7 +400,7 @@ test("coherence scan date is red only when older than 48 hours", () => {
 
     panel._coherence.scanned_at = "2026-08-25T12:00:01+00:00";
     const fresh = panel._renderCoherence();
-    assert.match(fresh, /coherence-scan-date/);
+    assert.match(fresh, /Dernière analyse/);
     assert.doesNotMatch(fresh, /coherence-scan-date stale/);
   } finally {
     Date.now = originalNow;
@@ -453,16 +454,10 @@ test("coherence result actions open their exact Home Assistant target", () => {
   panel._navigate = (path) => { navigatedTo = path; };
   panel._openMoreInfo = (entityId) => { moreInfo = entityId; };
 
-  const navigation = panel._nativeCoherenceActionCell({
-    link: { type: "navigate", path: "/config/automation/edit/123" },
-  });
-  navigation.children[0].listeners.click({ stopPropagation() {} });
+  panel._openCoherenceLink({ type: "navigate", path: "/config/automation/edit/123" });
   assert.equal(navigatedTo, "/config/automation/edit/123");
 
-  const template = panel._nativeCoherenceActionCell({
-    link: { type: "more_info", entity_id: "sensor.template_result" },
-  });
-  template.children[0].listeners.click({ stopPropagation() {} });
+  panel._openCoherenceLink({ type: "more_info", entity_id: "sensor.template_result" });
   assert.equal(moreInfo, "sensor.template_result");
 });
 
@@ -949,30 +944,15 @@ test("coherence data refresh updates stats and rows without rebuilding the page"
     references_checked: 3,
     duration_ms: 4,
   };
-  const stats = { innerHTML: "" };
-  const label = { textContent: "" };
-  const button = { disabled: false, querySelector: () => label };
-  const tablePage = {
-    querySelector(selector) {
-      if (selector === "[data-coherence-stats]") return stats;
-      if (selector === '[data-action="scan-coherence"]') return button;
-      return null;
-    },
-  };
-  const messages = { innerHTML: "" };
-  panel.shadowRoot.querySelector = (selector) => {
-    if (selector === "[data-coherence-table-page]") return tablePage;
-    if (selector === "[data-page-messages]") return messages;
-    return null;
-  };
-  let renders = 0;
-  panel._render = () => { renders += 1; };
-
+  const page = { querySelector: () => null };
+  panel.shadowRoot.querySelector = (selector) => selector === "[data-coherence-page]" ? page : null;
+  panel._render = () => assert.fail("Must preserve the mounted page and drawer");
   panel._refreshCoherenceData();
-
-  assert.equal(renders, 0);
-  assert.equal(tablePage.data.length, 1);
-  assert.match(stats.innerHTML, /1/);
+  assert.match(page.innerHTML, /sensor.missing/);
+  assert.match(page.innerHTML, /coherence-search/);
+  panel._coherence.results = [];
+  panel._refreshCoherenceData();
+  assert.doesNotMatch(page.innerHTML, /sensor.missing|coherence-search/);
 });
 
 test("rules data refresh updates filtered rows without rebuilding the page", () => {
@@ -2737,7 +2717,6 @@ test("compact selection actions keep native icons, tooltips and accessible count
     [overview, "bulk-acknowledge", "Acquitter"],
     [overview, "bulk-unacknowledge", "Désacquitter"],
     [panel._renderHistory(), "delete-history", "Supprimer"],
-    [panel._renderCoherence(), "correct-selected-coherence", "Corriger"],
   ]) {
     assert.ok(ACTION_ICONS[action]);
     assert.match(markup, new RegExp(
@@ -2954,7 +2933,7 @@ test("forms use native Home Assistant inputs, switches and buttons", () => {
   assert.match(styles, /\.ignored-reference-add ha-input\{flex:0 1 420px\}/);
   assert.match(styles, /\.delay-add-action\{justify-content:flex-start;margin-top:16px\}/);
   assert.match(styles, /\.history-settings-row\{[^}]*max-width:420px[^}]*align-items:center/);
-  assert.match(styles, /\.coherence-actions,\.history-page-actions\{display:grid;flex:none/);
+  assert.match(styles, /\.history-page-actions\{display:grid;flex:none/);
   assert.match(styles, /\.settings-fab-positioner ha-button\[slot="fab"\]\{[^}]*position:fixed[^}]*bottom:calc\(-80px - var\(--safe-area-inset-bottom,0px\)\)[^}]*transition:bottom 0\.3s/);
   assert.match(styles, /\.settings-fab-positioner ha-button\[slot="fab"\]\.dirty\{bottom:calc\(16px \+ var\(--safe-area-inset-bottom,0px\)\)\}/);
   assert.match(styles, /:host\(\[narrow\]\) \.settings-fab-positioner ha-button\[slot="fab"\]\.dirty\{bottom:calc\(84px \+ var\(--safe-area-inset-bottom,0px\)\)\}/);
@@ -6871,7 +6850,7 @@ for (const changes of [0, 1, 3]) {
   });
 }
 
-test("invalid or inaccessible preferences restore entity defaults during panel initialization", () => {
+test("invalid or inaccessible preferences restore rule defaults during panel initialization", () => {
   const storage = window.localStorage;
   try {
     for (const raw of ["null", "[]", "false", "{", "denied"]) {
@@ -6879,9 +6858,9 @@ test("invalid or inaccessible preferences restore entity defaults during panel i
       const Panel = customElements.get("alert-manager-panel");
       const panel = new Panel();
       assert.ok(panel._tableState.overview && panel._tableState.history);
-      const state = panel._ensureCoherenceTableState();
-      assert.equal(state.sortBy, "entity");
-      assert.deepEqual(state.columnOrder, ["entity", "target", "type", "source", "file", "line", "action"]);
+      const state = panel._ensureRulesTableState();
+      assert.equal(state.sortBy, "name");
+      assert.deepEqual(state.columnOrder, ["name", "entities", "condition", "duration", "enabled"]);
       assert.deepEqual(state.hiddenColumns, []);
     }
   } finally { window.localStorage = storage; }

@@ -17,6 +17,7 @@ from custom_components.alert_manager.websocket import (
     websocket_alerts_list,
     websocket_coherence_get,
     websocket_coherence_ignored_entity_add,
+    websocket_coherence_ignored_entity_remove,
     websocket_coherence_scan,
     websocket_config_backup_download,
     websocket_config_backup_restore,
@@ -408,6 +409,10 @@ def test_configuration_reads_and_sensitive_paths_remain_admin_only(hass, entry):
             websocket_coherence_ignored_entity_add,
             {"id": 30, "entity_id": "sensor.pool"},
         ),
+        (
+            websocket_coherence_ignored_entity_remove,
+            {"id": 31, "entity_id": "sensor.pool"},
+        ),
         (websocket_deleted_entities_list, {"id": 23}),
         (websocket_entity_renames_list, {"id": 24}),
         (websocket_config_recovery_get, {"id": 20}),
@@ -418,7 +423,7 @@ def test_configuration_reads_and_sensitive_paths_remain_admin_only(hass, entry):
         ),
     ):
         asyncio.run(command(hass, connection, message))
-    assert [error[1] for error in connection.errors] == ["unauthorized"] * 24
+    assert [error[1] for error in connection.errors] == ["unauthorized"] * 25
     assert connection.results == []
 
 
@@ -582,7 +587,24 @@ def test_coherence_ignore_entity_persists_exact_references(hass, entry, tmp_path
         hass.data[DATA_MANAGER] = restarted
         assert sorted(restarted.get_config()[key]) == expected
 
-        await restarted.async_update_config({key: [ieee, "sensor.fountain"]})
+        await asyncio.gather(
+            websocket_coherence_ignored_entity_remove(
+                hass, connection, {"id": 8, "entity_id": "sensor.pool"}
+            ),
+            ignore("sensor.new", 9),
+        )
+        assert sorted(restarted.get_config()[key]) == [
+            ieee,
+            "sensor.fountain",
+            "sensor.new",
+        ]
+        await websocket_coherence_ignored_entity_remove(
+            hass, connection, {"id": 10, "entity_id": ieee}
+        )
+        assert sorted(connection.results[-1][1]["ignored_entity_references"]) == [
+            "sensor.fountain",
+            "sensor.new",
+        ]
         await websocket_coherence_scan(hass, connection, {"id": 7})
         assert connection.results[-1][1]["missing_count"] == 3
 

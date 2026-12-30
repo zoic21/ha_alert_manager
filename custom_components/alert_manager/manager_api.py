@@ -422,9 +422,37 @@ class _ApiMixin:
         self, report: dict[str, Any] | None
     ) -> dict[str, Any] | None:
         """Attach correction targets from the existing rename history."""
-        return await self.entity_replacement.async_coherence_report(
-            report, self.entity_renames_snapshot()["renames"]
-        )
+        renames = self.entity_renames_snapshot()["renames"]
+        snapshot = await self.entity_replacement.async_coherence_report(report, renames)
+        if not snapshot or not snapshot["results"]:
+            return snapshot
+        ids = {row["entity_id"] for row in snapshot["results"] if row.get("entity_id")}
+        if not ids:
+            return snapshot
+        deleted = {
+            entry.entity_id: entry
+            for entry in self._entity_registry.deleted_entities.values()
+            if entry.entity_id in ids
+            and not self._entity_registry.async_get(entry.entity_id)
+        }
+        renamed_at = {
+            (entry["old_entity_id"], entry["current_entity_id"]): entry["renamed_at"]
+            for entry in reversed(renames)
+            if entry["old_entity_id"] in ids
+        }
+        rows = []
+        for row in snapshot["results"]:
+            entity_id = row.get("entity_id")
+            if target := row.get("correction_target"):
+                row = {**row, "renamed_at": renamed_at.get((entity_id, target))}
+            elif entry := deleted.get(entity_id):
+                row = {
+                    **row,
+                    "deleted_at": entry.modified_at.isoformat(),
+                    "name": entry.name,
+                }
+            rows.append(row)
+        return {**snapshot, "results": rows}
 
     async def async_preview_coherence_corrections(
         self, scanned_at: str, row_indices: list[int]
@@ -917,6 +945,14 @@ class _ApiMixin:
         entity_id = validate_entity_id(entity_id)
         key = "coherence_ignored_entity_references"
         config = await self._async_update_config({key: [*self.config[key], entity_id]})
+        return config[key]
+
+    @_serialize_config_mutation
+    async def async_unignore_coherence_entity(self, reference: str) -> list[str]:
+        """Remove only this exact exclusion without overwriting concurrent edits."""
+        key = "coherence_ignored_entity_references"
+        remaining = [item for item in self.config[key] if item != reference]
+        config = await self._async_update_config({key: remaining})
         return config[key]
 
     async def _async_update_config(self, changes: dict[str, Any]) -> dict[str, Any]:

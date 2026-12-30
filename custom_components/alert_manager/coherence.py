@@ -1000,6 +1000,16 @@ async def async_scan_configuration(
     )
 
 
+def recent_corrections(hass: HomeAssistant) -> list[dict[str, Any]]:
+    """Carry the four most recent corrections across scans and reloads."""
+    replacement = getattr(hass.data.get(DATA_MANAGER), "entity_replacement", None)
+    recent = getattr(replacement, "recent_corrections", None)
+    if not recent:
+        report = hass.data.get(DATA_COHERENCE_RESULT) or {}
+        recent = report.get("recent_corrections")
+    return recent[:4] if isinstance(recent, list) else []
+
+
 async def _async_run_coherence_scan(hass: HomeAssistant) -> dict[str, Any]:
     """Run and persist one coherence scan."""
     manager = hass.data.get(DATA_MANAGER)
@@ -1022,6 +1032,8 @@ async def _async_run_coherence_scan(hass: HomeAssistant) -> dict[str, Any]:
         hass.data.get(DATA_COHERENCE_RESULT),
         config.get("coherence_scan_esphome", DEFAULT_COHERENCE_SCAN_ESPHOME),
     )
+    if recent := recent_corrections(hass):
+        result["recent_corrections"] = recent
     result["scanned_at"] = dt_util.now().isoformat()
     # Each scan owns its report; consumers must treat it as read-only once published.
     await Store[dict[str, Any]](

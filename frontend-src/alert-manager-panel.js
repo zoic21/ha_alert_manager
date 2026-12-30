@@ -34,8 +34,8 @@ import { ACTION_ICONS, TABS } from "./utils/constants.js";
 import { esc } from "./utils/escaping.js";
 import { conditionText, date, durationText, historyDurationText, lines, newRuleDefaults, remaining, updateCountdowns } from "./utils/formatting.js";
 import {
-  ensureCoherenceTableState, ensureRulesTableState, loadTablePreferences, makeTableState,
-  saveCoherenceTableState, saveRulesTableState, saveTablePreferences,
+  ensureRulesTableState, loadTablePreferences, makeTableState,
+  saveRulesTableState, saveTablePreferences,
 } from "./utils/table-preferences.js";
 import { fetchTranslations, reloadTranslations, t, errorText, handleTranslationAction, showTranslationBootstrap } from "./utils/translations.js";
 import {
@@ -46,8 +46,8 @@ import {
 import { handleActivityAction, hydrateActivity, tickActivity } from "./views/alert-activity.js";
 import { hydrateHistoryStatistics, handleHistoryAction, historyConditionText, historyRuleName, refreshHistoryData, renderHistoryPanel } from "./views/history.js";
 import {
-  coherenceStatsMarkup, coherenceTableRows, handleCoherenceAction, hydrateCoherenceTable,
-  nativeCoherenceActionCell, nativeCoherenceEntityCell, openCoherenceLink,
+  coherenceStatsMarkup, coherenceFindings, handleCoherenceAction, hydrateCoherence,
+  refreshCoherenceDrawer, openCoherenceLink,
   refreshCoherenceData, renderCoherencePanel,
 } from "./views/coherence.js";
 import {
@@ -101,12 +101,11 @@ class AlertManagerPanel extends HTMLElement {
   _historyRuleName = historyRuleName;
   _historyConditionText = historyConditionText;
   _coherenceStatsMarkup = coherenceStatsMarkup;
-  _coherenceTableRows = coherenceTableRows;
+  _coherenceFindings = coherenceFindings;
   _refreshCoherenceData = refreshCoherenceData;
-  _hydrateCoherenceTable = hydrateCoherenceTable;
-  _nativeCoherenceEntityCell = nativeCoherenceEntityCell;
+  _refreshCoherenceDrawer = refreshCoherenceDrawer;
+  _hydrateCoherence = hydrateCoherence;
   _openCoherenceLink = openCoherenceLink;
-  _nativeCoherenceActionCell = nativeCoherenceActionCell;
   _renderCoherence = renderCoherencePanel;
   _refreshRulesData = refreshRulesData;
   _hydrateRuleTable = hydrateRuleTable;
@@ -226,8 +225,6 @@ class AlertManagerPanel extends HTMLElement {
   _errorText = errorText;
   _loadTablePreferences = loadTablePreferences;
   _saveTablePreferences = saveTablePreferences;
-  _ensureCoherenceTableState = ensureCoherenceTableState;
-  _saveCoherenceTableState = saveCoherenceTableState;
   _ensureRulesTableState = ensureRulesTableState;
   _saveRulesTableState = saveRulesTableState;
   _hydrateRuleEditorControls = hydrateRuleEditorControls;
@@ -261,7 +258,7 @@ class AlertManagerPanel extends HTMLElement {
     this._backupRestoreCandidate = null;
     this._coherence = this._coherenceScannedAt = null;
     this._coherenceLoaded = false; this._coherenceLoading = false; this._entityReplacement = null;
-    this._coherenceLoadPromise = null; this._selectedCoherenceIds = new Set();
+    this._coherenceLoadPromise = null; this._coherenceSearch = "";
     this._deletedEntitiesState = { data: null, loading: false, error: null };
     this._entityRenamesState = { data: null, loading: false, error: null };
     this._alertsRefreshPromise = null;
@@ -333,6 +330,7 @@ class AlertManagerPanel extends HTMLElement {
     const activeTab = this._tabFromRoute(value);
     if (activeTab !== this._activeTab) {
       this._activeTab = activeTab;
+      this._entityReplacement = null;
       this._configurationDrawer = configurationDrawerForTab(this, activeTab);
       this._notice = null;
       if (this.isConnected) this._render();
@@ -347,7 +345,6 @@ class AlertManagerPanel extends HTMLElement {
     this._narrow = Boolean(value);
     this.toggleAttribute?.("narrow", this._narrow);
     for (const selector of [
-      "[data-coherence-table-page]",
       "[data-rules-table-page]",
     ]) {
       const tablePage = this.shadowRoot?.querySelector(selector);
@@ -407,7 +404,7 @@ class AlertManagerPanel extends HTMLElement {
       ? `<div class="loading">${esc(this._t("loading"))}</div>`
       : this._renderTab();
     const nativeTablePage = !this._loading && this._config
-      && (this._activeTab === "rules" || (this._activeTab === "coherence" && this._coherence));
+      && this._activeTab === "rules";
     const page = nativeTablePage ? content : `<main>${this._renderPageMessages()}${content}</main>`;
     this.shadowRoot.innerHTML = `
       <style>${this._styles()}</style>
@@ -417,7 +414,7 @@ class AlertManagerPanel extends HTMLElement {
     this._refreshActiveNotice();
     this._hydrateSelectors();
     this._hydrateRuleTable();
-    this._hydrateCoherenceTable(); hydrateEntityReplacement(this.shadowRoot, this);
+    this._hydrateCoherence(); hydrateEntityReplacement(this.shadowRoot, this);
     hydrateHistoryStatistics(this.shadowRoot, this);
     hydrateActivity(this.shadowRoot, this);
     this._hydrateYamlEditor();
@@ -552,7 +549,7 @@ class AlertManagerPanel extends HTMLElement {
   }
 
   _updateHassReferences() {
-    this.shadowRoot?.querySelectorAll("ha-selector, #panel-shell, [data-rules-table-page], [data-coherence-table-page], [data-history-statistics-page], ha-code-editor").forEach((element) => {
+    this.shadowRoot?.querySelectorAll("ha-selector, #panel-shell, [data-rules-table-page], [data-history-statistics-page], ha-code-editor").forEach((element) => {
       element.hass = this._hass;
     });
   }
@@ -656,6 +653,7 @@ class AlertManagerPanel extends HTMLElement {
     }
     if (action === "tab") {
       this._activeTab = button.dataset.tab;
+      this._entityReplacement = null;
       this._configurationDrawer = configurationDrawerForTab(this, this._activeTab);
       this._notice = null;
       this._render();

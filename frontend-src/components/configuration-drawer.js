@@ -28,7 +28,7 @@ export function automaticDrawerOriginal(panel, drawer) {
 }
 
 function guardDrawerDismissal(panel) {
-  if (panel._busy) return true;
+  if (panel._busy || panel._entityReplacement?.busy) return true;
   if (panel._drawerFocus?.element.classList.contains("rule-editor-drawer")) return panel._ruleDirty;
   const drawer = panel._configurationDrawer;
   if (drawer?.kind === "notification") {
@@ -129,6 +129,11 @@ export const SIDE_DRAWER_OPEN_ACTIONS = new Set([
   "new-rule",
   "open-automatic-configuration",
   "open-deleted-entities",
+  "open-coherence-report",
+  "open-coherence-ignored",
+  "review-coherence",
+  "open-coherence-group",
+  "open-entity-replacement",
   "open-entity-renames",
   "open-settings-configuration",
   "new-notification-profile",
@@ -175,7 +180,7 @@ export async function loadNativeBottomSheet(force = false) {
 }
 
 export async function updateDrawerLayout(previousNarrow) {
-  const hasDrawer = () => this._alertDetailsDialog || this._editingRule !== null || this._configurationDrawer;
+  const hasDrawer = () => this._alertDetailsDialog || this._editingRule !== null || this._configurationDrawer || this._entityReplacement;
   if (
     Boolean(previousNarrow) === this._narrow
     || !this.isConnected
@@ -208,6 +213,7 @@ export async function handleBottomSheetClosed(panel, actionHandlers, event) {
     if (await handler.call(panel, action, button, event)) {
       // A native swipe already closed the sheet; remount it if discard was refused.
       if ((action === "close-configuration-drawer" && panel._configurationDrawer)
+        || (action === "close-entity-replacement" && panel._entityReplacement)
         || (action === "cancel-rule" && panel._editingRule !== null)) panel._render();
       return;
     }

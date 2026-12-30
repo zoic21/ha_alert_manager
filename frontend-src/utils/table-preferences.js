@@ -1,26 +1,12 @@
 const TABLE_PREFERENCES_KEY = "alert-manager-table-preferences-v1";
 
-const COHERENCE_TABLE_PREFERENCES_KEY = "alert-manager-coherence-table-preferences-v1";
-
 const RULES_TABLE_PREFERENCES_KEY = "alert-manager-rules-table-preferences-v1";
 
 const COHERENCE_STALE_MS = 48 * 60 * 60 * 1000;
 
-const COHERENCE_COLUMNS = ["entity", "target", "type", "source", "file", "line", "action"];
-
-const COHERENCE_SECONDARY_COLUMNS = new Set(["target", "type", "source", "file", "line"]);
-
 const RULES_COLUMNS = ["name", "entities", "condition", "duration", "enabled"];
 
 const RULES_SECONDARY_COLUMNS = new Set(["entities", "condition", "duration"]);
-
-const DEFAULT_COHERENCE_TABLE_STATE = Object.freeze({
-  columnOrder: Object.freeze([...COHERENCE_COLUMNS]),
-  hiddenColumns: Object.freeze([]),
-  sortBy: "entity",
-  sortDirection: "asc",
-  groupBy: "",
-});
 
 const DEFAULT_RULES_TABLE_STATE = Object.freeze({
   columnOrder: Object.freeze([...RULES_COLUMNS]),
@@ -147,56 +133,6 @@ function tablePreferencesObject(value) {
     return value && typeof value === "object" && !Array.isArray(value) ? value : {};
 }
 
-export function ensureCoherenceTableState() {
-    if (this._coherenceTableState) return this._coherenceTableState;
-    let stored = {};
-    try {
-      stored = tablePreferencesObject(JSON.parse(window.localStorage?.getItem(COHERENCE_TABLE_PREFERENCES_KEY) ?? "{}"));
-    } catch (_error) {
-      stored = {};
-    }
-    const storedOrder = Array.isArray(stored.columnOrder)
-      ? stored.columnOrder.filter((column, index, columns) => (
-        COHERENCE_COLUMNS.includes(column) && columns.indexOf(column) === index
-      ))
-      : [];
-    this._coherenceTableState = {
-      search: "",
-      columnOrder: [
-        ...storedOrder,
-        ...COHERENCE_COLUMNS.filter((column) => !storedOrder.includes(column)),
-      ],
-      hiddenColumns: Array.isArray(stored.hiddenColumns)
-        ? stored.hiddenColumns.filter((column) => (
-          COHERENCE_COLUMNS.includes(column) && column !== "entity"
-        ))
-        : [],
-      sortBy: COHERENCE_COLUMNS.includes(stored.sortBy) && stored.sortBy !== "action"
-        ? stored.sortBy
-        : DEFAULT_COHERENCE_TABLE_STATE.sortBy,
-      sortDirection: ["asc", "desc"].includes(stored.sortDirection)
-        ? stored.sortDirection
-        : DEFAULT_COHERENCE_TABLE_STATE.sortDirection,
-      groupBy: stored.groupBy === "entity" ? "entity" : "",
-    };
-    return this._coherenceTableState;
-}
-
-export function saveCoherenceTableState() {
-    const state = this._ensureCoherenceTableState();
-    try {
-      window.localStorage?.setItem(COHERENCE_TABLE_PREFERENCES_KEY, JSON.stringify({
-        columnOrder: state.columnOrder,
-        hiddenColumns: state.hiddenColumns,
-        sortBy: state.sortBy,
-        sortDirection: state.sortDirection,
-        groupBy: state.groupBy,
-      }));
-    } catch (_error) {
-      // Private browsing or a full storage quota must not make the panel unusable.
-    }
-}
-
 export function ensureRulesTableState() {
     if (this._tableState.rules) return this._tableState.rules;
     let stored = {};
@@ -249,4 +185,4 @@ export function saveRulesTableState() {
     }
 }
 
-export { TABLE_PREFERENCES_KEY, COHERENCE_TABLE_PREFERENCES_KEY, RULES_TABLE_PREFERENCES_KEY, COHERENCE_STALE_MS, COHERENCE_COLUMNS, COHERENCE_SECONDARY_COLUMNS, RULES_COLUMNS, RULES_SECONDARY_COLUMNS, DEFAULT_COHERENCE_TABLE_STATE, DEFAULT_RULES_TABLE_STATE, REQUIRED_COLUMNS, DEFAULT_TABLE_STATE, makeTableState };
+export { TABLE_PREFERENCES_KEY, RULES_TABLE_PREFERENCES_KEY, COHERENCE_STALE_MS, RULES_COLUMNS, RULES_SECONDARY_COLUMNS, DEFAULT_RULES_TABLE_STATE, REQUIRED_COLUMNS, DEFAULT_TABLE_STATE, makeTableState };

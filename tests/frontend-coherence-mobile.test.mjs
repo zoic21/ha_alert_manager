@@ -59,22 +59,21 @@ await import("../frontend-src/alert-manager-panel.js");
 
 const Panel = customElements.get("alert-manager-panel");
 
-test("coherence explanation is collapsed on mobile before and after scanning", async () => {
-  const { renderCoherence } = await import("../frontend-src/views/coherence.js");
-  for (const result of [null, { results: [] }]) {
-    const markup = renderCoherence({ result, t: (key) => key });
-    assert.match(markup, /<p class="coherence-description-desktop">coherence.description<\/p>/);
-    assert.match(markup, /<ha-expansion-panel class="coherence-description-mobile">/);
-    assert.match(markup, /<span slot="header">coherence.about<\/span>/);
-  }
+const { handleCoherenceAction, renderCoherence } = await import("../frontend-src/views/coherence.js");
+
+test("before the first scan the page offers tools and the report without announcing a clean result", () => {
+  const page = renderCoherence({ result: null, t: (key) => key });
+  assert.match(page, /coherence.not_scanned/);
+  assert.doesNotMatch(page, /coherence.overview.clear|ha-input-search/);
+  assert.match(page, /open-coherence-report/);
+  assert.match(page, /open-coherence-ignored/);
 });
 
-test("rename history is in the adjacent action column before and after a scan", async () => {
-  const { renderCoherence } = await import("../frontend-src/views/coherence.js");
-  for (const result of [null, { results: [] }]) {
+test("rename and deletion shortcuts stay alongside replacement after a scan", () => {
+  for (const result of [null, { scanned_at: "today", results: [] }]) {
     const markup = renderCoherence({ result, t: (key) => key });
-    assert.match(markup, /<div class="coherence-action-column">\s*<ha-button appearance="outlined" data-action="open-entity-renames"/);
-    assert.ok(markup.indexOf('data-action="open-entity-renames"') > markup.indexOf('data-action="export-entities"'));
+    assert.match(markup, /co-links[\s\S]*open-entity-renames[\s\S]*open-deleted-entities[\s\S]*open-entity-replacement/);
+    assert.match(markup, /am-signature/);
   }
 });
 
@@ -85,6 +84,7 @@ test("rename drawer loads on demand once, closes while loading and refreshes on 
   let calls = 0;
   const context = {
     _readOnly: false,
+    _refreshCoherenceDrawer() {},
     _entityRenamesState: { data: null, loading: false, error: null },
     _render() {},
     _errorText: (error) => error.message,
@@ -132,12 +132,10 @@ test("rename information icon uses the existing Home Assistant more-info action"
   assert.deepEqual(opened, ["sensor.current"]);
 });
 
-test("entity export is below deleted entities before and after a coherence scan", async () => {
-  const { renderCoherence } = await import("../frontend-src/views/coherence.js");
-  for (const result of [null, { results: [] }]) {
+test("entity export stays in the overflow menu with a busy guard", () => {
+  for (const result of [null, { scanned_at: "today" }]) {
     const markup = renderCoherence({ result, t: (key) => key, entityExportLoading: true });
-    assert.ok(markup.indexOf('data-action="export-entities"') > markup.indexOf('data-action="open-deleted-entities"'));
-    assert.match(markup, /data-action="export-entities" disabled/);
+    assert.match(markup, /<ha-dropdown-item value="export-entities" disabled>/);
     assert.match(markup, /coherence.export.loading/);
   }
 });
@@ -264,180 +262,104 @@ const coherenceResult = () => ({
   scanned_at: "2026-08-28T12:00:00+00:00",
 });
 
-test("coherence narrow cell keeps entity primary and metadata secondary in selected order", () => {
+function coherencePanel() {
   const panel = new Panel();
-  panel._coherenceTableState = {
-    search: "",
-    columnOrder: ["entity", "file", "type", "source", "line", "action"],
-    hiddenColumns: ["source"],
-    sortBy: "entity",
-    sortDirection: "asc",
-    groupBy: "",
-  };
-  const cell = panel._nativeCoherenceEntityCell({
-    entity: "sensor.missing_entity",
-    type: "Automatisation",
-    source: "Thermostat : bureau",
-    file: "automations.yaml",
-    line: "42",
-  }, true);
-
-  assert.equal(cell.children[0].textContent, "sensor.missing_entity");
-  assert.equal(
-    cell.children[1].textContent,
-    "automations.yaml · Automatisation · 42",
-  );
-});
-
-test("coherence result uses the native Home Assistant data-table toolbar without filters", () => {
-  const panel = new Panel();
+  panel._activeTab = "coherence";
+  panel._hass = { user: { is_admin: true }, states: { "sensor.new": { attributes: { friendly_name: "New <name>" } } } };
+  panel._t = (key, values) => key + (values?.count === undefined ? "" : " " + values.count);
   panel._coherence = coherenceResult();
-  const rendered = panel._renderCoherence();
-
-  assert.match(rendered, /hass-tabs-subpage-data-table/);
-  assert.match(rendered, /data-coherence-table-page/);
-  assert.doesNotMatch(rendered, /has-filters/);
-  assert.doesNotMatch(rendered, /\bclickable\b/);
-});
-
-test("coherence table exposes search, sorting, grouping and column settings", () => {
-  const panel = new Panel();
-  const tablePage = {
-    listeners: {},
-    addEventListener(name, callback) { this.listeners[name] = callback; },
-  };
-  panel.shadowRoot.querySelector = (selector) => (
-    selector === "[data-coherence-table-page]" ? tablePage : null
+  panel._coherence.scanned_at = "now";
+  panel._refreshCoherenceDrawer = () => {};
+  const old = panel._coherence.results[0];
+  Object.assign(old, { correction_target: "sensor.new", replacement_available: true });
+  panel._coherence.results.push(
+    { ...old, file: "scripts.yaml", line: 12, source_name: "Heating" },
+    { ...old, file: "notes.yaml", correction_target: null, replacement_available: false },
+    { ...old, entity_id: "light.old", correction_target: "light.new" },
+    { ...old, entity_id: "switch.old", correction_target: null, deleted_at: "yesterday", name: "Garage" },
+    { reference: "sensor.missing_entity", reference_type: "service", file: "other.yaml", line: 3, source_type: "script", link: old.link },
   );
-  panel._hass = {};
-  panel._coherence = coherenceResult();
-  panel.narrow = true;
-  panel._hydrateCoherenceTable();
+  return panel;
+}
 
-  assert.equal(tablePage.narrow, true);
-  assert.equal(tablePage.clickable, false);
-  assert.equal(tablePage.columns.entity.main, true);
-  assert.equal(tablePage.columns.entity.groupable, true);
-  assert.equal(tablePage.columns.entity.hideable, false);
-  assert.equal(tablePage.columns.type.groupable, undefined);
-  assert.equal(tablePage.columns.search_index.filterable, true);
-  assert.deepEqual(
-    tablePage.columnOrder,
-    ["entity", "target", "type", "source", "file", "line", "action"],
-  );
-  assert.equal(tablePage.initialSorting.column, "entity");
-  assert.equal(tablePage.initialSorting.direction, "asc");
-  assert.equal(tablePage.initialGroupColumn, undefined);
-  assert.equal(typeof tablePage.listeners["search-changed"], "function");
-  assert.equal(typeof tablePage.listeners["sorting-changed"], "function");
-  assert.equal(typeof tablePage.listeners["grouping-changed"], "function");
-  assert.equal(typeof tablePage.listeners["columns-changed"], "function");
-
-  tablePage.listeners["search-changed"]({ detail: { value: "thermostat" } });
-  assert.equal(panel._coherenceTableState.search, "thermostat");
-
-  tablePage.listeners["sorting-changed"]({
-    detail: { column: "file", direction: "desc" },
-  });
-  assert.equal(panel._coherenceTableState.sortBy, "file");
-  assert.equal(panel._coherenceTableState.sortDirection, "desc");
-
-  tablePage.listeners["grouping-changed"]({ detail: { value: "entity" } });
-  assert.equal(panel._coherenceTableState.groupBy, "entity");
-
-  tablePage.listeners["columns-changed"]({
-    detail: {
-      columnOrder: ["entity", "line", "file", "type", "source", "action"],
-      hiddenColumns: ["source"],
-    },
-  });
-  assert.deepEqual(
-    panel._coherenceTableState.columnOrder,
-    ["entity", "line", "file", "type", "source", "action", "target"],
-  );
-  assert.deepEqual(panel._coherenceTableState.hiddenColumns, ["source"]);
+test("grouping separates kinds, folds all sources into one proposal and escapes display names", () => {
+  const panel = coherencePanel();
+  const page = panel._renderCoherence();
+  assert.match(page, /coherence.overview.issues 4/);
+  assert.equal((page.match(/class="co-proposal"/g) ?? []).length, 2);
+  assert.match(page, /New &lt;name&gt;/);
+  assert.match(page, /coherence.overview.uses 3 · coherence.overview.files 3/);
+  assert.match(page, /coherence.overview.deleted/);
+  assert.match(page, /coherence.missing.service/);
+  assert.match(page, /coherence-search/);
+  assert.doesNotMatch(page, /data-table/);
 });
 
-test("coherence target and native checkboxes are available only for editable findings", async () => {
-  const panel = new Panel();
-  panel._hass = { user: { is_admin: true } };
-  panel._coherence = coherenceResult();
-  panel._coherence.results[0].correction_target = "sensor.current";
-  panel._coherence.results.push({
-    entity_id: "sensor.deleted", file: ".storage/core.config_entries", line: 1,
-    source_type: "file", source_name: "Home Assistant",
-  });
-  const bulk = {};
-  const nativeTable = { requestUpdate() { this.updated = true; } };
-  const tablePage = {
-    listeners: {},
-    addEventListener(name, callback) { this.listeners[name] = callback; },
-    querySelector() { return bulk; },
-    shadowRoot: { querySelector() { return nativeTable; } },
+test("search only refreshes the group list, and bulk preview only uses editable rows of matching groups", async () => {
+  const panel = coherencePanel();
+  const list = {};
+  const search = { addEventListener(event, callback) { this[event] = callback; } };
+  const page = { querySelector: (key) => key === "#coherence-search" ? search : key === "[data-coherence-list]" ? list : null };
+  panel.shadowRoot.querySelector = (key) => key === "[data-coherence-page]" ? page : null;
+  panel._render = () => assert.fail("Search must keep focus");
+  panel._hydrateCoherence();
+  search.value = "HEATING";
+  search.oninput();
+  assert.match(list.innerHTML, /sensor.new/);
+  assert.doesNotMatch(list.innerHTML, /light.new/);
+  let request;
+  panel._api.previewCoherenceCorrections = async (stamp, ids) => {
+    request = [stamp, ids];
+    return { replacements: [{ id: "change", old_entity_id: "sensor.missing_entity", new_entity_id: "sensor.new" }] };
   };
-  panel.shadowRoot.querySelector = () => tablePage;
-  panel._render = () => assert.fail("Selection must not remount the table");
-  panel._hydrateCoherenceTable();
-  const [editable, deleted] = tablePage.data;
-  assert.equal(editable.target, "sensor.current");
-  assert.match(editable.search_index, /sensor.current/);
-  assert.equal(editable.selectable, true);
-  assert.equal(deleted.selectable, false);
-  assert.equal(tablePage.selectable, true);
-  const listener = tablePage.listeners["selection-changed"];
-  listener({ detail: { value: [editable.id, deleted.id] } });
-  assert.deepEqual([...panel._selectedCoherenceIds], [editable.id]);
-  assert.equal(tablePage.selected, 1);
-  assert.equal(bulk.disabled, false);
-  panel._hydrateCoherenceTable();
-  await Promise.resolve();
-  assert.equal(tablePage.listeners["selection-changed"], listener);
-  assert.deepEqual(nativeTable._checkedRows, [editable.id]);
-  assert.equal(nativeTable.updated, true);
+  await handleCoherenceAction.call(panel, "review-coherence", { dataset: { scan: "stale" } });
+  assert.equal(request, undefined);
+  await handleCoherenceAction.call(panel, "review-coherence", { dataset: { scan: "now" } });
+  assert.deepEqual(request, ["now", [0, 1]]);
+  assert.equal(panel._entityReplacement.findings.length, 3);
+  assert.match(panel._renderCoherence(), /coherence.overview.manual[\s\S]*notes.yaml/);
+  search["wa-clear"]();
+  assert.match(list.innerHTML, /light.new/);
 });
 
-test("coherence mobile metadata includes the target and correct is available without an Open link", () => {
-  const panel = new Panel();
-  panel._hass = { user: { is_admin: true } };
-  const row = {
-    index: 0, entity: "sensor.old", target: "sensor.current", type: "File",
-    source: "Source", file: "config.yaml", line: "4",
-  };
-  const cell = panel._nativeCoherenceEntityCell(row, true);
-  assert.match(cell.children[1].textContent, /sensor.current/);
-  const action = panel._nativeCoherenceActionCell(row).children[0];
-  assert.equal(action.tagName, "HA-BUTTON");
-  assert.equal(action.textContent, panel._t("coherence.correction.button"));
-  assert.equal(typeof action.listeners.click, "function");
-});
-
-test("replace is offered only for supported findings without an automatic target", () => {
-  const panel = new Panel();
-  panel._hass = { user: { is_admin: true } };
-  panel._coherence = { results: [
-    { entity_id: "sensor.deleted", file: "config.yaml", line: 1, replacement_available: true },
-    { entity_id: "sensor.known", file: "config.yaml", line: 2, replacement_available: true, correction_target: "sensor.current" },
-    { entity_id: "sensor.internal", file: ".storage/core.config_entries", line: 1 },
-    { reference_type: "zha_device_ieee", reference: "00:11:22:33:44:55:66:77", file: "config.yaml", line: 3 },
-  ] };
-  panel._render = () => {};
-  const rows = panel._coherenceTableRows();
-  const replace = panel._nativeCoherenceActionCell(rows[0]).children[0];
-  assert.equal(replace.textContent, panel._t("coherence.replacement.apply"));
-  assert.equal(replace.children[0].attributes.icon, "mdi:swap-horizontal");
-  replace.listeners.click({ stopPropagation() {} });
-  assert.equal(panel._entityReplacement.old_entity_id, "sensor.deleted");
-  assert.equal(panel._entityReplacement.new_entity_id, "");
-  assert.equal(panel._entityReplacement.coherenceCorrection, undefined);
-  assert.equal(panel._nativeCoherenceActionCell(rows[1]).children[0].textContent, panel._t("coherence.correction.button"));
-  const actions = panel._nativeCoherenceActionCell(rows[2]).children;
-  assert.equal(actions.length, 1);
-  assert.equal(actions[0].tagName, "HA-ICON-BUTTON");
-  assert.equal(actions[0].children[0].attributes.icon, "mdi:eye-off-outline");
-  assert.equal(panel._nativeCoherenceActionCell(rows[3]).children.length, 0);
-
+test("manual choice pre-fills only the missing entity and respects a source-only detail", async () => {
+  const panel = coherencePanel();
+  const open = (rowIndex) => handleCoherenceAction.call(panel, "open-coherence-group", { dataset: { rowIndex, scan: "now" } });
+  await open(4);
+  assert.equal(panel._entityReplacement.old_entity_id, "switch.old");
+  assert.match(panel._renderCoherence(), /data-replacement-field="new_entity_id"/);
+  assert.match(panel._renderCoherence(), /ignore-coherence-entity/);
+  await open(5);
+  assert.equal(panel._entityReplacement.detailOnly, true);
+  assert.doesNotMatch(panel._renderCoherence(), /data-replacement-field|ignore-coherence-entity/);
+  let navigated;
+  panel._navigate = (path) => { navigated = path; };
+  await handleCoherenceAction.call(panel, "open-coherence-source", { dataset: { rowIndex: 5 } });
+  assert.equal(navigated, "/config/automation/edit/123");
+  assert.equal(panel._entityReplacement, null);
   panel._hass.user.is_admin = false;
-  assert.equal(panel._nativeCoherenceActionCell(rows[0]).children.length, 0);
+  await open(0);
+  assert.equal(panel._entityReplacement, null);
+});
+
+test("trigger IDs stay scoped to each automation even if their text is identical", () => {
+  const panel = coherencePanel();
+  panel._coherence.results = ["first", "second"].map((source_name) => ({
+    source_name, source_type: "automation", reference_type: "trigger_id", reference: "missing", file: "automations.yaml", line: 4,
+  }));
+  assert.match(panel._renderCoherence(), /coherence.overview.issues 2/);
+});
+
+test("clean scans show only real recent changes, incomplete scans preserve warnings", () => {
+  const panel = coherencePanel();
+  panel._coherence = { scanned_at: new Date().toISOString(), results: [] };
+  assert.match(panel._renderCoherence(), /coherence.overview.clear/);
+  assert.doesNotMatch(panel._renderCoherence(), /coherence.overview.recent|ha-input-search/);
+  panel._coherence.recent_corrections = [{ old_entity_id: "sensor.old", new_entity_id: "sensor.new", count: 2, applied_at: "today" }];
+  assert.match(panel._renderCoherence(), /coherence.overview.recent[\s\S]*sensor.old[\s\S]*sensor.new/);
+  panel._coherence.files_skipped = 1;
+  assert.match(panel._renderCoherence(), /coherence.stats.skipped/);
+  assert.doesNotMatch(panel._renderCoherence(), /coherence.overview.clear/);
 });
 
 test("ignoring an entity saves it before rescanning and preserves the exclusion if the scan fails", async () => {
@@ -461,11 +383,13 @@ test("ignoring an entity saves it before rescanning and preserves the exclusion 
       return result;
     },
   };
-  const [button] = panel._nativeCoherenceActionCell(panel._coherenceTableRows()[0]).children;
-  assert.equal(button.attributes.title, `coherence.ignore.button: ${entityId}`);
-  assert.equal(button.attributes["aria-label"], button.attributes.title);
-  button.listeners.click({ stopPropagation() {} });
-  await new Promise((resolve) => setImmediate(resolve));
+  panel._refreshCoherenceDrawer = () => {};
+  const button = { dataset: { entityId } };
+  panel._confirmAction = async () => false;
+  await handleCoherenceAction.call(panel, "ignore-coherence-entity", button);
+  assert.equal(calls.length, 0);
+  panel._confirmAction = async () => true;
+  await handleCoherenceAction.call(panel, "ignore-coherence-entity", button);
   assert.deepEqual(calls, [
     { type: "alert_manager/coherence/ignored_entities/add", entity_id: entityId },
     { type: "alert_manager/coherence/scan", after_current: true },
@@ -475,103 +399,33 @@ test("ignoring an entity saves it before rescanning and preserves the exclusion 
   assert.deepEqual(panel._notice, { kind: "error", text: `coherence.ignore.scan_error: ${entityId}` });
   assert.equal(panel._coherenceLoading, false);
 
-  button.listeners.click({ stopPropagation() {} });
-  await new Promise((resolve) => setImmediate(resolve));
+  await handleCoherenceAction.call(panel, "ignore-coherence-entity", button);
   assert.equal(panel._coherence, result);
   assert.deepEqual(panel._notice, { kind: "success", text: `coherence.ignore.success: ${entityId}` });
 });
 
-test("coherence reserves room for Replace, Ignore and Open together", () => {
-  const panel = new Panel();
-  const tablePage = { addEventListener() {} };
-  panel.shadowRoot.querySelector = (selector) => (
-    selector === "[data-coherence-table-page]" ? tablePage : null
-  );
-  panel._hass = { user: { is_admin: true } };
-  panel._coherence = coherenceResult();
-  panel._coherence.results[0].replacement_available = true;
-  panel._hydrateCoherenceTable();
-
-  const { action } = tablePage.columns;
-  const cell = action.template(tablePage.data[0]);
-  assert.deepEqual(cell.children.map((button) => button.children[0].attributes.icon), [
-    "mdi:swap-horizontal", "mdi:eye-off-outline", "mdi:open-in-new",
-  ]);
-  assert.match(cell.style.cssText, /--ha-icon-button-size:40px/);
-  assert.equal(action.minWidth, "calc(168px + 72px * var(--ha-font-size-scale, 1))");
-});
-
-test("coherence opens the exact Home Assistant target only through the Open button", () => {
-  const panel = new Panel();
-  const tablePage = {
-    listeners: {},
-    addEventListener(name, callback) { this.listeners[name] = callback; },
+test("restoring a reference retains other draft edits and queues a fresh scan", async () => {
+  const panel = coherencePanel();
+  panel._settingsDraft = { coherence_ignored_entity_references: ["light.old", "sensor.draft"] };
+  panel._config = { coherence_ignored_entity_references: ["light.old"] };
+  panel._refreshCoherenceData = () => {};
+  panel._confirmAction = async () => true;
+  const calls = [];
+  panel._hass.callWS = async (message) => {
+    calls.push(message);
+    return message.entity_id ? { ignored_entity_references: [] } : coherenceResult();
   };
-  panel.shadowRoot.querySelector = (selector) => (
-    selector === "[data-coherence-table-page]" ? tablePage : null
-  );
-  panel._hass = {};
-  panel._coherence = coherenceResult();
-  panel._hydrateCoherenceTable();
-
-  let navigated = null;
-  panel._navigate = (path, newTab) => { navigated = [path, newTab]; };
-  assert.equal(tablePage.listeners["row-click"], undefined);
-  const button = tablePage.columns.action.template(tablePage.data[0]).children[0];
-  assert.equal(button.tagName, "HA-ICON-BUTTON");
-  assert.equal(button.attributes["aria-label"], panel._t("coherence.open"));
-  assert.equal(button.attributes.title, panel._t("coherence.open"));
-  assert.equal(button.textContent, "");
-  button.listeners.click({ stopPropagation() {} });
-  assert.deepEqual(navigated, ["/config/automation/edit/123", true]);
-
-  let moreInfo = null;
-  panel._openMoreInfo = (entityId) => { moreInfo = entityId; };
-  tablePage.data[0].link = { type: "more_info", entity_id: "sensor.template_result" };
-  const moreInfoButton = tablePage.columns.action.template(tablePage.data[0]).children[0];
-  moreInfoButton.listeners.click({ stopPropagation() {} });
-  assert.equal(moreInfo, "sensor.template_result");
-});
-
-test("native findings show their type on desktop and mobile and only link to the source", async () => {
-  const { coherenceStatsMarkup } = await import("../frontend-src/views/coherence.js");
-  const panel = new Panel();
-  panel._hass = { user: { is_admin: true } };
-  panel._t = (key) => key;
-  const kinds = ["service", "device_id", "area_id", "label_id", "floor_id", "trigger_id", "config_entry_id"];
-  panel._coherence = {
-    checks: { service: "partial", trigger_id: "partial", area_id: "metadata_error" },
-    results: kinds.map((kind) => ({
-      reference_type: kind, reference: "sensor.old", file: "a.yaml", line: 42,
-      source_type: "automation", link: { type: "navigate", path: "/config/automation/edit/one" },
-      replacement_available: true, correction_target: "sensor.new",
-    })),
-  };
-  const rows = panel._coherenceTableRows();
-  assert.equal(rows.length, kinds.length);
-  for (const [index, row] of rows.entries()) {
-    assert.equal(row.message, `coherence.missing.${kinds[index]}`);
-    assert.ok(row.search_index.includes(row.message));
-    assert.equal(row.selectable, false);
-    assert.equal(row.ignorable, false);
-    assert.equal(row.replaceable, false);
-    const buttons = panel._nativeCoherenceActionCell(row).children;
-    assert.equal(buttons.length, 1);
-    assert.equal(buttons[0].tagName, "HA-ICON-BUTTON");
-    for (const narrow of [false, true]) {
-      const cell = panel._nativeCoherenceEntityCell(row, narrow);
-      assert.equal(cell.children[0].textContent, "sensor.old");
-      assert.equal(cell.children[1].textContent, row.message);
-    }
-  }
-  const stats = coherenceStatsMarkup.call(panel);
-  assert.match(stats, /coherence.metadata_error/);
-  assert.match(stats, /coherence.actions_partial/);
-  assert.match(stats, /coherence.triggers_partial/);
+  await handleCoherenceAction.call(panel, "open-coherence-ignored");
+  assert.match(panel._renderCoherence(), /unignore-coherence-entity/);
+  await handleCoherenceAction.call(panel, "unignore-coherence-entity", { dataset: { entityId: "light.old" } });
+  assert.deepEqual(calls, [{ type: "alert_manager/coherence/ignored_entities/remove", entity_id: "light.old" },
+    { type: "alert_manager/coherence/scan", after_current: true }]);
+  assert.deepEqual(panel._settingsDraft.coherence_ignored_entity_references, ["sensor.draft"]);
+  assert.deepEqual(panel._config.coherence_ignored_entity_references, []);
 });
 
 test("coherence keeps legacy entity reports and renders IEEE references with their source link", async () => {
-  const { coherenceTableRows, coherenceStatsMarkup } = await import("../frontend-src/views/coherence.js");
+  const { coherenceFindings, coherenceStatsMarkup } = await import("../frontend-src/views/coherence.js");
   const context = {
     _coherence: {
       results: [
@@ -583,7 +437,7 @@ test("coherence keeps legacy entity reports and renders IEEE references with the
     },
     _t: (key) => key,
   };
-  const rows = coherenceTableRows.call(context);
+  const rows = coherenceFindings.call(context);
   assert.equal(rows[0].entity, "sensor.old");
   assert.equal(rows[0].message, "");
   assert.equal(rows[1].entity, "5c:02:72:ff:fe:d9:be:ec");
@@ -600,10 +454,10 @@ test("coherence Open uses the rule editor and respects read-only access", () => 
   const opened = [];
   panel._openRuleEditor = (...args) => opened.push(args);
   const row = { link: { type: "custom_rule", path: "rule-1" } };
-  panel._nativeCoherenceActionCell(row).children[0].listeners.click({ stopPropagation() {} });
+  panel._openCoherenceLink(row.link);
   assert.deepEqual(opened, [["rule-1", { navigate: true }]]);
   panel._hass.user.is_admin = false;
-  panel._nativeCoherenceActionCell(row).children[0].listeners.click({ stopPropagation() {} });
+  panel._openCoherenceLink(row.link);
   assert.equal(opened.length, 1);
 });
 

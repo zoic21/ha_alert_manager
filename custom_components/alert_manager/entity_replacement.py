@@ -6,8 +6,10 @@ import asyncio
 import json
 import logging
 import os
+from collections import Counter
 from dataclasses import dataclass, field, replace
 from io import StringIO
+from itertools import islice
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -15,6 +17,7 @@ from uuid import uuid4
 import yaml
 from homeassistant.core import HomeAssistant, valid_entity_id
 from homeassistant.helpers import entity_registry as er
+from homeassistant.util import dt as dt_util
 from homeassistant.util.file import write_utf8_file_atomic
 from homeassistant.util.yaml import Secrets, parse_yaml
 from yaml.nodes import MappingNode, ScalarNode, SequenceNode
@@ -31,6 +34,7 @@ from .coherence import (
     _Source,
     _walk,
     configuration_scan_metadata,
+    recent_corrections,
 )
 from .transactions import async_finish_non_interruptible
 
@@ -202,7 +206,9 @@ def _replacement_file(
 
 
 def replacement_contents(
-    files: list[ReplacementFile], selected: set[str]
+    files: list[ReplacementFile],
+    selected: set[str],
+    counts: Counter[tuple[str, str]] | None = None,
 ) -> list[tuple[ReplacementFile, str]]:
     """Validate the full candidate batch before any file or dashboard is saved."""
     known = {row["id"] for item in files for row in item.occurrences}
@@ -213,6 +219,8 @@ def replacement_contents(
         rows = [row for row in item.occurrences if row["id"] in selected]
         if not rows:
             continue
+        if counts is not None:
+            counts.update((row["old_entity_id"], row["new_entity_id"]) for row in rows)
         content = item.content
         for row in sorted(rows, key=lambda row: row["start"], reverse=True):
             content = (
@@ -358,6 +366,7 @@ class EntityReplacement:
     def __init__(self, hass: HomeAssistant) -> None:
         self.hass = hass
         self._lock = asyncio.Lock()
+        self.recent_corrections: list[dict[str, Any]] = []
         self._preview_id: str | None = None
         self._files: list[ReplacementFile] = []
         self._prepared_ids: set[str] | None = None
@@ -648,9 +657,11 @@ class EntityReplacement:
             if preview_id != self._preview_id or selected != self._prepared_ids:
                 raise ValueError("replacement_preview_stale")
             self._validate_selected_targets(selected)
+            counts: Counter[tuple[str, str]] = Counter()
             changes = await self.hass.async_add_executor_job(
-                replacement_contents, self._files, selected
+                replacement_contents, self._files, selected, counts
             )
+            previous = recent_corrections(self.hass)
             await self.hass.async_add_executor_job(verify_files, changes)
             await self.hass.async_add_executor_job(verify_native_files, changes)
             for item, _ in changes:
@@ -710,6 +721,17 @@ class EntityReplacement:
                     if rollback_failed
                     else "replacement_failed"
                 ) from err
+            applied_at = dt_util.now().isoformat()
+            recent = [
+                {
+                    "old_entity_id": old,
+                    "new_entity_id": new,
+                    "count": count,
+                    "applied_at": applied_at,
+                }
+                for (old, new), count in islice(counts.items(), 4)
+            ]
+            self.recent_corrections = (recent + previous)[:4]
             self._preview_id = None
             self._prepared_ids = None
             self._files = []

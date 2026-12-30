@@ -4,6 +4,7 @@ import { settingsStyles } from "./settings-styles.js";
 import { ruleEditorStyles } from "./rule-editor-styles.js";
 import { stateStyles } from "./state-styles.js";
 import { activityStyles } from "./activity-styles.js";
+import { coherenceStyles } from "./coherence-styles.js";
 import { responsiveStyles } from "./responsive-styles.js";
 
 export const panelStyles = () => [
@@ -13,5 +14,6 @@ export const panelStyles = () => [
   ruleEditorStyles,
   stateStyles,
   activityStyles,
+  coherenceStyles,
   responsiveStyles,
 ].join("\n\n");

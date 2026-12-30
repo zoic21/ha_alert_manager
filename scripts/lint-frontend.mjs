@@ -28,7 +28,7 @@ for (const token of ["eval(", "new Function(", "document.cookie"] ) {
   if (source.includes(token)) throw new Error(`Forbidden frontend construct: ${token}`);
 }
 const localStorageUses = source.match(/window\.localStorage/g) ?? [];
-if (localStorageUses.length !== 6 || source.includes("globalThis.localStorage")) {
+if (localStorageUses.length !== 4 || source.includes("globalThis.localStorage")) {
   throw new Error("Frontend storage must stay limited to the namespaced table preferences");
 }
 if (!source.includes("customElements.define")) {

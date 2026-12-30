@@ -6,20 +6,23 @@
 
 ## Run a scan
 
-As an administrator, select **Coherence → Run scan**. The Home Assistant button
+As an administrator, open **Coherence**. Choose **Run scan** the first time, or
+use the refresh icon alongside **Last scan**. The Home Assistant button
 `button.alert_manager_check_coherence` runs the same scan.
 
-The latest report survives restarts. After an update, check **Last scan** and
-run a new scan to include the latest checks.
-
-On mobile, the introduction and results scroll together. The detailed explanation
-is collapsed under **About the analysis** to leave more room for the results.
+The latest report survives restarts. Open **Scan report** from the menu for the
+date, coverage and duration. Any incomplete checks and reports older than 48
+hours are flagged on the page. After an update, run a new scan to include the
+latest checks.
 
 ## Read the results
 
-Search by identifier, source or message, such as **Action not found**. Use
-**Open** to go to the source when a link is available. If you edit the source
-yourself, save your changes and run another scan.
+The overview groups uses of each missing reference by identifier and type.
+Trigger IDs are scoped to their automation. Search for a source, filename,
+identifier, suggested target or message such as **Action not found**. Matching
+groups include all their uses. Open a group to review its sources in the side
+panel or mobile sheet. Use the link next to a source to open it in Home
+Assistant when available. Run another scan after editing a source yourself.
 
 | Finding | What to check |
 | --- | --- |
@@ -37,20 +40,23 @@ records the last scan time.
 
 ### Correct missing entities
 
-When a missing entity appears in the retained rename history and its source can be
-edited, the table shows its current **Target entity** and a **Correct** button.
-Successive renames resolve to the current registry identity. Deleted entities,
-read-only sources and sources outside the replacement workflow cannot be selected.
+**Suggested fixes** shows editable references with a known rename. The current
+target comes from the same registry entry, including after several renames.
+Open a card to check a single reference or choose **Review all** to preview
+all suggested fixes matching the current search. A scan can report a single
+line that contains several occurrences. The preview lists each occurrence
+separately, with its source, file, line and column. Clear the checkboxes for
+any uses you want to keep. Read-only sources remain visible for manual review.
 
-Use the table's selection control to check several correctable rows, then choose
-**Correct selected rows**. The confirmation lists each old identifier and its target,
-with the affected source and location. Only references on the selected lines are
-included, through the same native Home Assistant APIs or YAML replacement workflow
-described below. After a successful correction, a new scan refreshes the findings.
-Follow the reload or ESPHome installation instructions shown in the result.
+**Apply** writes the checked occurrences and runs a new scan. Follow the reload
+or ESPHome installation instructions in the result. When there are no findings,
+**Recent fixes** shows up to four successful identifier changes made through
+Alert Manager, with the occurrence count and time. Only changes recorded since
+this feature was installed are available. The next successful scan saves this
+summary with the report.
 
-When no automatic correction is available but the source supports replacement,
-**Replace** opens entity replacement with the missing identifier already filled in.
+**Needs review** includes references without a known correction. When the source
+is editable, **Choose target** opens the missing identifier already filled in.
 Choose the new entity and preview all matching references across the supported
 configuration, not just the file or line you clicked. All occurrences are selected
 by default; uncheck any you want to keep.
@@ -116,8 +122,9 @@ ESPHome's generated `.esphome` directories are excluded from scans and reference
 
 The `bubble_card` directory and its subdirectories are excluded from file scanning to avoid false positives from module code and example entity references. Dashboard configurations outside that directory are still checked.
 
-Use **Ignore entity** (eye-off icon) to exclude an entity ID and refresh the
-report. The exclusion survives restarts. If you ignore the entity
+Open one entity and confirm **Ignore this entity** to exclude its ID and refresh
+the report. To undo an exclusion, open **Ignored references** from the scan
+menu and confirm **Include again**. Both actions trigger a fresh scan. The exclusion survives restarts. If you ignore the entity
 `script.evening`, the scan still checks calls to the action `script.evening`.
 
 In **Configuration → Coherence analysis**, **References ignored by the coherence
@@ -157,7 +164,7 @@ The page provides the latest **50 deleted entities** still retained by Home Assi
 
 ## Entity rename history
 
-**Entity renames**, in the adjacent button column, opens the latest **500 entity ID
+**Renames** opens the latest **500 entity ID
 changes**, grouped by entity with the most recently renamed entity first. Each row
 shows the first and last recorded IDs, the number of changes and the latest change's
 date in your Home Assistant locale. Expand a row to see every retained step in
@@ -181,7 +188,7 @@ restricted to administrators, as with the rest of Coherence.
 
 ## Export all Home Assistant entities
 
-Below **Deleted entities**, **Export entities (JSON)** downloads a private,
+In the scan menu, **Export entities (JSON)** downloads a private,
 versioned JSON snapshot. It is available to administrators, even before the first
 coherence scan. It does not run a scan or change any entity, alert or configuration.
 
@@ -229,7 +236,7 @@ Home Assistant log identify the entity and attribute without including its value
 Before applying replacements, make sure you have a recent Home Assistant backup
 that includes your configuration.
 
-**Entity replacement** is available to administrators before or after a coherence
+**Replace an entity** is available to administrators before or after a coherence
 scan. Select or type the previous and new entity IDs, then choose **Preview**.
 The new ID must exist in Home Assistant's states or entity registry;
 the previous ID may belong to a deleted entity. This replaces references and does
@@ -238,7 +245,7 @@ not rename an entity or change its history.
 The preview counts every physical occurrence, including multiple references on one
 line. It shows automation, script, scene, template and dashboard/view names, with
 the file, line and column underneath. Blueprint instances retain their automation
-or script name. Uncheck any occurrence to leave it unchanged, then choose **Replace**.
+or script name. Uncheck any occurrence to leave it unchanged, then choose **Apply**.
 
 | Source | Save and activation |
 | --- | --- |

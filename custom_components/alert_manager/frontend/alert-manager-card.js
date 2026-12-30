@@ -168,7 +168,6 @@ const ACTION_ICONS = Object.freeze({
   "export-entities": "mdi:download",
   "close-entity-export": "mdi:close",
   "download-entities": "mdi:download",
-  "correct-selected-coherence": "mdi:check-all",
 });
 
 // Source: frontend-src/utils/integration-entities.js
@@ -513,6 +512,10 @@ class AlertManagerApi {
     return this.call({ type: "alert_manager/coherence/entities/export" });
   }
 
+  deletedEntities() {
+    return this.call({ type: "alert_manager/coherence/deleted_entities/list" });
+  }
+
   entityRenames() {
     return this.call({ type: "alert_manager/coherence/entity_renames/list" });
   }
@@ -534,6 +537,13 @@ class AlertManagerApi {
   ignoreCoherenceEntity(entityId) {
     return this.call({
       type: "alert_manager/coherence/ignored_entities/add",
+      entity_id: entityId,
+    });
+  }
+
+  unignoreCoherenceEntity(entityId) {
+    return this.call({
+      type: "alert_manager/coherence/ignored_entities/remove",
       entity_id: entityId,
     });
   }

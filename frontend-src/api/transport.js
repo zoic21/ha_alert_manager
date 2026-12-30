@@ -22,6 +22,10 @@ export class AlertManagerApi {
     return this.call({ type: "alert_manager/coherence/entities/export" });
   }
 
+  deletedEntities() {
+    return this.call({ type: "alert_manager/coherence/deleted_entities/list" });
+  }
+
   entityRenames() {
     return this.call({ type: "alert_manager/coherence/entity_renames/list" });
   }
@@ -43,6 +47,13 @@ export class AlertManagerApi {
   ignoreCoherenceEntity(entityId) {
     return this.call({
       type: "alert_manager/coherence/ignored_entities/add",
+      entity_id: entityId,
+    });
+  }
+
+  unignoreCoherenceEntity(entityId) {
+    return this.call({
+      type: "alert_manager/coherence/ignored_entities/remove",
       entity_id: entityId,
     });
   }

@@ -1785,7 +1785,6 @@ export function syncNarrowTableHeaderBackgrounds() {
     const styleId = "alert-manager-narrow-table-header-style";
     for (const selector of [
       "[data-rules-table-page]",
-      "[data-coherence-table-page]",
     ]) {
       const root = this.shadowRoot?.querySelector?.(selector)?.shadowRoot;
       if (!root || root.querySelector?.(`#${styleId}`)) continue;

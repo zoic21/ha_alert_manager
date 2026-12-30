@@ -97,7 +97,7 @@ export function setHass(value) {
       this._editingRule = null;
       this._selectedAlertIds?.clear();
       this._selectedHistoryIds?.clear();
-      this._selectedCoherenceIds?.clear();
+      this._coherenceSearch = "";
       this._entityReplacement = null;
       this._selectionMode = this._historySelectionMode = false;
     }

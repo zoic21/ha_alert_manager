@@ -13,7 +13,10 @@ import yaml
 from test_entity_replacement import Dashboard, apply, write
 from test_websocket import Connection
 
-from custom_components.alert_manager.coherence import async_scan_configuration
+from custom_components.alert_manager.coherence import (
+    async_run_coherence_scan,
+    async_scan_configuration,
+)
 from custom_components.alert_manager.const import DATA_COHERENCE_RESULT, DATA_MANAGER
 from custom_components.alert_manager.manager import AlertManager
 from custom_components.alert_manager.websocket import (
@@ -99,6 +102,7 @@ def test_report_resolves_final_name_and_only_editable_references(
             "light.old",
         }
         assert {row["file"] for row in correctable} == {"config.yaml"}
+        assert all(row["renamed_at"] for row in correctable)
         assert {row["correction_target"] for row in correctable} == {"light.current"}
         replaceable = [
             row for row in snapshot["results"] if row.get("replacement_available")
@@ -192,6 +196,13 @@ def test_batch_edits_only_selected_lines_with_multiple_targets_in_one_file(
         }
         result = await apply(manager.entity_replacement, preview)
         assert result["replacement_count"] == 3
+        assert {
+            row["old_entity_id"]: row["count"]
+            for row in manager.entity_replacement.recent_corrections
+        } == {
+            "light.old": 2,
+            "sensor.old": 1,
+        }
         assert yaml.safe_load(path.read_text()) == {
             "entities": ["light.current", "sensor.current", "light.current"],
             "entity_id": "light.old",
@@ -344,5 +355,58 @@ def test_correction_transport_enforces_permissions_and_report_identity(
         assert allowed.errors[-1][1] == "replacement_preview_stale"
         await websocket_coherence_corrections_preview(manager.hass, allowed, message)
         assert allowed.results[-1][1]["coherence_correction"]
+
+    asyncio.run(run())
+
+
+def test_only_confirmed_changes_appear_in_bounded_recent_corrections(manager, tmp_path):
+    """Only the chosen occurrence is recorded, surviving subsequent scans."""
+    write(tmp_path, "config.yaml", "entities: [light.old, light.old]\n")
+
+    async def run():
+        await manager.async_setup()
+        original = await report(manager)
+        original["recent_corrections"] = [
+            {
+                "old_entity_id": f"sensor.old_{i}",
+                "new_entity_id": "sensor.current",
+                "count": 1,
+                "applied_at": datetime.now(UTC).isoformat(),
+            }
+            for i in range(4)
+        ]
+        replacement = manager.entity_replacement
+        preview = await replacement.async_preview("light.old", "light.current")
+        assert not replacement.recent_corrections
+        selected = [preview["replacements"][0]["id"]]
+        await apply(replacement, preview, selected)
+        saved = await async_run_coherence_scan(manager.hass)
+        changes = saved["recent_corrections"]
+        assert len(changes) == 4
+        assert changes[0]["old_entity_id"] == "light.old"
+        assert changes[0]["count"] == 1
+        assert changes[1:] == original["recent_corrections"][:3]
+        replacement.recent_corrections = []
+        again = await async_run_coherence_scan(manager.hass)
+        assert again["recent_corrections"] == changes
+        await manager.async_unload()
+
+    asyncio.run(run())
+
+
+def test_deleted_details_are_attached_to_the_snapshot_only(manager, tmp_path):
+    write(tmp_path, "config.yaml", "entity_id: light.gone\n")
+    manager.hass.entity_registry.deleted_entities = {
+        ("light", "test", "1"): SimpleNamespace(
+            entity_id="light.gone", name="Desk", modified_at=datetime.now(UTC)
+        )
+    }
+
+    async def run():
+        stored = await report(manager)
+        snapshot = await manager.async_coherence_snapshot(stored)
+        assert snapshot["results"][0]["name"] == "Desk"
+        assert "deleted_at" not in stored["results"][0]
+        assert "correction_target" not in snapshot["results"][0]
 
     asyncio.run(run())

@@ -33,7 +33,7 @@ export function observePanelTabs() {
     compact = next;
     const tabs = this._tabs();
     this.shadowRoot.querySelectorAll(
-      "#panel-shell, [data-coherence-table-page], [data-rules-table-page]",
+      "#panel-shell, [data-rules-table-page]",
     ).forEach((page) => { page.tabs = tabs; });
   });
   this._tabObserver.observe(this);

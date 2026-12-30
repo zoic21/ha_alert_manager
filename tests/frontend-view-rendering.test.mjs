@@ -124,16 +124,16 @@ test("coherence rendering receives scan state and statistics explicitly", () => 
   });
   assert.match(empty, /data-action="scan-coherence" disabled/);
   assert.match(empty, /coherence.scanning/);
-  assert.match(empty, /appearance="outlined" data-action="open-deleted-entities"/);
+  assert.match(empty, /appearance="plain" data-action="open-deleted-entities"/);
 
   const scanned = renderCoherence({
-    result: { issue_count: 1 },
+    result: { issue_count: 1 }, drawerKind: "coherence-report",
     loading: false,
     pageMessages: "<ha-alert>ok</ha-alert>",
     statsMarkup: "<strong>1</strong>",
     t,
   });
-  assert.match(scanned, /data-coherence-table-page/);
+  assert.match(scanned, /data-coherence-page/);
   assert.match(scanned, /<strong>1<\/strong>/);
 });
 
@@ -153,7 +153,7 @@ test("deleted entity drawer renders retained registry entries safely", () => {
     t,
   });
 
-  assert.match(markup, /class="side-drawer deleted-entities-drawer"/);
+  assert.match(markup, /class="side-drawer deleted-entities-drawer configuration-drawer"/);
   assert.match(markup, /sensor\.deleted_&lt;unsafe&gt;/);
   assert.match(markup, /Old sensor/);
   assert.match(markup, /24\/08\/2026 12:00:00/);

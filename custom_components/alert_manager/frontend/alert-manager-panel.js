@@ -157,7 +157,6 @@ const ACTION_ICONS = Object.freeze({
   "export-entities": "mdi:download",
   "close-entity-export": "mdi:close",
   "download-entities": "mdi:download",
-  "correct-selected-coherence": "mdi:check-all",
 });
 
 // Source: frontend-src/utils/integration-entities.js
@@ -206,7 +205,7 @@ function observePanelTabs() {
     compact = next;
     const tabs = this._tabs();
     this.shadowRoot.querySelectorAll(
-      "#panel-shell, [data-coherence-table-page], [data-rules-table-page]",
+      "#panel-shell, [data-rules-table-page]",
     ).forEach((page) => { page.tabs = tabs; });
   });
   this._tabObserver.observe(this);
@@ -272,6 +271,10 @@ class AlertManagerApi {
     return this.call({ type: "alert_manager/coherence/entities/export" });
   }
 
+  deletedEntities() {
+    return this.call({ type: "alert_manager/coherence/deleted_entities/list" });
+  }
+
   entityRenames() {
     return this.call({ type: "alert_manager/coherence/entity_renames/list" });
   }
@@ -293,6 +296,13 @@ class AlertManagerApi {
   ignoreCoherenceEntity(entityId) {
     return this.call({
       type: "alert_manager/coherence/ignored_entities/add",
+      entity_id: entityId,
+    });
+  }
+
+  unignoreCoherenceEntity(entityId) {
+    return this.call({
+      type: "alert_manager/coherence/ignored_entities/remove",
       entity_id: entityId,
     });
   }
@@ -380,27 +390,13 @@ const esc = (value) =>
 // Source: frontend-src/utils/table-preferences.js
 const TABLE_PREFERENCES_KEY = "alert-manager-table-preferences-v1";
 
-const COHERENCE_TABLE_PREFERENCES_KEY = "alert-manager-coherence-table-preferences-v1";
-
 const RULES_TABLE_PREFERENCES_KEY = "alert-manager-rules-table-preferences-v1";
 
 const COHERENCE_STALE_MS = 48 * 60 * 60 * 1000;
 
-const COHERENCE_COLUMNS = ["entity", "target", "type", "source", "file", "line", "action"];
-
-const COHERENCE_SECONDARY_COLUMNS = new Set(["target", "type", "source", "file", "line"]);
-
 const RULES_COLUMNS = ["name", "entities", "condition", "duration", "enabled"];
 
 const RULES_SECONDARY_COLUMNS = new Set(["entities", "condition", "duration"]);
-
-const DEFAULT_COHERENCE_TABLE_STATE = Object.freeze({
-  columnOrder: Object.freeze([...COHERENCE_COLUMNS]),
-  hiddenColumns: Object.freeze([]),
-  sortBy: "entity",
-  sortDirection: "asc",
-  groupBy: "",
-});
 
 const DEFAULT_RULES_TABLE_STATE = Object.freeze({
   columnOrder: Object.freeze([...RULES_COLUMNS]),
@@ -525,56 +521,6 @@ function saveTablePreferences() {
 
 function tablePreferencesObject(value) {
     return value && typeof value === "object" && !Array.isArray(value) ? value : {};
-}
-
-function ensureCoherenceTableState() {
-    if (this._coherenceTableState) return this._coherenceTableState;
-    let stored = {};
-    try {
-      stored = tablePreferencesObject(JSON.parse(window.localStorage?.getItem(COHERENCE_TABLE_PREFERENCES_KEY) ?? "{}"));
-    } catch (_error) {
-      stored = {};
-    }
-    const storedOrder = Array.isArray(stored.columnOrder)
-      ? stored.columnOrder.filter((column, index, columns) => (
-        COHERENCE_COLUMNS.includes(column) && columns.indexOf(column) === index
-      ))
-      : [];
-    this._coherenceTableState = {
-      search: "",
-      columnOrder: [
-        ...storedOrder,
-        ...COHERENCE_COLUMNS.filter((column) => !storedOrder.includes(column)),
-      ],
-      hiddenColumns: Array.isArray(stored.hiddenColumns)
-        ? stored.hiddenColumns.filter((column) => (
-          COHERENCE_COLUMNS.includes(column) && column !== "entity"
-        ))
-        : [],
-      sortBy: COHERENCE_COLUMNS.includes(stored.sortBy) && stored.sortBy !== "action"
-        ? stored.sortBy
-        : DEFAULT_COHERENCE_TABLE_STATE.sortBy,
-      sortDirection: ["asc", "desc"].includes(stored.sortDirection)
-        ? stored.sortDirection
-        : DEFAULT_COHERENCE_TABLE_STATE.sortDirection,
-      groupBy: stored.groupBy === "entity" ? "entity" : "",
-    };
-    return this._coherenceTableState;
-}
-
-function saveCoherenceTableState() {
-    const state = this._ensureCoherenceTableState();
-    try {
-      window.localStorage?.setItem(COHERENCE_TABLE_PREFERENCES_KEY, JSON.stringify({
-        columnOrder: state.columnOrder,
-        hiddenColumns: state.hiddenColumns,
-        sortBy: state.sortBy,
-        sortDirection: state.sortDirection,
-        groupBy: state.groupBy,
-      }));
-    } catch (_error) {
-      // Private browsing or a full storage quota must not make the panel unusable.
-    }
 }
 
 function ensureRulesTableState() {
@@ -1299,7 +1245,7 @@ function setHass(value) {
       this._editingRule = null;
       this._selectedAlertIds?.clear();
       this._selectedHistoryIds?.clear();
-      this._selectedCoherenceIds?.clear();
+      this._coherenceSearch = "";
       this._entityReplacement = null;
       this._selectionMode = this._historySelectionMode = false;
     }
@@ -3611,7 +3557,6 @@ function syncNarrowTableHeaderBackgrounds() {
     const styleId = "alert-manager-narrow-table-header-style";
     for (const selector of [
       "[data-rules-table-page]",
-      "[data-coherence-table-page]",
     ]) {
       const root = this.shadowRoot?.querySelector?.(selector)?.shadowRoot;
       if (!root || root.querySelector?.(`#${styleId}`)) continue;
@@ -4043,7 +3988,7 @@ function automaticDrawerOriginal(panel, drawer) {
 }
 
 function guardDrawerDismissal(panel) {
-  if (panel._busy) return true;
+  if (panel._busy || panel._entityReplacement?.busy) return true;
   if (panel._drawerFocus?.element.classList.contains("rule-editor-drawer")) return panel._ruleDirty;
   const drawer = panel._configurationDrawer;
   if (drawer?.kind === "notification") {
@@ -4144,6 +4089,11 @@ const SIDE_DRAWER_OPEN_ACTIONS = new Set([
   "new-rule",
   "open-automatic-configuration",
   "open-deleted-entities",
+  "open-coherence-report",
+  "open-coherence-ignored",
+  "review-coherence",
+  "open-coherence-group",
+  "open-entity-replacement",
   "open-entity-renames",
   "open-settings-configuration",
   "new-notification-profile",
@@ -4190,7 +4140,7 @@ async function loadNativeBottomSheet(force = false) {
 }
 
 async function updateDrawerLayout(previousNarrow) {
-  const hasDrawer = () => this._alertDetailsDialog || this._editingRule !== null || this._configurationDrawer;
+  const hasDrawer = () => this._alertDetailsDialog || this._editingRule !== null || this._configurationDrawer || this._entityReplacement;
   if (
     Boolean(previousNarrow) === this._narrow
     || !this.isConnected
@@ -4223,6 +4173,7 @@ async function handleBottomSheetClosed(panel, actionHandlers, event) {
     if (await handler.call(panel, action, button, event)) {
       // A native swipe already closed the sheet; remount it if discard was refused.
       if ((action === "close-configuration-drawer" && panel._configurationDrawer)
+        || (action === "close-entity-replacement" && panel._entityReplacement)
         || (action === "cancel-rule" && panel._editingRule !== null)) panel._render();
       return;
     }
@@ -8441,81 +8392,291 @@ function renderHistoryStatisticsLeaders({ statistics, t, integrationLabel, ruleL
   }).join("");
 }
 
+// Source: frontend-src/components/coherence-findings.js
+function coherenceCount(t, key, count) {
+  return t(`coherence.overview.${key}${count === 1 ? "_one" : ""}`, { count });
+}
+
+function referenceIdentity(hass, id, name) {
+  const state = hass?.states?.[id];
+  const icon = state?.attributes?.icon || hass?.entities?.[id]?.icon
+    || (state?.attributes?.device_class === "temperature" ? "mdi:thermometer"
+      : state?.attributes?.device_class === "power" ? "mdi:flash-outline"
+        : ({ light: "mdi:lightbulb-outline", script: "mdi:script-text-outline", automation: "mdi:robot-outline" })[id.split(".")[0]]);
+  return { name: entityDisplayName(hass, id, name), icon: icon || "mdi:link-variant" };
+}
+
+function groupCoherenceFindings(rows, hass, t) {
+  const groups = new Map();
+  for (const row of rows) {
+    // Trigger identifiers are local to an automation.
+    const key = JSON.stringify([row.kind, row.entity, ...(row.kind === "trigger_id" ? [row.file, row.source] : [])]);
+    if (!groups.has(key)) groups.set(key, { first: row, rows: [], files: new Set() });
+    const group = groups.get(key);
+    group.rows.push(row);
+    group.files.add(row.file);
+    if (row.selectable) group.target = row.target;
+    if (row.replaceable) group.replaceable = true;
+  }
+  for (const group of groups.values()) {
+    const { first, rows: entries, target } = group;
+    const id = target || first.entity;
+    const identity = first.ignorable ? referenceIdentity(hass, id, first.name) : { name: first.entity, icon: "mdi:link-variant-off" };
+    group.name = identity.name;
+    group.icon = identity.icon;
+    group.reason = target ? t("coherence.overview.renamed") : first.message || t(first.deletedAt ? "coherence.overview.deleted" : "coherence.overview.unknown");
+    group.search = [group.name, group.reason, ...entries.map((row) => row.search_index)].join(" ").toLowerCase();
+  }
+  return [...groups.values()];
+}
+
+function filterCoherenceGroups(groups, search) {
+  const words = search.toLowerCase().trim().split(/\s+/);
+  return groups.filter((group) => words.every((word) => group.search.includes(word)));
+}
+
+function correctionPair(oldId, newId) {
+  return `<div class="co-pair"><code>${esc(oldId)}</code><code>${esc(newId)}</code></div>`;
+}
+
+function correctionIdentity(hass, newId, subtitle, t) {
+  const { name, icon } = referenceIdentity(hass, newId);
+  const info = esc(t("coherence.entity_renames.more_info"));
+  return `<div class="co-heading"><span class="am-symbol"><ha-icon icon="${esc(icon)}"></ha-icon></span>
+    <div class="am-identity"><strong>${esc(name)}</strong><small>${esc(subtitle)}</small></div>
+    ${hass?.states?.[newId] ? `<ha-icon-button data-action="more-info" data-entity-id="${esc(newId)}" aria-label="${info}" title="${info}"><ha-icon icon="mdi:information-outline"></ha-icon></ha-icon-button>` : ""}</div>`;
+}
+
+function findingMarkup(group, context) {
+  const { t, result } = context;
+  const { first, target, rows, name, icon } = group;
+  const uses = coherenceCount(t, "uses", rows.length);
+  const props = `role="button" tabindex="0" data-action="open-coherence-group" data-row-index="${first.index}" data-scan="${esc(result.scanned_at)}"`;
+  const chevron = `<ha-icon icon="mdi:chevron-right" aria-hidden="true"></ha-icon>`;
+  const symbol = `<span class="am-symbol"><ha-icon icon="${esc(icon)}"></ha-icon></span>`;
+  if (target) {
+    return `<ha-card outlined class="co-proposal" ${props}>
+      <div class="co-heading">${symbol}<div class="am-identity"><strong>${esc(name)}</strong>
+        <small>${esc(uses)} · ${esc(coherenceCount(t, "files", group.files.size))}</small></div>${chevron}</div>
+      ${correctionPair(first.entity, target)}
+    </ha-card>`;
+  }
+  return `<div class="co-review" ${props}>${symbol}<div class="am-identity"><strong>${esc(name)}</strong>
+    ${name !== first.entity ? `<small>${esc(first.entity)}</small>` : ""}</div>
+    <small>${esc(group.reason)} · ${esc(uses)}</small>
+    <span class="co-link">${esc(t(group.replaceable ? "coherence.overview.choose" : "coherence.open"))}</span>${chevron}</div>`;
+}
+
+function coherenceList(context) {
+  const { groups, search, result, t } = context;
+  if (!groups.length) {
+    const recent = result?.recent_corrections;
+    if (!result || !Array.isArray(recent) || !recent.length) return "";
+    return `<div class="co-section"><h2>${esc(t("coherence.overview.recent"))}</h2></div>
+      <ha-card outlined class="co-list">${recent.slice(0, 4).map((change) => `
+        <div class="co-recent"><ha-icon icon="mdi:check-circle-outline"></ha-icon>
+          <div class="am-identity">${correctionPair(change.old_entity_id, change.new_entity_id)}</div>
+          <small>${esc(coherenceCount(t, "uses", change.count))} · ${esc(context.formatDate(change.applied_at))}</small>
+        </div>`).join("")}</ha-card>`;
+  }
+  const visible = filterCoherenceGroups(groups, search);
+  const proposals = visible.filter((group) => group.target);
+  const review = visible.filter((group) => !group.target);
+  if (!visible.length) return `<div class="empty compact">${esc(t("coherence.overview.no_match"))}</div>`;
+  const heading = (key, count) => `<h2>${esc(t(`coherence.overview.${key}`))}<span>${count}</span></h2>`;
+  return `${proposals.length ? `<div class="co-section">${heading("proposed", proposals.length)}
+      <ha-button appearance="accent" variant="brand" data-action="review-coherence" data-scan="${esc(result.scanned_at)}">${esc(coherenceCount(t, "review", proposals.length))}</ha-button></div>
+    <div class="am-cards">${proposals.map((group) => findingMarkup(group, context)).join("")}</div>` : ""}
+    ${review.length ? `<div class="co-section">${heading("examine", review.length)}</div>
+      <ha-card outlined class="co-list">${review.map((group) => findingMarkup(group, context)).join("")}</ha-card>` : ""}`;
+}
+
+function coherenceOverview(context) {
+  const { t, groups, rows, result, loading, search, warnings, formatDate, entityExportLoading } = context;
+  const scan = result?.scanned_at;
+  const status = loading ? "busy" : !scan ? "idle" : groups.length ? "issues" : warnings ? "partial" : "clear";
+  const title = loading ? t("coherence.scanning") : !scan ? t("coherence.title")
+    : groups.length ? coherenceCount(t, "issues", groups.length)
+      : t(warnings ? "coherence.overview.partial" : "coherence.overview.clear");
+  const checked = coherenceCount(t, "checked", result?.references_checked ?? 0);
+  const summary = groups.length
+    ? [coherenceCount(t, "uses", rows.length), coherenceCount(t, "files", new Set(rows.map((row) => row.file)).size), checked]
+    : scan ? [checked, coherenceCount(t, "files", result.files_scanned ?? 0)] : [t("coherence.not_scanned")];
+  const icon = ({ busy: "refresh", idle: "magnify", issues: "link-variant-off", partial: "alert-outline", clear: "check-circle-outline" })[status];
+  const scanLabel = esc(t(loading ? "coherence.scanning" : "coherence.scan"));
+  const menu = esc(t("coherence.overview.options"));
+  const report = esc(t("coherence.overview.report"));
+  const shortcut = (action, label, icon) => `<ha-button appearance="plain" data-action="${action}"><ha-icon slot="start" icon="mdi:${icon}"></ha-icon>${esc(t(`coherence.overview.${label}`))}</ha-button>`;
+  return `<ha-card outlined class="co-banner co-${status}">
+    <div class="co-top">
+      <div class="co-heading" role="status"><span class="am-symbol"><ha-icon icon="mdi:${icon}"></ha-icon></span>
+        <div class="am-identity"><strong>${esc(title)}</strong><small>${esc(summary.join(" · "))}</small></div>
+      </div>
+      ${liveSignature(Boolean(scan || loading))}
+      <div class="co-toolbar">
+        ${scan ? `<div role="button" tabindex="0" data-action="open-coherence-report" title="${report}">
+          <small>${esc(t("coherence.overview.last"))}</small><strong>${esc(formatDate(scan))}</strong></div>
+          <ha-icon-button data-action="scan-coherence" aria-label="${scanLabel}" title="${scanLabel}" ${loading ? "disabled" : ""}><ha-icon icon="mdi:refresh"></ha-icon></ha-icon-button>`
+          : `<ha-button appearance="accent" data-action="scan-coherence" ${loading ? "disabled loading" : ""}>${scanLabel}</ha-button>`}
+        <ha-dropdown id="coherence-menu" placement="bottom-end">
+          <ha-icon-button slot="trigger" path="${MDI_DOTS_VERTICAL}" aria-label="${menu}" title="${menu}"></ha-icon-button>
+          <ha-dropdown-item value="open-coherence-report"><ha-icon slot="icon" icon="mdi:file-chart-outline"></ha-icon>${report}</ha-dropdown-item>
+          <ha-dropdown-item value="open-coherence-ignored"><ha-icon slot="icon" icon="mdi:eye-off-outline"></ha-icon>${esc(t("coherence.overview.ignored"))}</ha-dropdown-item>
+          <ha-dropdown-item value="export-entities" ${entityExportLoading ? "disabled" : ""}><ha-icon slot="icon" icon="mdi:download"></ha-icon>${esc(t(entityExportLoading ? "coherence.export.loading" : "coherence.export.button"))}</ha-dropdown-item>
+        </ha-dropdown>
+      </div>
+    </div>
+    <div class="co-links">${shortcut("open-entity-renames", "renames", "rename-box-outline")}
+      ${shortcut("open-deleted-entities", "deletions", "delete-clock-outline")}
+      ${shortcut("open-entity-replacement", "replace", "swap-horizontal")}</div>
+  </ha-card>
+  ${warnings ? `<ha-alert alert-type="warning" class="co-warning">${warnings}</ha-alert>` : ""}
+  ${groups.length ? `<div class="am-search"><ha-input-search id="coherence-search" appearance="outlined" type="search" value="${esc(search)}" placeholder="${esc(t("coherence.overview.search"))}" aria-label="${esc(t("coherence.overview.search"))}"></ha-input-search></div>` : ""}
+  <div data-coherence-list aria-live="polite">${coherenceList(context)}</div>`;
+}
+
 // Source: frontend-src/views/entity-replacement.js
 function entityReplacementTitle(state, t) {
-  return t(state.coherenceCorrection ? "coherence.correction.title" : state.preview && !state.result ? "coherence.replacement.preview_title" : "coherence.replacement.button");
+  if (state.detailOnly) return t("coherence.overview.details");
+  if (state.result) return t("coherence.overview.completed");
+  if (state.coherenceCorrection && state.findings.some((row) => row.entity !== state.findings[0].entity)) return t("coherence.overview.verify");
+  return t(state.preview || state.coherenceCorrection ? "coherence.overview.verify_single" : "coherence.overview.replace");
 }
 
-function renderEntityReplacement({ state, t }) {
+function renderEntityReplacement(context) {
+  const { state, t, bottomSheetTag } = context;
   if (!state) return "";
-  return `<ha-dialog id="entity-replacement-dialog" width="large" header-title="${esc(entityReplacementTitle(state, t))}">
-    ${renderEntityReplacementBody({ state, t })}
-  </ha-dialog>`;
+  const drawer = `<ha-card outlined id="entity-replacement-dialog" class="side-drawer configuration-drawer co-editor" role="dialog" aria-modal="false" aria-labelledby="co-editor-title">
+    ${renderEntityReplacementBody(context)}</ha-card>`;
+  return renderSideDrawer({ drawer, bottomSheetTag, backdropClass: "configuration-drawer-backdrop co-backdrop", closeAction: "close-entity-replacement" });
 }
 
-function renderEntityReplacementBody({ state, t }) {
-  const preview = state.preview;
-  const correction = state.coherenceCorrection;
+function sourceAction(row, t) {
+  if (!row?.link) return "";
+  const label = esc(`${t("coherence.open")} · ${row.source}`);
+  return `<ha-icon-button data-action="open-coherence-source" data-row-index="${row.index}" aria-label="${label}" title="${label}"><ha-icon icon="mdi:open-in-new"></ha-icon></ha-icon-button>`;
+}
+
+function sourceList(state, t) {
+  const rows = state.findings?.filter((row) => !state.preview || !row.replaceable && !row.selectable);
+  if (!rows?.length) return "";
+  return `<section class="co-block"><strong>${esc(t(state.preview ? "coherence.overview.manual" : "coherence.overview.sources"))}</strong>
+    ${rows.map((row) => `<div class="co-use"><div class="am-identity">
+      <strong>${esc(row.source)}</strong><small>${esc(row.type)} · ${esc(row.file)}:${esc(row.line)}</small>
+      ${state.preview ? `<code>${esc(row.entity)}</code>` : ""}
+      ${row.replaceable || row.selectable ? "" : `<small>${esc(t("coherence.overview.read_only"))}</small>`}
+    </div>${sourceAction(row, t)}</div>`).join("")}</section>`;
+}
+
+function previewGroups({ state, t, hass, formatDate = (value) => value }) {
+  const { preview, coherenceCorrection } = state;
+  const groups = new Map();
+  const sources = new Map();
+  for (const row of state.findings ?? []) sources.set(JSON.stringify([row.entity, row.file, row.line]), row);
+  for (const row of preview.replacements) {
+    const oldId = row.old_entity_id || preview.old_entity_id;
+    const source = sources.get(JSON.stringify([oldId, row.file, String(row.line)]));
+    if (!groups.has(oldId)) groups.set(oldId, { newId: row.new_entity_id || preview.new_entity_id, source, uses: [] });
+    const label = `${row.source_name} · ${row.file}:${row.line}:${row.column}`;
+    groups.get(oldId).uses.push(`<div class="co-use">
+      <label class="entity-replacement-row">
+        <ha-checkbox data-replacement-id="${esc(row.id)}" ${state.selected.has(row.id) ? "checked" : ""} ${state.busy ? "disabled" : ""} aria-label="${esc(label)}"></ha-checkbox>
+        <span><strong>${esc(row.source_name)}</strong><small>${esc(t(`coherence.types.${row.source_type}`))} · ${esc(row.file)} · ${esc(t("coherence.replacement.location", row))}</small></span>
+      </label>${sourceAction(source, t)}
+    </div>`);
+  }
+  return [...groups].map(([oldId, { newId, source, uses }]) => {
+    const subtitle = coherenceCorrection ? t("coherence.overview.renamed")
+      + (source?.renamedAt ? ` · ${formatDate(source.renamedAt)}` : "") : t("coherence.replacement.new");
+    return `<section class="co-block">${correctionIdentity(hass, newId, subtitle, t)}
+      ${correctionPair(oldId, newId)}${uses.join("")}</section>`;
+  }).join("");
+}
+
+function selectionSummary(state, t) {
+  const files = new Set();
+  for (const row of state.preview.replacements) {
+    if (state.selected.has(row.id)) files.add(row.file);
+  }
+  const count = state.selected.size;
+  if (!count) return t("coherence.overview.none_selected");
+  const selected = t(count === 1 ? "coherence.overview.selected_one" : "coherence.overview.selected", { count });
+  const locations = t(files.size === 1 ? "coherence.overview.files_one" : "coherence.overview.files", { count: files.size });
+  return `${selected} · ${locations}`;
+}
+
+function canPreviewReplacement(state) {
+  const from = state.old_entity_id?.trim();
+  const to = state.new_entity_id?.trim();
+  return Boolean(from && to && from !== to);
+}
+
+function renderEntityReplacementBody(context) {
+  const { state, t } = context;
+  const { preview, result, findings, detailOnly, coherenceCorrection: correction } = state;
   const selected = state.selected?.size ?? 0;
-  const content = state.result
-    ? `<ha-alert alert-type="success">${esc(t("coherence.replacement.success", state.result))}</ha-alert>
-       <p>${esc(t(state.result.yaml_changed ? "coherence.replacement.reload" : "coherence.replacement.dashboard_saved"))}</p>`
+  const first = findings?.[0];
+  const single = first && findings.every((row) => row.entity === first.entity);
+  const close = esc(t("buttons.close"));
+  const canEdit = !result && !detailOnly && (!correction || preview);
+  const content = result
+    ? `<ha-alert alert-type="success">${esc(t("coherence.replacement.success", result))}</ha-alert>
+       <p>${esc(t(result.yaml_changed ? "coherence.replacement.reload" : "coherence.replacement.dashboard_saved"))}</p>`
     : preview
-      ? `${correction ? `<p>${esc(t("coherence.correction.confirm"))}</p>` : `<p>${esc(preview.old_entity_id)} → ${esc(preview.new_entity_id)}</p>`}
-         <p>${esc(t("coherence.replacement.api_help"))}</p>
-         <p role="status" data-replacement-count>${esc(t("coherence.replacement.count", { count: selected, total: preview.replacement_count, files: preview.file_count }))}</p>
+      ? `<small role="status" data-replacement-count>${esc(selectionSummary(state, t))}</small>
          ${preview.files_skipped ? `<ha-alert alert-type="warning">${esc(t("coherence.stats.skipped", { count: preview.files_skipped }))}</ha-alert>` : ""}
-         ${preview.replacement_count ? `<div class="entity-replacement-list">${preview.replacements.map((row) => `
-           <label class="entity-replacement-row">
-             <ha-checkbox data-replacement-id="${esc(row.id)}" ${state.selected.has(row.id) ? "checked" : ""} ${state.busy ? "disabled" : ""} aria-label="${esc(`${row.source_name} · ${row.file}:${row.line}:${row.column}`)}"></ha-checkbox>
-             <span>${correction ? `<strong>${esc(row.old_entity_id)} → ${esc(row.new_entity_id)}</strong><small>${esc(row.source_name)}</small>` : `<strong>${esc(row.source_name)}</strong>`}<small>${esc(t(`coherence.types.${row.source_type}`))} · ${esc(row.file)} · ${esc(t("coherence.replacement.location", row))}</small></span>
-           </label>`).join("")}</div>` : `<p>${esc(t("coherence.replacement.empty"))}</p>`}`
-      : correction ? `<p role="status">${esc(t(state.busy ? "coherence.replacement.busy" : "coherence.correction.confirm"))}</p>` : `<p>${esc(t("coherence.replacement.help"))}</p>
+         ${preview.replacement_count ? previewGroups(context) : `<p>${esc(t("coherence.replacement.empty"))}</p>`}
+         ${sourceList(state, t)}
+         <small>${esc(t("coherence.replacement.api_help"))}</small>`
+      : correction ? state.busy ? `<p role="status">${esc(t("coherence.replacement.busy"))}</p>` : sourceList(state, t)
+      : `${first ? `<div class="co-block"><strong>${esc(first.message || t(first.deletedAt ? "coherence.overview.deleted" : "coherence.overview.unknown"))}</strong>
+           ${first.name ? `<strong>${esc(first.name)}</strong>` : ""}
+           <code>${esc(first.entity)}</code>
+           ${first.deletedAt ? `<small>${esc(context.formatDate(first.deletedAt))}</small>` : ""}</div>` : ""}
+         ${detailOnly ? "" : `<p>${esc(t("coherence.replacement.help"))}</p>
          <div class="entity-replacement-fields">
-           <ha-selector data-replacement-field="old_entity_id" aria-label="${esc(t("coherence.replacement.old"))}"></ha-selector>
+           ${first ? "" : `<ha-selector data-replacement-field="old_entity_id" aria-label="${esc(t("coherence.replacement.old"))}"></ha-selector>`}
            <ha-selector data-replacement-field="new_entity_id" aria-label="${esc(t("coherence.replacement.new"))}"></ha-selector>
-         </div>`;
-  return `<ha-icon-button slot="headerNavigationIcon" path="${MDI_CLOSE}" data-action="close-entity-replacement" aria-label="${esc(t("buttons.close"))}" ${state.busy ? "disabled" : ""}></ha-icon-button>
-    <div class="entity-replacement-content" aria-busy="${Boolean(state.busy)}">
+         </div>`}
+         ${sourceList(state, t)}`;
+  return `${renderDrawerResizeHandle(t("rules.aria_resize"))}
+    <ha-dialog-header show-border>
+      <ha-icon-button slot="navigationIcon" path="${MDI_CLOSE}" data-action="close-entity-replacement" aria-label="${close}" title="${close}" ${state.busy ? "disabled" : ""}></ha-icon-button>
+      <span slot="title" id="co-editor-title">${esc(entityReplacementTitle(state, t))}</span>
+      ${canEdit ? `<ha-button slot="actionItems" appearance="accent" variant="brand" data-action="${preview ? "apply" : "preview"}-entity-replacement" ${state.busy ? "disabled loading" : (preview ? !selected : !canPreviewReplacement(state)) ? "disabled" : ""}>${esc(preview ? t("coherence.overview.apply", { count: selected }) : t("coherence.replacement.preview"))}</ha-button>` : ""}
+    </ha-dialog-header>
+    <div class="side-drawer-form" aria-busy="${Boolean(state.busy)}"><section class="entity-replacement-content">
       ${state.error ? `<ha-alert alert-type="error" role="alert">${esc(state.error)}</ha-alert>` : ""}
+      ${preview && !result && !correction ? `<ha-button appearance="plain" data-action="back-entity-replacement" ${state.busy ? "disabled" : ""}><ha-icon slot="start" icon="mdi:pencil"></ha-icon>${esc(t("coherence.replacement.back"))}</ha-button>` : ""}
       ${content}
-    </div>
-    <div slot="footer" class="entity-replacement-actions">
-      <ha-button appearance="plain" data-action="close-entity-replacement" ${state.busy ? "disabled" : ""}><ha-icon slot="start" icon="mdi:close"></ha-icon>${esc(t(state.result ? "buttons.close" : "buttons.cancel"))}</ha-button>
-      ${preview && !state.result && !correction ? `<ha-button appearance="plain" data-action="back-entity-replacement" ${state.busy ? "disabled" : ""}><ha-icon slot="start" icon="mdi:pencil"></ha-icon>${esc(t("coherence.replacement.back"))}</ha-button>` : ""}
-      ${state.result || (correction && !preview) ? "" : `<ha-button appearance="accent" data-action="${preview ? "apply" : "preview"}-entity-replacement" ${state.busy ? "disabled loading" : preview && !selected ? "disabled" : ""}><ha-icon slot="start" icon="${preview ? "mdi:swap-horizontal" : "mdi:eye-outline"}"></ha-icon>${esc(t(state.busy ? "coherence.replacement.busy" : correction ? "coherence.correction.button" : preview ? "coherence.replacement.apply" : "coherence.replacement.preview"))}</ha-button>`}
-    </div>`;
+      ${single && first.ignorable && !result && !state.busy ? `<ha-button appearance="plain" data-action="ignore-coherence-entity" data-entity-id="${esc(first.entity)}"><ha-icon slot="start" icon="mdi:eye-off-outline"></ha-icon>${esc(t("coherence.overview.ignore"))}</ha-button>` : ""}
+    </section></div>`;
 }
 
 function refreshEntityReplacement(context) {
   const state = context._entityReplacement;
   const dialog = context.shadowRoot?.querySelector?.("#entity-replacement-dialog");
-  if (!dialog || !state) { context._render(); return; }
+  if (!dialog || !state) return context._refreshCoherenceDrawer();
   const t = (key, values) => context._t(key, values);
-  dialog.headerTitle = entityReplacementTitle(state, t);
-  dialog.innerHTML = renderEntityReplacementBody({ state, t });
+  const scroll = dialog.querySelector?.(".side-drawer-form")?.scrollTop ?? 0;
+  dialog.innerHTML = renderEntityReplacementBody({ state, t, hass: context._hass, formatDate: (value) => context._date(value) });
+  const scroller = dialog.querySelector?.(".side-drawer-form");
+  if (scroller && state.busy) scroller.scrollTop = scroll;
   hydrateEntityReplacement(context.shadowRoot, context);
+  if (!state.busy) dialog.querySelector?.('[slot="navigationIcon"]')?.focus?.({ preventScroll: true });
 }
 
 function hydrateEntityReplacement(root, context) {
   const dialog = root?.querySelector?.("#entity-replacement-dialog");
   const state = context._entityReplacement;
   if (!dialog || !state) return;
-  dialog.hass = context._hass;
-  dialog.preventScrimClose = state.busy;
-  dialog.scrimClickAction = state.busy ? "" : "close";
-  dialog.escapeKeyAction = state.busy ? "" : "close";
-  if (!dialog.dataset.configured) {
-    dialog.dataset.configured = "true";
-    dialog.addEventListener("closed", (event) => {
-      if (event.target !== dialog || context._entityReplacement !== state) return;
-      if (root.querySelector("#entity-replacement-dialog") !== dialog) return;
-      if (state.busy) { dialog.open = true; return; }
-      context._entityReplacement = null;
-      context._render();
-    });
-  }
+  const sheet = dialog.closest?.(".side-drawer-bottom-sheet");
+  if (sheet) sheet.dismissable = !state.busy;
   const fields = dialog.querySelectorAll("[data-replacement-field]");
+  if (fields.length && !globalThis.customElements?.get("ha-selector")) {
+    // Direct navigation may precede registration of HA's editor controls.
+    void context._loadNativeBottomSheet?.(true);
+  }
   const entityIds = new Set(fields.length ? [
     ...Object.keys(context._hass?.states ?? {}),
     ...Object.keys(context._hass?.entities ?? {}),
@@ -8534,71 +8695,70 @@ function hydrateEntityReplacement(root, context) {
     if (control.dataset.configured) return;
     control.dataset.configured = "true";
     control.addEventListener("value-changed", (event) => {
-      if (state.busy) return;
+      if (state.busy || state !== context._entityReplacement || (dialog.contains && !dialog.contains(control))) return;
       state[field] = String(event.detail?.value ?? "");
       control.value = state[field];
+      const preview = dialog.querySelector?.('[data-action="preview-entity-replacement"]');
+      if (preview) preview.disabled = !canPreviewReplacement(state);
     });
   });
   dialog.querySelectorAll("[data-replacement-id]").forEach((checkbox) => {
     if (checkbox.dataset.configured) return;
     checkbox.dataset.configured = "true";
     checkbox.addEventListener("change", () => {
-      if (state.busy) return;
+      if (state.busy || state !== context._entityReplacement || (dialog.contains && !dialog.contains(checkbox))) return;
       const id = checkbox.dataset.replacementId;
       if (checkbox.checked) state.selected.add(id);
       else state.selected.delete(id);
-      dialog.querySelector("[data-replacement-count]").textContent = context._t("coherence.replacement.count", {
-        count: state.selected.size, total: state.preview.replacement_count, files: state.preview.file_count,
-      });
-      dialog.querySelector('[data-action="apply-entity-replacement"]').disabled = !state.selected.size;
+      dialog.querySelector("[data-replacement-count]").textContent = selectionSummary(state, context._t.bind(context));
+      const apply = dialog.querySelector('[data-action="apply-entity-replacement"]');
+      apply.disabled = !state.selected.size;
+      apply.textContent = context._t("coherence.overview.apply", { count: state.selected.size });
     });
   });
-  dialog.open = true;
 }
 
 async function handleEntityReplacementAction(action, button) {
-  const correction = ["correct-coherence", "correct-selected-coherence"].includes(action);
-  if (!correction && !["open", "close", "back", "preview", "apply"].some((prefix) => action === `${prefix}-entity-replacement`)) return false;
+  if (!["open", "close", "back", "preview", "apply"].some((prefix) => action === `${prefix}-entity-replacement`)) return false;
   if (this._readOnly || this._entityReplacement?.busy) return true;
-  if (correction) {
-    const rows = this._coherenceTableRows().filter((row) => row.selectable && (
-      action === "correct-selected-coherence" ? this._selectedCoherenceIds.has(row.id) : row.index === Number(button?.dataset.rowIndex)
-    ));
-    if (!rows.length) return true;
-    this._entityReplacement = {
-      coherenceCorrection: true, scannedAt: this._coherence.scanned_at,
-      rowIndices: rows.map((row) => row.index), selected: new Set(), busy: false,
-    };
-    action = "preview-entity-replacement";
-  }
   if (action === "open-entity-replacement") {
+    this._configurationDrawer = null;
     this._entityReplacement = { old_entity_id: button?.dataset?.entityId ?? "", new_entity_id: "", preview: null, selected: new Set(), busy: false, error: null, result: null };
   } else if (action === "close-entity-replacement") {
     this._entityReplacement = null;
   } else if (action === "back-entity-replacement") {
+    if (!this._entityReplacement?.preview || this._entityReplacement.result || this._entityReplacement.coherenceCorrection) return true;
     this._entityReplacement.preview = null;
     this._entityReplacement.error = null;
   } else {
     const state = this._entityReplacement;
-    if (!state) return true;
+    if (!state || state.detailOnly || state.result) return true;
     state.error = null;
     state.busy = true;
     refreshEntityReplacement(this);
     try {
       if (action === "preview-entity-replacement") {
-        state.preview = state.coherenceCorrection
+        const preview = state.coherenceCorrection
           ? await this._api.previewCoherenceCorrections(state.scannedAt, state.rowIndices)
           : await this._api.previewEntityReplacement(state.old_entity_id.trim(), state.new_entity_id.trim());
-        state.selected = new Set(state.preview.replacements.map((row) => row.id));
+        if (state.coherenceCorrection) {
+          const targets = new Map(state.findings.filter((row) => row.selectable).map((row) => [row.entity, row.target]));
+          if (preview.replacements.some((row) => targets.get(row.old_entity_id) !== row.new_entity_id)) {
+            throw Object.assign(new Error(), { code: "replacement_preview_stale" });
+          }
+        }
+        state.preview = preview;
+        state.selected = new Set(preview.replacements.map((row) => row.id));
       } else {
         if (!state.preview || !state.selected.size) return true;
         state.result = await this._api.applyEntityReplacement(state.preview.preview_id, [...state.selected]);
-        this._selectedCoherenceIds.clear();
+        this._coherenceSearch = "";
         try {
-          this._coherence = await this._api.scanCoherence();
+          this._coherence = await this._api.scanCoherence({ afterCurrent: true });
           this._coherenceScannedAt = this._coherence.scanned_at;
         } catch (error) {
-          this._notice = { kind: "error", text: this._errorText(error) };
+          state.error = this._errorText(error);
+          this._notice = { kind: "error", text: state.error };
         }
       }
     } catch (error) {
@@ -8607,18 +8767,18 @@ async function handleEntityReplacementAction(action, button) {
         ? this._t(`coherence.replacement.errors.${code}`) : this._errorText(error);
     } finally {
       state.busy = false;
-      refreshEntityReplacement(this);
+      if (state === this._entityReplacement) refreshEntityReplacement(this);
       if (state.result) this._refreshCoherenceData();
     }
     return true;
   }
   if (action === "back-entity-replacement") refreshEntityReplacement(this);
-  else this._render();
+  else this._refreshCoherenceDrawer();
   return true;
 }
 
 // Source: frontend-src/views/coherence.js
-function coherenceStatsMarkup() {
+function coherenceWarnings() {
     const result = this._coherence;
     if (!result) return "";
     const scannedAt = result.scanned_at ? new Date(result.scanned_at).getTime() : NaN;
@@ -8633,15 +8793,22 @@ function coherenceStatsMarkup() {
       ${result.checks?.trigger_id === "partial" ? `<span class="warning">${esc(this._t("coherence.triggers_partial"))}</span>` : ""}
       ${result.checks?.service === "partial" ? `<span class="warning">${esc(this._t("coherence.actions_partial"))}</span>` : ""}
       ${zhaSkipped ? `<span class="warning">${esc(this._t(`coherence.zha_status.${zhaStatus}`))}</span>` : ""}
-      ${result.scanned_at ? `<span class="coherence-scan-date${scanIsStale ? " stale" : ""}">${esc(this._t("coherence.stats.scanned_at", { date: this._date(result.scanned_at) }))}</span>` : ""}
+      ${result.files_skipped ? `<span class="warning">${esc(this._t("coherence.stats.skipped", { count: result.files_skipped }))}</span>` : ""}
+      ${scanIsStale ? `<span class="coherence-scan-date stale">${esc(this._t("coherence.overview.stale"))}</span>` : ""}`.trim();
+}
+
+function coherenceStatsMarkup() {
+    const result = this._coherence;
+    if (!result) return "";
+    return `${coherenceWarnings.call(this)}
+      ${result.scanned_at ? `<span class="coherence-scan-date">${esc(this._t("coherence.stats.scanned_at", { date: this._date(result.scanned_at) }))}</span>` : ""}
       <span>${esc(this._t("coherence.stats.missing", { count: result.missing_count ?? 0 }))}</span>
       <span>${esc(this._t("coherence.stats.files", { count: result.files_scanned ?? 0 }))}</span>
       <span>${esc(this._t("coherence.stats.references", { count: result.references_checked ?? 0 }))}</span>
-      <span>${esc(this._t("coherence.stats.duration", { duration: result.duration_ms ?? 0 }))}</span>
-      ${result.files_skipped ? `<span class="warning">${esc(this._t("coherence.stats.skipped", { count: result.files_skipped }))}</span>` : ""}`;
+      <span>${esc(this._t("coherence.stats.duration", { duration: result.duration_ms ?? 0 }))}</span>`;
 }
 
-function coherenceTableRows() {
+function coherenceFindings() {
     return (this._coherence?.results ?? []).map((result, index) => {
       const reference = result.reference ?? result.entity_id;
       const kind = result.reference_type ?? "entity_id";
@@ -8649,7 +8816,10 @@ function coherenceTableRows() {
       const message = kind === "zha_device_ieee" ? this._t("coherence.zha_missing")
         : kind === "entity_id" ? "" : this._t(`coherence.missing.${kind}`);
       const row = {
-        id: `${reference}:${result.file}:${result.line}:${index}`,
+        kind,
+        name: result.name,
+        deletedAt: result.deleted_at,
+        renamedAt: result.renamed_at,
         index,
         entity: reference,
         ignorable: entity,
@@ -8661,221 +8831,11 @@ function coherenceTableRows() {
         source: result.source_name || "—",
         file: result.file,
         line: String(result.line),
-        lineSort: Number(result.line),
         link: result.link ?? null,
       };
       row.search_index = [row.entity, row.message, row.target, row.type, row.source, row.file, row.line].join(" ");
       return row;
     });
-}
-
-function refreshCoherenceData() {
-    if (this._activeTab !== "coherence") return;
-    const exportButton = this.shadowRoot?.querySelector?.('[data-action="export-entities"]');
-    if (exportButton) {
-      exportButton.disabled = Boolean(this._entityExportLoading);
-      const label = exportButton.querySelector?.("[data-action-label]");
-      if (label) label.textContent = this._t(
-        this._entityExportLoading ? "coherence.export.loading" : "coherence.export.button",
-      );
-    }
-    const tablePage = this.shadowRoot?.querySelector?.("[data-coherence-table-page]");
-    if (!tablePage || !this._coherence) {
-      this._render();
-      return;
-    }
-    const stats = tablePage.querySelector?.("[data-coherence-stats]");
-    if (stats) stats.innerHTML = this._coherenceStatsMarkup();
-    const button = tablePage.querySelector?.('[data-action="scan-coherence"]');
-    if (button) {
-      button.disabled = this._coherenceLoading;
-      const label = button.querySelector?.("[data-action-label]");
-      if (label) label.textContent = this._t(
-        this._coherenceLoading ? "coherence.scanning" : "coherence.scan",
-      );
-    }
-    const data = this._coherenceTableRows();
-    tablePage.hass = this._hass;
-    tablePage.data = data;
-    tablePage._alertManagerRows = data;
-    tablePage.noDataText = this._t("coherence.empty");
-    updateCoherenceSelection.call(this, tablePage);
-    this._refreshUiState();
-}
-
-function hydrateCoherenceTable() {
-    hydrateEntityExport(this.shadowRoot, this);
-    const tablePage = this.shadowRoot?.querySelector?.("[data-coherence-table-page]");
-    if (!tablePage || !this._coherence) return;
-    const state = this._ensureCoherenceTableState();
-    tablePage.hass = this._hass;
-    tablePage.narrow = Boolean(this._narrow);
-    tablePage.tabs = this._tabs();
-    tablePage.route = { prefix: "", path: "/alert-manager/coherence" };
-    tablePage.mainPage = true;
-    tablePage.backPath = undefined;
-    tablePage.backCallback = undefined;
-    tablePage.id = "id";
-    tablePage.clickable = false;
-    tablePage.searchLabel = this._t("table.search");
-    tablePage.filter = state.search;
-    tablePage.columns = {
-      entity: {
-        title: this._t("coherence.columns.entity"),
-        label: this._t("coherence.columns.entity"),
-        main: true,
-        sortable: true,
-        groupable: true,
-        hideable: false,
-        minWidth: "190px",
-        flex: 1.2,
-        template: (row) => this._nativeCoherenceEntityCell(row, Boolean(this._narrow)),
-      },
-      target: {
-        title: this._t("coherence.columns.target"),
-        sortable: true,
-        minWidth: "190px",
-        flex: 1.2,
-      },
-      type: {
-        title: this._t("coherence.columns.type"),
-        sortable: true,
-        minWidth: "130px",
-        flex: 0.8,
-      },
-      source: {
-        title: this._t("coherence.columns.source"),
-        sortable: true,
-        minWidth: "180px",
-        flex: 1.1,
-      },
-      file: {
-        title: this._t("coherence.columns.file"),
-        sortable: true,
-        minWidth: "220px",
-        flex: 1.4,
-      },
-      line: {
-        title: this._t("coherence.columns.line"),
-        sortable: true,
-        valueColumn: "lineSort",
-        type: "numeric",
-        minWidth: "72px",
-        flex: 0.4,
-      },
-      action: {
-        title: "",
-        label: this._t("coherence.columns.action"),
-        // Cell padding (32px), two icon buttons (80px) and Replace (56px + label).
-        minWidth: "calc(168px + 72px * var(--ha-font-size-scale, 1))",
-        flex: 0.8,
-        template: (row) => this._nativeCoherenceActionCell(row),
-      },
-      search_index: {
-        title: "",
-        hidden: true,
-        filterable: true,
-      },
-    };
-    const data = this._coherenceTableRows();
-    tablePage.columnOrder = [...state.columnOrder];
-    tablePage.hiddenColumns = [...state.hiddenColumns];
-    tablePage.initialSorting = { column: state.sortBy, direction: state.sortDirection };
-    tablePage.initialGroupColumn = state.groupBy || undefined;
-    tablePage.data = data;
-    tablePage._alertManagerRows = data;
-    tablePage.noDataText = this._t("coherence.empty");
-    tablePage.selectable = !this._readOnly;
-    tablePage._selectMode = !this._readOnly && this._selectedCoherenceIds.size > 0;
-    updateCoherenceSelection.call(this, tablePage);
-    restoreNativeTableSelection(tablePage, this._selectedCoherenceIds);
-    if (tablePage._alertManagerCoherenceHydrated) return;
-    tablePage._alertManagerCoherenceHydrated = true;
-    tablePage.addEventListener("selection-changed", (event) => {
-      const available = new Set(tablePage._alertManagerRows.filter((row) => row.selectable).map((row) => row.id));
-      this._selectedCoherenceIds = new Set((event.detail?.value ?? []).map(String).filter((id) => available.has(id)));
-      updateCoherenceSelection.call(this, tablePage);
-    });
-    tablePage.addEventListener("search-changed", (event) => {
-      state.search = String(event.detail?.value ?? "");
-    });
-    tablePage.addEventListener("sorting-changed", (event) => {
-      const column = event.detail?.column;
-      const direction = event.detail?.direction;
-      if (!COHERENCE_COLUMNS.includes(column) || column === "action") return;
-      if (!["asc", "desc"].includes(direction)) return;
-      state.sortBy = column;
-      state.sortDirection = direction;
-      this._saveCoherenceTableState();
-    });
-    tablePage.addEventListener("grouping-changed", (event) => {
-      state.groupBy = event.detail?.value === "entity" ? "entity" : "";
-      this._saveCoherenceTableState();
-    });
-    tablePage.addEventListener("columns-changed", (event) => {
-      const order = Array.isArray(event.detail?.columnOrder)
-        ? event.detail.columnOrder.filter((column) => COHERENCE_COLUMNS.includes(column))
-        : [...DEFAULT_COHERENCE_TABLE_STATE.columnOrder];
-      state.columnOrder = [
-        ...order,
-        ...COHERENCE_COLUMNS.filter((column) => !order.includes(column)),
-      ];
-      state.hiddenColumns = (event.detail?.hiddenColumns ?? [])
-        .filter((column) => COHERENCE_COLUMNS.includes(column) && column !== "entity");
-      this._saveCoherenceTableState();
-    });
-}
-
-function updateCoherenceSelection(tablePage) {
-    const available = new Set(tablePage._alertManagerRows.filter((row) => row.selectable).map((row) => row.id));
-    for (const id of this._selectedCoherenceIds) {
-      if (!available.has(id)) this._selectedCoherenceIds.delete(id);
-    }
-    const count = this._selectedCoherenceIds.size;
-    tablePage.selected = count;
-    const button = tablePage.querySelector?.('[data-action="correct-selected-coherence"]');
-    if (button) {
-      const label = button.querySelector?.("[data-action-label]") ?? button;
-      label.textContent = this._t("coherence.correction.selected", { count });
-      button.disabled = !count || Boolean(this._entityReplacement?.busy);
-    }
-}
-
-function nativeCoherenceEntityCell(row, narrow = false) {
-    if (!globalThis.document?.createElement) return row.entity;
-    if (!narrow && !row.message) {
-      const content = document.createElement("span");
-      content.textContent = row.entity;
-      return content;
-    }
-    const state = narrow ? this._ensureCoherenceTableState() : null;
-    const hiddenColumns = new Set(state?.hiddenColumns);
-    const secondaryColumns = (state?.columnOrder ?? []).filter((column) => (
-      COHERENCE_SECONDARY_COLUMNS.has(column) && !hiddenColumns.has(column)
-    ));
-    const content = document.createElement("span");
-    content.style.cssText = "display:flex;min-width:0;flex-direction:column;line-height:1.35";
-    const primary = document.createElement("span");
-    primary.textContent = row.entity;
-    if (row.message) content.title = `${row.entity} · ${row.message}`;
-    primary.style.cssText = "overflow:hidden;color:var(--primary-text-color,#212121);font-weight:var(--ha-font-weight-medium,500);text-overflow:ellipsis;white-space:nowrap";
-    content.append(primary);
-    if (row.message) {
-      const message = document.createElement("span");
-      message.textContent = row.message;
-      message.style.cssText = "color:var(--secondary-text-color);font-size:var(--ha-font-size-s,12px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap";
-      content.append(message);
-    }
-    if (secondaryColumns.length) {
-      const secondary = document.createElement("span");
-      secondary.textContent = secondaryColumns
-        .map((column) => row[column])
-        .filter((value) => value !== undefined && value !== null && value !== "")
-        .join(" · ");
-      secondary.style.cssText = "display:block;min-width:0;overflow:hidden;color:var(--secondary-text-color,#727272);font-weight:var(--ha-font-weight-normal,400);text-overflow:ellipsis;white-space:nowrap";
-      content.append(secondary);
-    }
-    return content;
 }
 
 function openCoherenceLink(link) {
@@ -8885,73 +8845,18 @@ function openCoherenceLink(link) {
     else if (link?.type === "navigate") this._navigate(link.path, true);
 }
 
-function nativeCoherenceActionCell(row) {
-    if (!globalThis.document?.createElement) return "";
-    const content = document.createElement("span");
-    content.style.cssText = "display:flex;align-items:center;justify-content:flex-end;--ha-icon-button-size:40px;white-space:nowrap";
-    if ((row.target || row.replaceable) && !this._readOnly) {
-      const correct = document.createElement("ha-button");
-      correct.style.flex = "none";
-      correct.setAttribute("appearance", "plain");
-      correct.textContent = this._t(row.target ? "coherence.correction.button" : "coherence.replacement.apply");
-      const icon = document.createElement("ha-icon");
-      icon.setAttribute("slot", "start");
-      icon.setAttribute("icon", row.target ? "mdi:check" : "mdi:swap-horizontal");
-      icon.setAttribute("aria-hidden", "true");
-      correct.append(icon);
-      correct.disabled = Boolean(this._entityReplacement?.busy);
-      correct.addEventListener("click", (event) => {
-        event.stopPropagation();
-        void handleEntityReplacementAction.call(this, row.target ? "correct-coherence" : "open-entity-replacement", { dataset: { rowIndex: row.index, entityId: row.entity } });
-      });
-      content.append(correct);
-    }
-    if (row.ignorable && !this._readOnly) {
-      const ignore = document.createElement("ha-icon-button");
-      const label = this._t("coherence.ignore.button", { entity_id: row.entity });
-      ignore.setAttribute("aria-label", label);
-      ignore.setAttribute("title", label);
-      ignore.style.flex = "none";
-      ignore.disabled = this._coherenceLoading;
-      const icon = document.createElement("ha-icon");
-      icon.setAttribute("icon", "mdi:eye-off-outline");
-      icon.setAttribute("aria-hidden", "true");
-      ignore.append(icon);
-      ignore.addEventListener("click", (event) => {
-        event.stopPropagation();
-        void handleCoherenceAction.call(this, "ignore-coherence-entity", { dataset: { entityId: row.entity } });
-      });
-      content.append(ignore);
-    }
-    if (row.link) {
-      const open = document.createElement("ha-icon-button");
-      open.setAttribute("aria-label", this._t("coherence.open"));
-      open.setAttribute("title", this._t("coherence.open"));
-      open.style.cssText = "flex:none;color:var(--primary-color)";
-      const icon = document.createElement("ha-icon");
-      icon.setAttribute("icon", "mdi:open-in-new");
-      icon.setAttribute("aria-hidden", "true");
-      open.append(icon);
-      open.addEventListener("click", (event) => {
-        event.stopPropagation();
-        this._openCoherenceLink(row.link);
-      });
-      content.append(open);
-    }
-    return content;
-}
-
-function renderCoherenceHistoryDrawer({ kind, translationKey, content, bottomSheetTag, t }) {
-    const drawer = `<ha-card outlined class="side-drawer ${kind}-drawer" role="dialog" aria-modal="false" aria-label="${esc(t(`${translationKey}.title`))}">
+function renderCoherenceHistoryDrawer({ kind, translationKey, content, bottomSheetTag, t, title = t(`${translationKey}.title`) }) {
+    const drawer = `<ha-card outlined class="side-drawer ${kind}-drawer configuration-drawer" role="dialog" aria-modal="false" aria-label="${esc(title)}">
+        ${renderDrawerResizeHandle(t("rules.aria_resize"))}
         <ha-dialog-header show-border>
-          <ha-icon-button slot="navigationIcon" path="${MDI_CLOSE}" data-action="close-${kind}" aria-label="${esc(t(`${translationKey}.close`))}"></ha-icon-button>
-          <span slot="title">${esc(t(`${translationKey}.title`))}</span>
+          <ha-icon-button slot="navigationIcon" path="${MDI_CLOSE}" data-action="close-${kind}" aria-label="${esc(t("buttons.close"))}" title="${esc(t("buttons.close"))}"></ha-icon-button>
+          <span slot="title">${esc(title)}</span>
         </ha-dialog-header>
-        <div class="side-drawer-form"><section class="side-drawer-section">${content}</section></div>
+        <div class="side-drawer-form"><section class="side-drawer-section"><div data-active-notice></div>${content}</section></div>
       </ha-card>`;
     return renderSideDrawer({
       drawer,
-      backdropClass: `${kind}-drawer-backdrop`,
+      backdropClass: `${kind}-drawer-backdrop configuration-drawer-backdrop co-backdrop`,
       closeAction: `close-${kind}`,
       bottomSheetTag,
     });
@@ -9051,37 +8956,6 @@ function renderEntityRenamesDrawer({
     });
 }
 
-function coherenceActionsMarkup({ loading, deletedEntitiesLoading, entityExportLoading, t }) {
-    return `<div class="coherence-actions">
-      <div class="coherence-action-column">
-      <ha-button appearance="accent" variant="brand" data-action="scan-coherence" ${loading ? "disabled" : ""}><span data-action-label>${esc(t(loading ? "coherence.scanning" : "coherence.scan"))}</span></ha-button>
-      <ha-button appearance="outlined" data-action="open-deleted-entities" ${deletedEntitiesLoading ? "disabled" : ""}>${esc(t("coherence.deleted_entities.button"))}</ha-button>
-      <ha-button appearance="outlined" data-action="export-entities" ${entityExportLoading ? "disabled" : ""}>
-        <span class="coherence-export-label">
-          <span aria-hidden="true">${esc(t("coherence.export.button"))}</span>
-          <span aria-hidden="true">${esc(t("coherence.export.loading"))}</span>
-          <span data-action-label>${esc(t(entityExportLoading ? "coherence.export.loading" : "coherence.export.button"))}</span>
-        </span>
-      </ha-button>
-      </div>
-      <div class="coherence-action-column">
-        <ha-button appearance="outlined" data-action="open-entity-renames">${esc(t("coherence.entity_renames.button"))}</ha-button>
-        <ha-button appearance="outlined" data-action="open-entity-replacement">${esc(t("coherence.replacement.button"))}</ha-button>
-      </div>
-    </div>`;
-}
-
-function coherenceIntroduction(t) {
-    const description = esc(t("coherence.description"));
-    return `<div><h2>${esc(t("coherence.title"))}</h2>
-      <p class="coherence-description-desktop">${description}</p>
-      <ha-expansion-panel class="coherence-description-mobile">
-        <span slot="header">${esc(t("coherence.about"))}</span>
-        <p>${description}</p>
-      </ha-expansion-panel>
-    </div>`;
-}
-
 function renderEntityExportDialog({ t }) {
     return `<ha-dialog id="entity-export-dialog" type="alert" width="small" header-title="${esc(t("coherence.export.title"))}" aria-describedby="entity-export-warning">
       <ha-alert id="entity-export-warning" alert-type="warning">${esc(t("coherence.export.warning"))}</ha-alert>
@@ -9108,12 +8982,9 @@ function hydrateEntityExport(root, context) {
     dialog.open = true;
 }
 
-function renderCoherence(context) {
+function coherenceDrawer(context) {
     const {
-      result,
-      loading,
-      pageMessages,
-      statsMarkup,
+      drawerKind, statsMarkup, ignored = [],
       deletedEntities = null,
       deletedEntitiesLoading = false,
       deletedEntitiesError = null,
@@ -9122,15 +8993,23 @@ function renderCoherence(context) {
       entityRenamesLoading = false,
       entityRenamesError = null,
       entityRenamesOpen = false,
-      entityExportLoading = false,
-      entityExportOpen = false,
       entityReplacement = null,
       bottomSheetTag,
       formatDate = (value) => value,
       t,
     } = context;
-    const actions = coherenceActionsMarkup({ loading, deletedEntitiesLoading, entityExportLoading, t });
-    const drawer = deletedEntitiesOpen
+    if (entityReplacement) return renderEntityReplacement({ state: entityReplacement, hass: context.hass, t, bottomSheetTag, formatDate });
+    if (drawerKind === "coherence-report" || drawerKind === "coherence-ignored") {
+      const report = drawerKind === "coherence-report";
+      const content = report
+        ? `<p>${esc(t("coherence.description"))}</p><div class="coherence-stats">${statsMarkup || esc(t("coherence.not_scanned"))}</div>`
+        : ignored.length ? ignored.map((id) => `<div class="co-exclusion"><code>${esc(id)}</code>
+          <ha-button appearance="plain" data-action="unignore-coherence-entity" data-entity-id="${esc(id)}">${esc(t("coherence.overview.restore"))}</ha-button></div>`).join("")
+          : `<p>${esc(t("coherence.overview.none_ignored"))}</p>`;
+      return renderCoherenceHistoryDrawer({ kind: drawerKind, bottomSheetTag, content, t,
+        title: t(report ? "coherence.overview.report" : "coherence.overview.ignored") });
+    }
+    return deletedEntitiesOpen
       ? renderDeletedEntitiesDrawer({
           data: deletedEntities,
           loading: deletedEntitiesLoading,
@@ -9149,63 +9028,154 @@ function renderCoherence(context) {
             t,
           })
         : "";
-    const replacementDialog = renderEntityReplacement({ state: entityReplacement, t });
-    const exportDialog = entityExportOpen ? renderEntityExportDialog({ t }) : "";
-    if (!result) {
-      return `<ha-card outlined class="panel coherence-panel">
-        <div class="coherence-header">
-          ${coherenceIntroduction(t)}
-          ${actions}
-        </div>
-        <div class="empty compact">${esc(t("coherence.not_scanned"))}</div>
-      </ha-card>${drawer}${replacementDialog}${exportDialog}`;
-    }
-    return `<hass-tabs-subpage-data-table
-      id="panel-shell"
-      data-coherence-table-page
-      main-page
-    >
-      <div slot="selection-bar" class="selection-actions">
-        <ha-button appearance="plain" variant="brand" data-action="correct-selected-coherence" title="${esc(t("coherence.correction.button"))}" disabled><span data-action-label>${esc(t("coherence.correction.selected", { count: 0 }))}</span></ha-button>
-      </div>
-      <div slot="top-header" class="table-page-top">
-        ${pageMessages}
-        <ha-card outlined class="panel coherence-panel">
-          <div class="coherence-header">
-            ${coherenceIntroduction(t)}
-            ${actions}
-          </div>
-          <div class="coherence-stats" data-coherence-stats>${statsMarkup}</div>
-        </ha-card>
-      </div>
-    </hass-tabs-subpage-data-table>${drawer}${replacementDialog}${exportDialog}`;
+}
+
+function renderCoherence(context) {
+    const page = coherenceOverview({ search: "", rows: [], groups: [], formatDate: (value) => value, ...context });
+    return `<section class="am-activity am-coherence" data-coherence-page>${page}</section>
+      ${coherenceDrawer(context)}${context.entityExportOpen ? renderEntityExportDialog(context) : ""}`;
+}
+
+function coherenceContext(panel) {
+    const t = (key, values) => panel._t(key, values);
+    const rows = panel._coherenceFindings();
+    return {
+      t, rows, groups: groupCoherenceFindings(rows, panel._hass, t),
+      search: panel._coherenceSearch || "", hass: panel._hass,
+      result: panel._coherence, loading: panel._coherenceLoading,
+      entityExportLoading: panel._entityExportLoading, entityExportOpen: panel._entityExportOpen,
+      formatDate: (value) => panel._date(value),
+      warnings: coherenceWarnings.call(panel),
+    };
+}
+
+function drawerContext(panel) {
+    return {
+      drawerKind: panel._configurationDrawer?.kind,
+      ignored: panel._config?.coherence_ignored_entity_references,
+      statsMarkup: panel._coherenceStatsMarkup(),
+      hass: panel._hass, entityReplacement: panel._entityReplacement,
+      bottomSheetTag: panel._nativeBottomSheetTag(),
+      formatDate: (value) => panel._date(value),
+      t: (key, replacements) => panel._t(key, replacements),
+      deletedEntities: panel._deletedEntitiesState.data,
+      deletedEntitiesLoading: panel._deletedEntitiesState.loading,
+      deletedEntitiesError: panel._deletedEntitiesState.error,
+      deletedEntitiesOpen: panel._configurationDrawer?.kind === "deleted-entities",
+      entityRenames: panel._entityRenamesState.data,
+      entityRenamesLoading: panel._entityRenamesState.loading,
+      entityRenamesError: panel._entityRenamesState.error,
+      entityRenamesOpen: panel._configurationDrawer?.kind === "entity-renames",
+    };
 }
 
 function renderCoherencePanel() {
-    return renderCoherence({
-      result: this._coherence,
-      loading: this._coherenceLoading,
-      pageMessages: this._coherence ? this._renderPageMessages() : "",
-      statsMarkup: this._coherence ? this._coherenceStatsMarkup() : "",
-      deletedEntities: this._deletedEntitiesState.data,
-      deletedEntitiesLoading: this._deletedEntitiesState.loading,
-      deletedEntitiesError: this._deletedEntitiesState.error,
-      deletedEntitiesOpen: this._configurationDrawer?.kind === "deleted-entities",
-      entityRenames: this._entityRenamesState.data,
-      entityRenamesLoading: this._entityRenamesState.loading,
-      entityRenamesError: this._entityRenamesState.error,
-      entityRenamesOpen: this._configurationDrawer?.kind === "entity-renames",
-      entityExportLoading: this._entityExportLoading,
-      entityExportOpen: this._entityExportOpen,
-      entityReplacement: this._entityReplacement,
-      bottomSheetTag: this._nativeBottomSheetTag(),
-      formatDate: (value) => this._date(value),
-      t: (key, replacements) => this._t(key, replacements),
+    return renderCoherence({ ...coherenceContext(this), ...drawerContext(this) });
+}
+
+function refreshCoherenceDrawer() {
+  if (this._activeTab !== "coherence") return;
+  const page = this.shadowRoot?.querySelector?.("[data-coherence-page]");
+  if (!page) return this._render();
+  page.inert = Boolean(this._entityReplacement || this._configurationDrawer);
+  replaceConfigurationDrawer(this.shadowRoot, coherenceDrawer(drawerContext(this)));
+  hydrateEntityReplacement(this.shadowRoot, this);
+  this._hydrateSelectors();
+  this._refreshUiState();
+}
+
+function refreshCoherenceData() {
+  if (this._activeTab !== "coherence") return;
+  const page = this.shadowRoot?.querySelector?.("[data-coherence-page]");
+  if (!page) return this._render();
+  if (!this._coherence?.results?.length) this._coherenceSearch = "";
+  const context = coherenceContext(this);
+  const search = page.querySelector("#coherence-search");
+  const focused = search && this.shadowRoot.activeElement === search;
+  page.innerHTML = coherenceOverview(context);
+  this._hydrateCoherence(context);
+  if (focused) page.querySelector("#coherence-search")?.focus();
+  if (this._configurationDrawer?.kind === "coherence-report") this._refreshCoherenceDrawer();
+  this._refreshUiState();
+}
+
+function hydrateCoherence(context) {
+  hydrateEntityExport(this.shadowRoot, this);
+  const page = this.shadowRoot?.querySelector?.("[data-coherence-page]");
+  if (!page) return;
+  page.inert = Boolean(this._entityReplacement || this._configurationDrawer);
+  const menu = page.querySelector("#coherence-menu");
+  if (menu && !this._configuredControls.has(menu)) {
+    this._configuredControls.add(menu);
+    menu.addEventListener("wa-select", async (event) => {
+      event.stopPropagation();
+      const action = event.detail?.item?.value;
+      if (!["open-coherence-report", "open-coherence-ignored", "export-entities"].includes(action)) return;
+      if (this._narrow && action !== "export-entities") await this._loadNativeBottomSheet();
+      if (this._activeTab === "coherence") await handleCoherenceAction.call(this, action);
     });
+  }
+  const search = page.querySelector("#coherence-search");
+  if (!search) return;
+  search.accessibleLabel = this._t("coherence.overview.search");
+  search.value = this._coherenceSearch || "";
+  search.oninput = () => {
+    context ??= coherenceContext(this);
+    this._coherenceSearch = context.search = search.value;
+    page.querySelector("[data-coherence-list]").innerHTML = coherenceList(context);
+  };
+  if (!this._configuredControls.has(search)) {
+    this._configuredControls.add(search);
+    search.addEventListener("wa-clear", () => { search.value = ""; search.oninput(); });
+  }
+}
+
+function openFindings(panel, action, button) {
+  if (panel._readOnly || panel._entityReplacement?.busy || !panel._coherence
+      || button.dataset.scan !== panel._coherence.scanned_at) return true;
+  const { groups, search } = coherenceContext(panel);
+  const selected = action === "review-coherence"
+    ? filterCoherenceGroups(groups, search).filter((group) => group.target)
+    : groups.filter((group) => group.first.index === Number(button.dataset.rowIndex));
+  if (!selected.length) return true;
+  const group = selected[0];
+  const findings = selected.flatMap((item) => item.rows);
+  const coherenceCorrection = Boolean(group.target);
+  panel._configurationDrawer = null;
+  panel._entityReplacement = {
+    findings, coherenceCorrection, scannedAt: panel._coherence.scanned_at,
+    rowIndices: findings.filter((row) => row.selectable).map((row) => row.index),
+    old_entity_id: group.first.entity, new_entity_id: "", selected: new Set(),
+    detailOnly: !coherenceCorrection && !group.replaceable, busy: false,
+  };
+  if (coherenceCorrection) return handleEntityReplacementAction.call(panel, "preview-entity-replacement");
+  panel._refreshCoherenceDrawer();
+  return true;
 }
 
 async function handleCoherenceAction(action, button) {
-  if (action.endsWith("-entity-replacement") || ["correct-coherence", "correct-selected-coherence"].includes(action)) return handleEntityReplacementAction.call(this, action, button);
+  if (this._entityReplacement?.busy && [
+    "open-coherence-report", "open-coherence-ignored", "open-entity-renames", "open-deleted-entities", "export-entities",
+  ].includes(action)) return true;
+  if (action.endsWith("-entity-replacement")) return handleEntityReplacementAction.call(this, action, button);
+  if (["open-coherence-group", "review-coherence"].includes(action)) return openFindings(this, action, button);
+  if (action === "open-coherence-source") {
+    const state = this._entityReplacement;
+    const link = state?.findings?.find((row) => row.index === Number(button.dataset.rowIndex))?.link;
+    if (link && !state.busy && !this._readOnly) {
+      this._entityReplacement = null;
+      this._refreshCoherenceDrawer();
+      this._openCoherenceLink(link);
+    }
+    return true;
+  }
+  if (["open-coherence-report", "open-coherence-ignored"].includes(action)) {
+    if (this._readOnly) return true;
+    this._entityReplacement = null;
+    this._configurationDrawer = { kind: action.slice(5) };
+    this._refreshCoherenceDrawer();
+    return true;
+  }
   if (action === "export-entities") {
     if (this._readOnly || this._entityExportLoading) return true;
     this._entityExportOpen = true;
@@ -9238,10 +9208,10 @@ async function handleCoherenceAction(action, button) {
     }
     return true;
   }
-  if (["close-deleted-entities", "close-entity-renames"].includes(action)) {
+  if (["close-deleted-entities", "close-entity-renames", "close-coherence-report", "close-coherence-ignored"].includes(action)) {
     if (this._configurationDrawer?.kind !== action.slice(6)) return false;
     this._configurationDrawer = null;
-    this._render();
+    this._refreshCoherenceDrawer();
     return true;
   }
   if (["open-deleted-entities", "open-entity-renames"].includes(action)) {
@@ -9249,49 +9219,61 @@ async function handleCoherenceAction(action, button) {
     const isRenames = action === "open-entity-renames";
     const state = isRenames ? this._entityRenamesState : this._deletedEntitiesState;
     if (state.loading) return true;
+    this._entityReplacement = null;
     this._configurationDrawer = { kind: action.slice(5) };
     state.loading = true;
     state.error = null;
-    this._render();
+    this._refreshCoherenceDrawer();
     try {
       state.data = isRenames
         ? await this._api.entityRenames()
-        : await this._api.call({ type: "alert_manager/coherence/deleted_entities/list" });
+        : await this._api.deletedEntities();
     } catch (error) {
       state.error = this._errorText(error);
     } finally {
       state.loading = false;
-      this._render();
+      if (this._configurationDrawer?.kind === action.slice(5)) this._refreshCoherenceDrawer();
     }
     return true;
   }
   const ignoring = action === "ignore-coherence-entity";
-  if (!ignoring && action !== "scan-coherence") return false;
-  if (this._coherenceLoading) return true;
+  const restoring = action === "unignore-coherence-entity";
+  if (!ignoring && !restoring && action !== "scan-coherence") return false;
+  if (this._readOnly || this._coherenceLoading || this._entityReplacement?.busy) return true;
   const entityId = button?.dataset?.entityId;
-  if (ignoring && (!entityId || this._readOnly || this._entityReplacement?.busy)) return true;
+  if (ignoring || restoring) {
+    if (!entityId || !await this._confirmAction({
+      title: this._t(restoring ? "coherence.overview.restore" : "coherence.overview.ignore"),
+      message: this._t(restoring ? "coherence.overview.confirm_restore" : "coherence.overview.confirm_ignore", { entity_id: entityId }),
+      action: this._t(restoring ? "coherence.overview.restore" : "coherence.overview.ignore"),
+    })) return true;
+    if (this._readOnly || this._coherenceLoading || this._entityReplacement?.busy) return true;
+    this._entityReplacement = this._configurationDrawer = null;
+    this._refreshCoherenceDrawer();
+  }
   this._coherenceLoading = true;
-  this._notice = null;
+  this._pageNotice = null;
   this._refreshCoherenceData();
-  let ignored = false;
+  let changed = false;
   try {
-    if (ignoring) {
-      const { ignored_entity_references: references } = await this._api.ignoreCoherenceEntity(entityId);
+    if (ignoring || restoring) {
+      const { ignored_entity_references: references } = restoring
+        ? await this._api.unignoreCoherenceEntity(entityId) : await this._api.ignoreCoherenceEntity(entityId);
       this._config = { ...this._config, coherence_ignored_entity_references: references };
-      const draftReferences = this._settingsDraft?.coherence_ignored_entity_references;
-      if (draftReferences && !draftReferences.includes(entityId)) draftReferences.push(entityId);
-      ignored = true;
+      const draft = this._settingsDraft?.coherence_ignored_entity_references;
+      if (draft && restoring) this._settingsDraft.coherence_ignored_entity_references = draft.filter((id) => id !== entityId);
+      if (draft && ignoring && !draft.includes(entityId)) draft.push(entityId);
+      changed = true;
+      if (restoring) this._coherenceSearch = "";
     }
-    this._coherence = await this._api.scanCoherence({ afterCurrent: ignoring });
+    this._coherence = await this._api.scanCoherence({ afterCurrent: changed });
     this._coherenceScannedAt = this._coherence?.scanned_at ?? this._coherenceScannedAt;
-    if (ignoring) {
-      this._notice = { kind: "success", text: this._t("coherence.ignore.success", { entity_id: entityId }) };
-    }
+    if (changed) this._pageNotice = { kind: "success",
+      text: this._t(ignoring ? "coherence.ignore.success" : "coherence.overview.restored", { entity_id: entityId }) };
   } catch (error) {
-    this._notice = {
-      kind: "error",
-      text: ignored ? this._t("coherence.ignore.scan_error", { entity_id: entityId }) : this._errorText(error),
-    };
+    this._pageNotice = { kind: "error", text: changed
+      ? this._t(ignoring ? "coherence.ignore.scan_error" : "coherence.overview.restore_scan_error", { entity_id: entityId })
+      : this._errorText(error) };
   } finally {
     this._coherenceLoading = false;
     this._refreshCoherenceData();
@@ -11539,10 +11521,7 @@ const tableStyles = `
     min-width: 0;
     width: 100%;
   }
-  .entity-replacement-actions {
-    flex-wrap: wrap;
-  }
-  .timed-acknowledgement-footer, .entity-replacement-actions {
+  .timed-acknowledgement-footer {
     display: flex;
     justify-content: flex-end;
     gap: var(--ha-space-2, 8px);
@@ -12311,7 +12290,7 @@ const settingsStyles = `
   }
 
   /* Coherence */
-  .coherence-panel, .history-panel {
+  .history-panel {
     padding: 20px;
   }
   .history-statistics-toolbar {
@@ -12447,40 +12426,23 @@ const settingsStyles = `
     min-width: 0;
     margin-top: 16px;
   }
-  .coherence-header, .history-header {
+  .history-header {
     display: flex;
     align-items: flex-start;
     justify-content: space-between;
     gap: 20px;
     padding: 0;
   }
-  .coherence-header > div, .history-header > div {
+  .history-header > div {
     min-width: 0;
   }
-  .coherence-header ha-button, .history-header ha-button {
+  .history-header ha-button {
     flex: none;
   }
-  .coherence-actions, .history-page-actions {
+  .history-page-actions {
     display: grid;
     flex: none;
     gap: 8px;
-  }
-  .coherence-actions {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    align-items: start;
-  }
-  .coherence-action-column {
-    display: grid;
-    gap: 8px;
-  }
-  .coherence-export-label {
-    display: inline-grid;
-  }
-  .coherence-export-label > span {
-    grid-area: 1 / 1;
-  }
-  .coherence-export-label > [aria-hidden="true"] {
-    visibility: hidden;
   }
   .entity-replacement-content {
     display: grid;
@@ -12490,7 +12452,6 @@ const settingsStyles = `
   }
   .entity-replacement-content p { margin: 0; }
   .entity-replacement-fields { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
-  .entity-replacement-list { display: grid; gap: 4px; }
   .entity-replacement-row {
     display: flex;
     align-items: center;
@@ -14014,6 +13975,73 @@ const activityStyles = `
   .am-entry > ha-icon { color: var(--secondary-text-color); }
 `;
 
+// Source: frontend-src/styles/coherence-styles.js
+const coherenceStyles = `
+  .am-coherence .co-banner {
+    overflow: visible;
+    padding: 8px 18px 4px;
+    background-image: radial-gradient(ellipse 75% 180% at 24% 26%, color-mix(in srgb, var(--symbol) 11%, transparent), transparent);
+    border-color: color-mix(in srgb, var(--symbol) 12%, var(--divider-color));
+  }
+  .co-clear { --symbol: var(--success-color); }
+  .co-recent > ha-icon { color: var(--success-color); }
+  .co-partial { --symbol: var(--warning-color); }
+  .co-idle { --symbol: var(--secondary-text-color); }
+  .co-busy, .co-proposal, .co-editor { --symbol: var(--primary-color); }
+  .co-top { display: grid; grid-template-columns: minmax(0, 1.24fr) minmax(90px, .85fr) minmax(max-content, 1fr); align-items: center; gap: 12px; min-height: 84px; }
+  .co-heading, .co-toolbar, .co-section, .co-recent, .co-exclusion, .co-use {
+    display: flex; align-items: center; gap: 12px; min-width: 0;
+  }
+  .co-top .am-symbol { width: 46px; height: 46px; }
+  .co-top .co-heading strong { font-size: var(--ha-font-size-xl, 20px); }
+  .co-toolbar { justify-content: flex-end; gap: 4px; }
+  .co-toolbar [role="button"] { text-align: end; padding: 8px; }
+  .co-toolbar [data-action="scan-coherence"] { color: var(--primary-color); background: color-mix(in srgb, var(--primary-color) 10%, transparent); border-radius: 50%; }
+  .co-toolbar ha-button[data-action] { background: transparent; }
+  .co-links { border-top: 1px solid var(--divider-color); display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); padding: 4px 0; }
+  .co-links ha-button { min-width: 0; position: relative; }
+  .co-links ha-button + ha-button::before { content: ""; position: absolute; inset-inline-start: 0; top: 28%; height: 44%; border-inline-start: 1px solid var(--divider-color); }
+  .co-links ha-button::part(base) { min-height: 42px; height: auto; padding: 4px; }
+  .co-links ha-button::part(label) { white-space: normal; overflow-wrap: anywhere; }
+  .am-coherence .am-search, .co-warning { display: block; margin-top: 16px; }
+  .am-coherence .am-search ha-input-search { display: block; width: 100%; }
+  .co-warning span { display: block; }
+  .side-drawer-backdrop.co-backdrop { display: block; position: fixed; inset: 0; z-index: 5; background: rgba(0,0,0,.32); }
+  .co-section { justify-content: space-between; margin: 20px 2px 10px; }
+  .co-section h2 { display: flex; align-items: center; gap: 8px; }
+  .co-section h2 span { font-size: var(--ha-font-size-s, 13px); padding: 2px 6px; border-radius: 7px; color: var(--secondary-text-color); background: var(--secondary-background-color); }
+  .am-coherence .co-proposal {
+    border-radius: var(--ha-border-radius-2xl, 20px);
+    background-image: radial-gradient(ellipse 65% 240% at 0% 0%, color-mix(in srgb, var(--symbol) 5%, transparent), transparent);
+  }
+  .co-heading > ha-icon, .co-review > ha-icon { color: var(--secondary-text-color); }
+  .co-pair { display: grid; gap: 8px; margin-top: 14px; padding-inline-start: 4px; }
+  .co-pair code { position: relative; padding-inline-start: 24px; color: var(--secondary-text-color); }
+  .co-pair code::before { content: ""; position: absolute; inset-inline-start: 0; top: .36em; width: 9px; height: 9px; border-radius: 50%; box-sizing: border-box; border: 2px solid currentColor; }
+  .co-pair code:first-child::after { content: ""; position: absolute; inset-inline-start: 4px; top: calc(.36em + 9px); height: calc(100% - 1px); border-inline-start: 1px solid var(--divider-color); }
+  .co-pair code + code, .co-link { color: var(--primary-color); }
+  .co-pair code + code::before { background: currentColor; box-shadow: 0 0 0 4px color-mix(in srgb, currentColor 14%, transparent); }
+  .co-pair code, .co-block code, .co-exclusion code { display: block; font-size: var(--ha-font-size-s, 13px); line-height: 1.45; overflow-wrap: anywhere; }
+  .am-coherence .co-list { padding: 0; --symbol: var(--secondary-text-color); }
+  .am-coherence .co-review { display: grid; grid-template-columns: auto minmax(0,1fr) minmax(auto, 40%) auto auto; align-items: center; gap: 12px; border-radius: 0; }
+  .co-review, .co-recent { padding: 14px 16px; }
+  .co-review + .co-review, .co-recent + .co-recent, .co-exclusion + .co-exclusion, .co-use { border-top: 1px solid var(--divider-color); }
+  .co-review > small { overflow-wrap: anywhere; text-align: end; }
+  .co-recent .co-pair { margin: 0; }
+  .co-exclusion { justify-content: space-between; padding-block: 8px; }
+  .co-editor .entity-replacement-content { align-content: start; grid-template-columns: minmax(0, 1fr); padding: 16px; gap: 16px; }
+  .co-block { border-radius: var(--ha-border-radius-xl, 16px); background: color-mix(in srgb, var(--primary-text-color) 5%, transparent); padding: 14px; }
+  .co-use { padding-block: 8px; }
+  .co-use:last-child { padding-bottom: 0; }
+  .co-block > strong { display: block; margin-bottom: 8px; }
+  .co-block > .co-pair { margin-bottom: 12px; }
+  .co-editor small { display: block; color: var(--secondary-text-color); font-size: var(--ha-font-size-s, 13px); line-height: 1.45; }
+  .co-editor .entity-replacement-row { flex: 1; cursor: pointer; }
+  .co-editor .entity-replacement-row strong { font-weight: var(--ha-font-weight-medium, 500); }
+  .co-editor .entity-replacement-content > ha-button { justify-self: start; }
+  .co-editor ha-dialog-header [slot="actionItems"]::part(base) { padding-inline: 12px; }
+`;
+
 // Source: frontend-src/styles/responsive-styles.js
 const responsiveStyles = `
   @container (min-width: 496px) {
@@ -14132,53 +14160,6 @@ const responsiveStyles = `
     gap: 8px;
   }
 
-  .coherence-description-mobile {
-    display: none;
-  }
-  :host([narrow]) .coherence-panel {
-    padding: 12px;
-  }
-  :host([narrow]) .coherence-header {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 8px;
-  }
-  :host([narrow]) .coherence-header h2 {
-    font-size: var(--ha-font-size-l, 18px);
-    margin-bottom: 0;
-  }
-  :host([narrow]) .coherence-description-desktop {
-    display: none;
-  }
-  :host([narrow]) .coherence-description-mobile {
-    display: block;
-    --expansion-panel-summary-padding: 0;
-    --expansion-panel-content-padding: 0 0 8px;
-  }
-  :host([narrow]) .coherence-actions {
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
-    width: 100%;
-    gap: 6px;
-  }
-  :host([narrow]) .coherence-action-column {
-    min-width: 0;
-    gap: 6px;
-  }
-  :host([narrow]) .coherence-actions ha-button {
-    width: 100%;
-    min-width: 0;
-  }
-  :host([narrow]) .coherence-actions ha-button::part(base) {
-    min-height: 40px;
-    height: auto;
-    padding-block: 6px;
-    padding-inline: 8px;
-  }
-  :host([narrow]) .coherence-actions ha-button::part(label) {
-    min-width: 0;
-    overflow-wrap: anywhere;
-    white-space: normal;
-  }
   :host([narrow]) .coherence-stats {
     gap: 4px 12px;
     margin-top: 8px;
@@ -14189,20 +14170,15 @@ const responsiveStyles = `
     width: 100%;
     gap: 8px;
   }
-  :host([narrow]) .history-panel .history-page-actions ha-button,
-  :host([narrow]) .entity-replacement-actions ha-button {
+  :host([narrow]) .history-panel .history-page-actions ha-button {
     flex: 1 1 auto;
     min-width: 0;
     width: auto;
   }
-  :host([narrow]) .history-panel .history-page-actions ha-button::part(base),
-  :host([narrow]) .entity-replacement-actions ha-button::part(base) {
+  :host([narrow]) .history-panel .history-page-actions ha-button::part(base) {
     padding-inline: 8px;
     height: auto;
     min-height: 40px;
-  }
-  :host([narrow]) .entity-replacement-actions ha-button[appearance="plain"]::part(base) {
-    padding-inline: var(--ha-space-1, 4px);
   }
   :host([narrow]) .history-panel .history-page-actions ha-button::part(label) {
     white-space: normal;
@@ -14364,6 +14340,32 @@ const responsiveStyles = `
     }
   }
 
+  @container (max-width: 740px) {
+    .co-top { grid-template-columns: minmax(0, 1fr) auto; gap: 4px; padding-block: 10px; }
+    .co-top .am-signature { grid-column: 1/-1; grid-row: 2; height: 22px; transform: scale(.8,.62); }
+    .am-coherence .co-review { grid-template-columns: auto minmax(0,1fr) auto auto; gap: 3px 10px; }
+    .co-review .am-symbol, .co-review .co-link, .co-review > ha-icon { grid-row: 1/3; }
+    .co-review .co-link { grid-column: 3; }
+    .co-review > ha-icon { grid-column: 4; }
+    .co-review > small { grid-column: 2; text-align: start; }
+  }
+  @container (max-width: 560px) {
+    .am-coherence .co-banner { padding-inline: 10px; }
+    .co-top .co-heading { gap: 9px; }
+    .co-top .co-heading strong { font-size: var(--ha-font-size-l, 16px); }
+    .co-top .am-symbol { width: 34px; height: 34px; }
+    .co-toolbar [role="button"], .co-review .co-link, .co-links ha-icon { display: none; }
+    .co-links ha-button::part(base) { font-size: var(--ha-font-size-s, 13px); padding-inline: 2px; }
+    .co-top:has(ha-button) { grid-template-columns: 1fr; }
+    .co-top:has(ha-button) .co-toolbar { justify-content: center; }
+    .co-section { gap: 8px; flex-wrap: wrap; }
+    .am-coherence .am-cards { grid-template-columns: 1fr; }
+    .am-coherence .co-review { grid-template-columns: auto minmax(0, 1fr) auto; }
+    .co-review > ha-icon { grid-column: 3; }
+    .co-recent { flex-wrap: wrap; }
+    .co-recent small { width: 100%; padding-inline-start: 32px; }
+  }
+
   @container (max-width: 720px) {
     .am-cards { grid-template-columns: minmax(0, 1fr); }
     .am-activity .am-live { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 0; }
@@ -14436,14 +14438,14 @@ const responsiveStyles = `
     .panel {
       padding: 15px;
     }
-    .coherence-panel, .history-panel {
+    .history-panel {
       padding: 15px;
     }
-    .coherence-header, .history-header {
+    .history-header {
       align-items: stretch;
       flex-direction: column;
     }
-    .coherence-header ha-button, .history-header ha-button {
+    .history-header ha-button {
       width: 100%;
     }
     .deleted-entity-row {
@@ -14701,6 +14703,7 @@ const panelStyles = () => [
   ruleEditorStyles,
   stateStyles,
   activityStyles,
+  coherenceStyles,
   responsiveStyles,
 ].join("\n\n");
 
@@ -14743,12 +14746,11 @@ class AlertManagerPanel extends HTMLElement {
   _historyRuleName = historyRuleName;
   _historyConditionText = historyConditionText;
   _coherenceStatsMarkup = coherenceStatsMarkup;
-  _coherenceTableRows = coherenceTableRows;
+  _coherenceFindings = coherenceFindings;
   _refreshCoherenceData = refreshCoherenceData;
-  _hydrateCoherenceTable = hydrateCoherenceTable;
-  _nativeCoherenceEntityCell = nativeCoherenceEntityCell;
+  _refreshCoherenceDrawer = refreshCoherenceDrawer;
+  _hydrateCoherence = hydrateCoherence;
   _openCoherenceLink = openCoherenceLink;
-  _nativeCoherenceActionCell = nativeCoherenceActionCell;
   _renderCoherence = renderCoherencePanel;
   _refreshRulesData = refreshRulesData;
   _hydrateRuleTable = hydrateRuleTable;
@@ -14868,8 +14870,6 @@ class AlertManagerPanel extends HTMLElement {
   _errorText = errorText;
   _loadTablePreferences = loadTablePreferences;
   _saveTablePreferences = saveTablePreferences;
-  _ensureCoherenceTableState = ensureCoherenceTableState;
-  _saveCoherenceTableState = saveCoherenceTableState;
   _ensureRulesTableState = ensureRulesTableState;
   _saveRulesTableState = saveRulesTableState;
   _hydrateRuleEditorControls = hydrateRuleEditorControls;
@@ -14903,7 +14903,7 @@ class AlertManagerPanel extends HTMLElement {
     this._backupRestoreCandidate = null;
     this._coherence = this._coherenceScannedAt = null;
     this._coherenceLoaded = false; this._coherenceLoading = false; this._entityReplacement = null;
-    this._coherenceLoadPromise = null; this._selectedCoherenceIds = new Set();
+    this._coherenceLoadPromise = null; this._coherenceSearch = "";
     this._deletedEntitiesState = { data: null, loading: false, error: null };
     this._entityRenamesState = { data: null, loading: false, error: null };
     this._alertsRefreshPromise = null;
@@ -14975,6 +14975,7 @@ class AlertManagerPanel extends HTMLElement {
     const activeTab = this._tabFromRoute(value);
     if (activeTab !== this._activeTab) {
       this._activeTab = activeTab;
+      this._entityReplacement = null;
       this._configurationDrawer = configurationDrawerForTab(this, activeTab);
       this._notice = null;
       if (this.isConnected) this._render();
@@ -14989,7 +14990,6 @@ class AlertManagerPanel extends HTMLElement {
     this._narrow = Boolean(value);
     this.toggleAttribute?.("narrow", this._narrow);
     for (const selector of [
-      "[data-coherence-table-page]",
       "[data-rules-table-page]",
     ]) {
       const tablePage = this.shadowRoot?.querySelector(selector);
@@ -15049,7 +15049,7 @@ class AlertManagerPanel extends HTMLElement {
       ? `<div class="loading">${esc(this._t("loading"))}</div>`
       : this._renderTab();
     const nativeTablePage = !this._loading && this._config
-      && (this._activeTab === "rules" || (this._activeTab === "coherence" && this._coherence));
+      && this._activeTab === "rules";
     const page = nativeTablePage ? content : `<main>${this._renderPageMessages()}${content}</main>`;
     this.shadowRoot.innerHTML = `
       <style>${this._styles()}</style>
@@ -15059,7 +15059,7 @@ class AlertManagerPanel extends HTMLElement {
     this._refreshActiveNotice();
     this._hydrateSelectors();
     this._hydrateRuleTable();
-    this._hydrateCoherenceTable(); hydrateEntityReplacement(this.shadowRoot, this);
+    this._hydrateCoherence(); hydrateEntityReplacement(this.shadowRoot, this);
     hydrateHistoryStatistics(this.shadowRoot, this);
     hydrateActivity(this.shadowRoot, this);
     this._hydrateYamlEditor();
@@ -15194,7 +15194,7 @@ class AlertManagerPanel extends HTMLElement {
   }
 
   _updateHassReferences() {
-    this.shadowRoot?.querySelectorAll("ha-selector, #panel-shell, [data-rules-table-page], [data-coherence-table-page], [data-history-statistics-page], ha-code-editor").forEach((element) => {
+    this.shadowRoot?.querySelectorAll("ha-selector, #panel-shell, [data-rules-table-page], [data-history-statistics-page], ha-code-editor").forEach((element) => {
       element.hass = this._hass;
     });
   }
@@ -15298,6 +15298,7 @@ class AlertManagerPanel extends HTMLElement {
     }
     if (action === "tab") {
       this._activeTab = button.dataset.tab;
+      this._entityReplacement = null;
       this._configurationDrawer = configurationDrawerForTab(this, this._activeTab);
       this._notice = null;
       this._render();

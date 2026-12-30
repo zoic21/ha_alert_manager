@@ -197,6 +197,28 @@ async def websocket_coherence_ignored_entity_add(
 
 @websocket_api.require_admin
 @websocket_api.async_response
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "alert_manager/coherence/ignored_entities/remove",
+        vol.Required("entity_id"): str,
+    }
+)
+async def websocket_coherence_ignored_entity_remove(
+    hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Remove an exclusion from future coherence scans."""
+    if (manager := _manager(hass, connection, msg["id"])) is None:
+        return
+    try:
+        ignored = await manager.async_unignore_coherence_entity(msg["entity_id"])
+    except ValueError as err:
+        connection.send_error(msg["id"], ERR_VALIDATION, str(err))
+        return
+    connection.send_result(msg["id"], {"ignored_entity_references": ignored})
+
+
+@websocket_api.require_admin
+@websocket_api.async_response
 @websocket_api.websocket_command({vol.Required("type"): "alert_manager/coherence/get"})
 async def websocket_coherence_get(
     hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
@@ -864,6 +886,7 @@ def async_register_websocket_commands(hass: HomeAssistant) -> None:
         websocket_coherence_get,
         websocket_coherence_scan,
         websocket_coherence_ignored_entity_add,
+        websocket_coherence_ignored_entity_remove,
         websocket_coherence_corrections_preview,
         websocket_entity_replacement_preview,
         websocket_entity_replacement_prepare,
