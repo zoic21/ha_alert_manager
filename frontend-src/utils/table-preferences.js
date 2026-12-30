@@ -6,14 +6,7 @@ const COHERENCE_STALE_MS = 48 * 60 * 60 * 1000;
 
 const RULES_COLUMNS = ["name", "entities", "condition", "duration", "enabled"];
 
-const RULES_SECONDARY_COLUMNS = new Set(["entities", "condition", "duration"]);
-
-const DEFAULT_RULES_TABLE_STATE = Object.freeze({
-  columnOrder: Object.freeze([...RULES_COLUMNS]),
-  hiddenColumns: Object.freeze([]),
-  sortBy: "name",
-  sortDirection: "asc",
-});
+export const RULE_GROUPINGS = ["name", "family", "area", "label", "condition"];
 
 const REQUIRED_COLUMNS = new Set(["status", "entity"]);
 
@@ -141,32 +134,14 @@ export function ensureRulesTableState() {
     } catch (_error) {
       stored = {};
     }
-    const storedOrder = Array.isArray(stored.columnOrder)
-      ? stored.columnOrder.filter((column, index, columns) => (
-        RULES_COLUMNS.includes(column) && columns.indexOf(column) === index
-      ))
-      : [];
-    const optionalOrder = storedOrder.filter((column) => RULES_SECONDARY_COLUMNS.has(column));
     this._tableState.rules = {
       search: "",
       filters: { enabled: [], labels: [], integration: [], device: [], domain: [], area: [] },
-      columnOrder: [
-        "name",
-        ...optionalOrder,
-        ...RULES_COLUMNS.filter((column) => (
-          RULES_SECONDARY_COLUMNS.has(column) && !optionalOrder.includes(column)
-        )),
-        "enabled",
-      ],
-      hiddenColumns: Array.isArray(stored.hiddenColumns)
-        ? stored.hiddenColumns.filter((column) => RULES_SECONDARY_COLUMNS.has(column))
-        : [],
-      sortBy: RULES_COLUMNS.includes(stored.sortBy)
-        ? stored.sortBy
-        : DEFAULT_RULES_TABLE_STATE.sortBy,
-      sortDirection: ["asc", "desc"].includes(stored.sortDirection)
-        ? stored.sortDirection
-        : DEFAULT_RULES_TABLE_STATE.sortDirection,
+      groupBy: RULE_GROUPINGS.includes(stored.groupBy) ? stored.groupBy : "name",
+      collapsed: new Set(Array.isArray(stored.collapsed)
+        ? stored.collapsed.filter((key) => typeof key === "string").slice(-2000) : []),
+      sortBy: RULES_COLUMNS.includes(stored.sortBy) ? stored.sortBy : "name",
+      sortDirection: stored.sortDirection === "desc" ? "desc" : "asc",
     };
     return this._tableState.rules;
 }
@@ -175,8 +150,8 @@ export function saveRulesTableState() {
     const state = this._ensureRulesTableState();
     try {
       window.localStorage?.setItem(RULES_TABLE_PREFERENCES_KEY, JSON.stringify({
-        columnOrder: state.columnOrder,
-        hiddenColumns: state.hiddenColumns,
+        groupBy: state.groupBy,
+        collapsed: [...state.collapsed].slice(-2000),
         sortBy: state.sortBy,
         sortDirection: state.sortDirection,
       }));
@@ -185,4 +160,4 @@ export function saveRulesTableState() {
     }
 }
 
-export { TABLE_PREFERENCES_KEY, RULES_TABLE_PREFERENCES_KEY, COHERENCE_STALE_MS, RULES_COLUMNS, RULES_SECONDARY_COLUMNS, DEFAULT_RULES_TABLE_STATE, REQUIRED_COLUMNS, DEFAULT_TABLE_STATE, makeTableState };
+export { TABLE_PREFERENCES_KEY, RULES_TABLE_PREFERENCES_KEY, COHERENCE_STALE_MS, RULES_COLUMNS, REQUIRED_COLUMNS, DEFAULT_TABLE_STATE, makeTableState };

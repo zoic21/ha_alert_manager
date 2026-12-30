@@ -51,7 +51,7 @@ for (const token of ["<button", "<select", "<textarea", "<table", "<thead", "<tb
     throw new Error(`Use a Home Assistant display component instead of ${token}`);
   }
 }
-for (const token of ["<ha-alert", "<ha-card", "<hass-tabs-subpage-data-table"]) {
+for (const token of ["<ha-alert", "<ha-card", "<hass-tabs-subpage", "<ha-input-search", "<ha-dropdown"]) {
   if (!source.includes(token)) throw new Error(`Expected Home Assistant display component: ${token}`);
 }
 for (const selector of [".monitoring-warning", ".table-wrap", ".rule-row"]) {

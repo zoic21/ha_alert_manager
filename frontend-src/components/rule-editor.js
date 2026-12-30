@@ -195,6 +195,7 @@ export function serializeRuleDraft(draft) {
       : String(draft.value ?? "");
     return {
       name: String(draft.name ?? "").trim(),
+      family: draft.family?.trim() || null,
       entity_ids: [...(draft.entity_ids ?? [])],
       label_ids: [...(draft.label_ids ?? [])],
       enabled: Boolean(draft.enabled ?? true),
@@ -263,7 +264,7 @@ export function refreshRuleEditor() {
     }
     this._hydrateSelectors();
     this._hydrateYamlEditor();
-    this._syncRuleTableEditingHighlight();
+    this._syncRuleEditingHighlight();
 }
 
 export function refreshRuleConditionSection() {
@@ -505,6 +506,7 @@ export function renderRuleVisualEditor(context) {
           </div>
           <div class="fields">
             ${renderTextField("name", t("rules.name"), rule.name, true, "name", "full")}
+            <div class="field full"><ha-selector id="rule-family" label="${esc(t("rules.family"))}" helper="${esc(t("rules.family_help"))}"></ha-selector></div>
             <div class="field full"><ha-selector id="rule-entity-ids" label="${esc(t("rules.entities"))}" helper="${esc(t("rules.entities_help"))}"></ha-selector></div>
             <div class="field full"><ha-selector id="rule-label-ids" label="${esc(t("rules.labels"))}" helper="${esc(t("rules.labels_help"))}"></ha-selector></div>
           </div>
@@ -513,7 +515,7 @@ export function renderRuleVisualEditor(context) {
 }
 
 // Two stored forms track different clocks. Group them only in the visual editor.
-function ruleConditionType(rule) {
+export function ruleConditionType(rule) {
   const source = rule.source ?? "value";
   return source === "value" && rule.operator === "unchanged" ? "unchanged" : source;
 }
@@ -586,6 +588,31 @@ const RULE_SOURCE_GROUPS = [
   ["period", [["period", "chart-bar"]]],
   ["anomaly", [["anomaly", "chart-bell-curve"]]],
 ];
+
+export function ruleSourceIcon(source) {
+  for (const [, options] of RULE_SOURCE_GROUPS) {
+    const option = options.find(([value]) => value === source);
+    if (option) return option[1];
+  }
+  return "format-list-checks";
+}
+
+export function ruleFamilyKey(value) {
+  return value.trim().normalize().toLowerCase();
+}
+
+export function ruleFamilyOptions(rules, language) {
+  const families = new Map();
+  for (const rule of rules) {
+    const family = rule.family?.trim();
+    if (family && !families.has(ruleFamilyKey(family))) families.set(ruleFamilyKey(family), family);
+  }
+  return [...families.values()].sort((a, b) => a.localeCompare(b, language, { numeric: true }));
+}
+
+function ruleFamilySelector(options) {
+  return { select: { options, custom_value: true, mode: "dropdown" } };
+}
 
 function ruleSourceOptions(t) {
   return RULE_SOURCE_GROUPS.flatMap(([, items]) =>
@@ -938,6 +965,8 @@ async function persistRuleDraft(panel, message) {
     }
     if (!message.rule_id) markRuleCreated(panel, updated.id);
     panel._replaceRule(updated);
+    const family = panel.shadowRoot.querySelector("#rule-family");
+    if (family) family.selector = ruleFamilySelector(ruleFamilyOptions(panel._config.rules, panel._language));
     panel.dispatchEvent(new CustomEvent("hass-notification", {
       bubbles: true, composed: true,
       detail: { message: panel._t(message.rule_id ? "success.rule_updated" : "success.rule_created") },
@@ -990,6 +1019,15 @@ export function resetRuleEditorWidth(event) {
     this._setRuleEditorWidth(560);
 }
 
+export function ruleUpdatePayload(saved, payload) {
+  if (!saved || (saved.family ?? null) === payload.family) return payload;
+  // Compare both sides in the visual editor's wire format. A family-only edit
+  // must leave typed YAML thresholds and pending detector clocks untouched.
+  const baseline = serializeRuleDraft(normalizeRuleDraft(saved));
+  baseline.family = payload.family;
+  return JSON.stringify(baseline) === JSON.stringify(payload) ? { family: payload.family } : payload;
+}
+
 export async function saveRule(form) {
     this._clearRuleEditorError();
     const draft = this._captureRuleDraft(form);
@@ -1002,8 +1040,9 @@ export async function saveRule(form) {
       this._refreshRuleEditor();
       return;
     }
+    const saved = id && this._config?.rules?.find((item) => item.id === id);
     const message = id
-      ? { type: "alert_manager/rules/update", rule_id: id, rule }
+      ? { type: "alert_manager/rules/update", rule_id: id, rule: ruleUpdatePayload(saved, rule) }
       : { type: "alert_manager/rules/create", rule };
     await persistRuleDraft(this, message);
 }
@@ -1082,6 +1121,12 @@ export function hydrateRuleEditor(root, context) {
     { entity: { multiple: true, exclude_entities: context.excludedEntityIds ?? CUSTOM_RULE_EXCLUDED_ENTITY_IDS } },
     context.draft.entity_ids ?? [],
     context.onEntitiesChanged,
+  );
+  context.configureSelector(
+    "rule-family",
+    ruleFamilySelector(context.families ?? []),
+    context.draft.family ?? "",
+    context.onFamilyChanged,
   );
   context.configureSelector(
     "rule-label-ids",
@@ -1277,6 +1322,11 @@ export function hydrateRuleEditorControls() {
       updateRuleIdentity(this);
       if (this._editingRule.source === "value_sequence" || isAnalysisSource(this._editingRule.source)) this._refreshRuleConditionSection();
       else updateRulePreview(this);
+    },
+    families: ruleFamilyOptions(this._config?.rules ?? [], this._language),
+    onFamilyChanged: (value) => {
+      this._editingRule.family = String(value ?? "").trim();
+      this._ruleDirty = true;
     },
     onLabelsChanged: (value) => {
       this._editingRule.label_ids = this._multipleSelectorValue(value, this._editingRule.label_ids);

@@ -1,5 +1,5 @@
 import { esc } from "../utils/escaping.js";
-import { entityDisplayName } from "../utils/formatting.js";
+import { entityDisplayIcon, entityDisplayName } from "../utils/formatting.js";
 import { liveSignature } from "./alert-measure.js";
 import { MDI_DOTS_VERTICAL } from "../utils/constants.js";
 
@@ -8,11 +8,7 @@ function coherenceCount(t, key, count) {
 }
 
 function referenceIdentity(hass, id, name) {
-  const state = hass?.states?.[id];
-  const icon = state?.attributes?.icon || hass?.entities?.[id]?.icon
-    || (state?.attributes?.device_class === "temperature" ? "mdi:thermometer"
-      : state?.attributes?.device_class === "power" ? "mdi:flash-outline"
-        : ({ light: "mdi:lightbulb-outline", script: "mdi:script-text-outline", automation: "mdi:robot-outline" })[id.split(".")[0]]);
+  const icon = entityDisplayIcon(hass, id);
   return { name: entityDisplayName(hass, id, name), icon: icon || "mdi:link-variant" };
 }
 

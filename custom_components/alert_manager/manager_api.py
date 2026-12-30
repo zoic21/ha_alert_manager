@@ -1102,7 +1102,7 @@ class _ApiMixin:
             )
             == self._rules
         ):
-            # A label-only import is one metadata transaction; do not
+            # A presentation-only import is one metadata transaction; do not
             # reconcile conditions, template dependencies or lifecycle timers.
             replacements = [
                 (index, old_rule, rule)
@@ -1110,6 +1110,7 @@ class _ApiMixin:
                     zip(self._rules, imported_rules, strict=True)
                 )
                 if old_rule.label_ids != rule.label_ids
+                or old_rule.family != rule.family
             ]
             previous = self._configuration_snapshot()
             try:
@@ -1333,8 +1334,10 @@ class _ApiMixin:
     async def _async_apply_rule_update(self, old_rule: Rule, rule: Rule) -> set[str]:
         """Apply one validated replacement inside the caller's transaction."""
         rule_id = rule.id
-        if old_rule.label_ids != rule.label_ids and old_rule == rule:
-            # Rule equality excludes labels; the cached metadata is already refreshed.
+        if old_rule == rule and (
+            old_rule.label_ids != rule.label_ids or old_rule.family != rule.family
+        ):
+            # Rule equality excludes presentation metadata, already refreshed.
             # Presentation edits must not evaluate conditions or advance timers.
             return set()
         removed_entities = self._prepare_rule_update(old_rule, rule)
@@ -1389,7 +1392,10 @@ class _ApiMixin:
         rule = await self.hass.async_add_executor_job(
             partial(parse_rule_yaml, raw_yaml, rule_id=rule_id)
         )
-        return await self.async_update_rule(rule_id, rule_to_yaml_data(rule))
+        # YAML represents a complete rule. Removing the optional family clears it.
+        return await self.async_update_rule(
+            rule_id, {**rule_to_yaml_data(rule), "family": rule.family}
+        )
 
     @_serialize_config_mutation
     async def async_delete_rule(self, rule_id: str) -> None:

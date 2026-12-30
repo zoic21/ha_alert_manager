@@ -63,6 +63,7 @@ _RULE_CLIENT_KEYS = {
     "resolve_mode",
     "resolve_condition",
     "name",
+    "family",
     "entity_ids",
     "label_ids",
     "enabled",

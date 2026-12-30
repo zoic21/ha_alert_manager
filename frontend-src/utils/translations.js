@@ -33,6 +33,7 @@ const VALIDATION_ERROR_KEYS = new Map([
   ["Transition values must be finite", "transition_finite"],
   ["Transition values must be non-empty scalars", "transition_values"],
   ["notification_batch_delay must be an integer between 10 and 300 seconds", "notification_batch_delay"],
+  ["Invalid rule family", "rule_family_invalid"],
   ["Rule name is required", "rule_name_required"],
   ["Rule name is too long", "rule_name_too_long"],
   ["Rule entity_ids must be a non-empty list", "rule_entities_required"],

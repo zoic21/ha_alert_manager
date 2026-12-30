@@ -39,6 +39,7 @@ _RULE_YAML_KEYS = {
     "resolve_condition",
     "id",
     "name",
+    "family",
     "enabled",
     "entity_ids",
     "label_ids",
@@ -177,6 +178,7 @@ def rule_to_yaml_data(
     source = data["source"]
     result: dict[str, Any] = {
         "name": data.get("name"),
+        **({"family": data["family"]} if data.get("family") else {}),
         "enabled": data.get("enabled", True),
         "entity_ids": data.get("entity_ids"),
         "label_ids": data.get("label_ids", []),

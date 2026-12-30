@@ -1264,8 +1264,11 @@ def test_completing_exit_starts_new_hold_without_backdating(hass, entry, set_now
 
 
 @pytest.mark.parametrize("via_import", [False, True])
-def test_pending_sequence_label_edit_preserves_progress(hass, entry, via_import):
-    """Labels refresh immediately without losing completed steps or a hold."""
+@pytest.mark.parametrize("changes", [{"label_ids": ["new"]}, {"family": "Garage"}])
+def test_pending_sequence_metadata_edit_preserves_progress(
+    hass, entry, via_import, changes
+):
+    """Presentation edits preserve completed steps and pending holds."""
     from custom_components.alert_manager.yaml_io import dump_config_yaml
 
     manager, key, rule = setup(
@@ -1285,18 +1288,20 @@ def test_pending_sequence_label_edit_preserves_progress(hass, entry, via_import)
     timer = manager._sequence_timers[key]
     if via_import:
         config = manager.get_config()
-        config["rules"][0]["label_ids"] = ["new"]
+        config["rules"][0].update(changes)
         run(manager.async_import_config(dump_config_yaml(config)))
     else:
-        run(manager.async_update_rule(rule["id"], {"label_ids": ["new"]}))
-    assert manager.public_snapshot()["pending"][0]["labels"] == ["new"]
+        run(manager.async_update_rule(rule["id"], changes))
+    assert manager._rules[0].family == changes.get("family")
+    labels = changes.get("label_ids", ["old"])
+    assert manager.public_snapshot()["pending"][0]["labels"] == labels
     assert manager._sequence_progress[key] is progress
     assert progress.completed == before.completed
     assert progress.hold_since == before.hold_since
     assert manager._sequence_timers[key] is timer
     # A configuration rebuild must also preserve the new presentation.
     run(manager.async_update_config({"excluded_labels": ["unrelated"]}))
-    assert manager.public_snapshot()["pending"][0]["labels"] == ["new"]
+    assert manager.public_snapshot()["pending"][0]["labels"] == labels
 
 
 @pytest.mark.parametrize(

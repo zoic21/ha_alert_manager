@@ -208,7 +208,7 @@ Coherence settings control scheduling, ESPHome scanning, optional reporting of r
 
 Each pack drawer offers **YAML mode** in its three-dot menu. Its `pack` mapping contains the complete configuration, including sparse `device_overrides`, `entity_overrides` and source-specific instability exceptions. Both editors use backend validation. Duplicate targets, unknown keys and invalid settings block saving. Notification profiles have their own YAML editor.
 
-Switching preserves unsaved values and list order; closing a modified editor asks for confirmation. On desktop, side panels open over the page. Resizing the editor leaves the settings and custom rules table in place. Details and diagnostics remain read-only. Duration fields use Home Assistant's hours/minutes/seconds selector; YAML stores seconds.
+Switching preserves unsaved values and list order; closing a modified editor asks for confirmation. On desktop, side panels open over the page. Resizing the editor leaves the settings and custom rules list in place. Details and diagnostics remain read-only. Duration fields use Home Assistant's hours/minutes/seconds selector; YAML stores seconds.
 
 ## Configuration backups and recovery
 

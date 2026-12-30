@@ -52,29 +52,61 @@ export const ruleEditorStyles = `
     justify-content: flex-end;
     gap: 10px;
   }
-  .rule-entities {
-    display: flex;
-    min-width: 0;
-    flex-direction: column;
+  /* Custom rules */
+  .am-activity.am-rules { --symbol: var(--primary-color); }
+  .am-rules .rules-banner {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(90px, .75fr) minmax(max-content, 1fr);
+    gap: 12px;
+    align-items: center;
+    padding: 14px 20px;
+    background-image: radial-gradient(ellipse 75% 180% at 24% 26%, color-mix(in srgb, var(--symbol) 11%, transparent), transparent);
   }
-  .rules-header {
+  .rules-banner .am-primary { padding: 0; gap: 12px; }
+  .rules-banner .am-symbol { width: 46px; height: 46px; }
+  .rules-banner ha-button { justify-self: end; }
+  .rule-organize, .rule-sort, .rule-group-heading > span, .rule-item, .rule-tags {
     display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 20px;
-  }
-  .rules-header > div {
-    min-width: 0;
-  }
-  .rules-header-actions {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: flex-end;
+    align-items: center;
     gap: 8px;
   }
-  .rules-header ha-button {
-    flex: none;
+  .rule-organize { margin-inline-start: auto; }
+  #rule-grouping ha-button::part(base) { font-weight: 600; color: var(--primary-text-color); font-size: var(--ha-font-size-l, 16px); }
+  .am-rules .rule-group-heading { margin: 8px 0 4px; }
+  .rule-group-heading > span { width: fit-content; overflow-wrap: anywhere; min-height: 40px; padding: 4px 8px 4px 2px; }
+  .rule-count {
+    color: var(--secondary-text-color);
+    font-size: var(--ha-font-size-s, 13px);
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--primary-text-color) 8%, transparent);
+    padding: 2px 7px;
   }
+  .am-rules .rule-items { padding: 0; }
+  .rule-item { padding-inline-end: 8px; }
+  .rule-item + .rule-item { border-top: 1px solid var(--divider-color); }
+  .rule-item.is-editing { background: color-mix(in srgb, var(--primary-color) 10%, transparent); }
+  .am-rules .rule-main {
+    display: grid;
+    align-items: center;
+    flex: 1;
+    grid-template-columns: auto minmax(0, 1.3fr) minmax(0, 1fr) minmax(92px, .35fr);
+    gap: 12px;
+    min-width: 0;
+    min-height: 70px;
+    padding: 10px 16px;
+    border-radius: 0;
+    overflow-wrap: anywhere;
+  }
+  .am-rules [role="button"]:focus-visible { outline: 2px solid var(--primary-color); outline-offset: -2px; }
+  .rule-main .am-identity small { margin-top: 2px; }
+  .rule-main .am-symbol { width: 36px; height: 36px; border-radius: 12px; }
+  .rule-item.is-disabled { --symbol: var(--secondary-text-color); color: var(--secondary-text-color); }
+  .rule-main small.rule-delay { display: flex; align-items: center; gap: 5px; }
+  .rule-delay ha-icon { --mdc-icon-size: 16px; }
+  .rule-tags { margin-top: 4px; gap: 4px; flex-wrap: wrap; }
+  .rule-tags ha-label { max-width: 100%; }
+  .rule-tags ha-label:not(:defined) { font-size: var(--ha-font-size-xs, 12px); color: var(--secondary-text-color); }
+
   ha-card.side-drawer {
     position: fixed;
     /* Override ha-card's 300ms transition so resizing follows the pointer. */

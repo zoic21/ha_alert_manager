@@ -94,16 +94,7 @@ export const responsiveStyles = `
   :host([narrow]) .summary strong {
     font-size: 24px;
   }
-  :host([narrow]) .history-panel,
-  :host([narrow]) .rules-list-panel {
-    padding: 12px;
-  }
-  :host([narrow]) .rules-header {
-    align-items: stretch;
-    flex-direction: column;
-    gap: 8px;
-  }
-  :host([narrow]) .rules-header h2,
+  :host([narrow]) .history-panel { padding: 12px; }
   :host([narrow]) .history-header h2 {
     font-size: var(--ha-font-size-l, 18px);
     margin-bottom: 0;
@@ -296,6 +287,19 @@ export const responsiveStyles = `
   }
 
   @container (max-width: 740px) {
+    .am-rules .rules-banner { grid-template-columns: minmax(0, 1fr) auto; gap: 4px; padding: 12px; }
+    .rules-banner .am-signature { grid-column: 1/-1; grid-row: 2; height: 22px; transform: scale(.8,.62); }
+    .rules-banner .am-primary { min-height: 52px; gap: 8px; }
+    .rules-banner ha-button { grid-column: 2; grid-row: 1; }
+    .rules-banner ha-button::part(base) { width: 42px; height: 42px; padding: 0; gap: 0; }
+    .rules-banner ha-button::part(label) { display: none; }
+    .am-rules .rule-main { grid-template-columns: auto minmax(0, 1fr); gap: 4px 10px; padding: 12px; }
+    .rule-main .am-symbol { align-self: start; }
+    .rule-comparison, .rule-delay { grid-column: 2; font-size: var(--ha-font-size-s, 13px); }
+    .rule-item { gap: 2px; padding-inline-end: 2px; }
+    .am-rules .am-list-tools { margin: 12px 0 4px; gap: 4px; }
+    .am-rules .am-search { min-width: 0; }
+    .am-rules .rule-group-heading { margin-top: 4px; }
     .co-top { grid-template-columns: minmax(0, 1fr) auto; gap: 4px; padding-block: 10px; }
     .co-top .am-signature { grid-column: 1/-1; grid-row: 2; height: 22px; transform: scale(.8,.62); }
     .am-coherence .co-review { grid-template-columns: auto minmax(0,1fr) auto auto; gap: 3px 10px; }
@@ -416,14 +420,6 @@ export const responsiveStyles = `
     .rule-editor-actions ha-button {
       width: auto;
       flex: 1;
-    }
-    .rules-header {
-      align-items: stretch;
-      flex-direction: column;
-    }
-    .rules-header .rules-header-actions ha-button {
-      width: auto;
-      flex: 1 1 auto;
     }
     .ignored-reference-add {
       align-items: stretch;

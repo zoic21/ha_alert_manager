@@ -4,11 +4,11 @@ import { esc } from "../utils/escaping.js";
 import { alertAppearance, alertThemeColor } from "../utils/constants.js";
 import { activityCardRows, activityGroups, activityIntervals, activityWave, usesActivity } from "../utils/alert-activity.js";
 
-function activityIcon(icon, slot = "") {
+export function activityIcon(icon, slot = "") {
   return `<ha-icon icon="mdi:${esc(icon)}" aria-hidden="true"${slot ? ` slot="${slot}"` : ""}></ha-icon>`;
 }
 
-function activityTool(action, label, icon, pressed) {
+export function activityTool(action, label, icon, pressed) {
   return `<ha-icon-button data-action="${action}" title="${esc(label)}" aria-label="${esc(label)}"
     ${pressed == null ? "" : `aria-pressed="${pressed}"`}>${activityIcon(icon)}</ha-icon-button>`;
 }

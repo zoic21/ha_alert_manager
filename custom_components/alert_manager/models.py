@@ -826,7 +826,8 @@ class Rule:
     flapping_occurrences: int | None = None
     flapping_window: int | None = None
     flapping_recovery: int | None = None
-    # Label edits must not invalidate pending/confirmed transition observations.
+    # Presentation edits must not invalidate pending/confirmed observations.
+    family: str | None = field(default=None, compare=False, kw_only=True)
     label_ids: list[str] = field(default_factory=list, compare=False)
     from_value: str | int | float | bool | None = None
     to_value: str | int | float | bool | None = None
@@ -913,6 +914,12 @@ class Rule:
             raise ValueError("Rule name is required")
         if len(self.name) > MAX_RULE_NAME_LENGTH:
             raise ValueError("Rule name is too long")
+        if self.family is not None:
+            if not isinstance(self.family, str):
+                raise ValueError("Invalid rule family")
+            self.family = self.family.strip() or None
+            if self.family and len(self.family) > MAX_RULE_NAME_LENGTH:
+                raise ValueError("Invalid rule family")
         self.label_ids = validate_label_list(self.label_ids, path="label_ids")
         if not isinstance(self.entity_ids, list) or not self.entity_ids:
             raise ValueError("Rule entity_ids must be a non-empty list")

@@ -12,11 +12,13 @@ import {
   renderRuleEditor,
   renderRuleConditionSection,
   ruleValueList,
+  ruleFamilyOptions,
+  ruleUpdatePayload,
   serializeRuleDraft,
   validateRuleDraft,
 } from "../frontend-src/components/rule-editor.js";
 import {
-  buildRuleTableRows,
+  buildRuleRows,
   hydrateRules,
   renderRules,
 } from "../frontend-src/views/rules.js";
@@ -55,8 +57,9 @@ test("rule draft normalization is pure and handles legacy sources", () => {
 test("rules rendering consumes an explicit context without a panel instance", () => {
   const markup = renderRules({
     editor: "<aside>editor</aside>",
-    pageMessages: "<ha-alert>notice</ha-alert>",
-    t: (key) => key === "rules.title" ? "<Rules>" : key,
+    state: { groupBy: "name", sortBy: "name", filters: {}, search: "", collapsed: new Set() },
+    filterPaneOpen: true, sourceRows: [], visibleRows: [],
+    t: (key) => key === "rules.count_many" ? "<Rules>" : key,
     renderFacetFilter: (_kind, _facet, label, statuses) => (
       `<filters label="${label}">${statuses.map((item) => item.value).join(",")}</filters>`
     ),
@@ -71,7 +74,7 @@ test("rules rendering consumes an explicit context without a panel instance", ()
 });
 
 test("rule table rows are built without DOM or panel state", () => {
-  const rows = buildRuleTableRows([
+  const rows = buildRuleRows([
     rule(),
     rule({ id: "rule-2", name: "Humidity", enabled: false, duration: 60 }),
   ], {
@@ -97,71 +100,33 @@ const tablePage = () => ({
   querySelectorAll() { return []; },
 });
 
-const hydrationContext = (changes = {}) => ({
-  hass: {},
-  narrow: false,
-  tabs: [],
-  state: {
-    search: "",
-    columnOrder: ["name", "entities", "condition", "duration", "enabled"],
-    hiddenColumns: [],
-    sortBy: "name",
-    sortDirection: "asc",
-  },
-  sourceRows: [{ id: "rule-1" }],
-  visibleRows: [{ id: "rule-1" }],
-  selectedFilters: { enabled: [], labels: [] },
-  filterPaneOpen: false,
-  t,
-  renderNameCell: (row) => row.name,
-  renderEntitiesCell: (row) => row.entities,
-  renderToggleCell: (row) => row.enabled,
-  onSearch() {},
-  onClearFilter() {},
-  onSortingChanged() {},
-  onColumnsChanged() {},
-  onRowClick() {},
-  onFilterChanged() {},
-  ...changes,
-});
-
-test("rules hydration is idempotent and events use the latest context", () => {
-  const table = tablePage();
-  const root = { querySelector: () => table };
+test("rules search hydration is idempotent and uses the latest context", () => {
+  const search = tablePage();
+  const root = { querySelector: () => search };
   const searches = [];
-
-  hydrateRules(root, hydrationContext({ onSearch: () => searches.push("old") }));
-  hydrateRules(root, hydrationContext({
-    narrow: true,
-    visibleRows: [{ id: "rule-2" }],
-    onSearch: (value) => searches.push(value),
-  }));
-  table.listeners["search-changed"]({ detail: { value: "humidity" } });
-
-  assert.equal(table.listenerCounts["search-changed"], 1);
-  assert.equal(table.listenerCounts["row-click"], 1);
-  assert.equal(table.narrow, true);
-  assert.deepEqual(table.data, [{ id: "rule-2" }]);
-  assert.deepEqual(searches, ["humidity"]);
+  const state = { search: "" };
+  const configured = new WeakSet();
+  hydrateRules(root, { state, t, configured, onSearch: () => searches.push("old") });
+  hydrateRules(root, { state, t, configured, onSearch: () => searches.push(state.search) });
+  search.value = "humidity";
+  search.oninput();
+  search.listeners["wa-clear"]();
+  assert.equal(search.listenerCounts["wa-clear"], 1);
+  assert.deepEqual(searches, ["humidity", ""]);
 });
 
-test("the edited rule uses the native table row highlight", () => {
-  const selections = [];
-  const nativeTable = {
-    style: { setProperty() {} },
-    select(ids, clear) { selections.push({ ids, clear }); },
-  };
-  const table = tablePage();
-  table.shadowRoot.querySelector = () => nativeTable;
-  const root = { querySelector: () => table };
-
-  hydrateRules(root, hydrationContext({ editingRuleId: "rule-1" }));
-  hydrateRules(root, hydrationContext({ editingRuleId: null }));
-
-  assert.deepEqual(selections, [
-    { ids: ["rule-1"], clear: true },
-    { ids: [], clear: true },
-  ]);
+test("families are explicit, suggested across saved rules and cleared in visual or YAML drafts", () => {
+  const original = normalizeRuleDraft(rule({ name: "Garage · Temperature" }));
+  assert.equal(original.family, "");
+  const draft = { ...original, family: "  Cave  " };
+  assert.deepEqual(ruleFamilyOptions([original, draft, { family: "CAVE" },
+    { family: "Air", enabled: false }, { family: " " }], "fr"), ["Air", "Cave"]);
+  assert.equal(serializeRuleDraft(draft).family, "Cave");
+  assert.match(ruleToYaml(draft), /family: "Cave"/);
+  draft.family = "";
+  assert.equal(serializeRuleDraft(draft).family, null);
+  assert.doesNotMatch(ruleToYaml(draft), /family:/);
+  assert.equal(draft.name, "Garage · Temperature");
 });
 
 test("rule editor rendering is pure and receives all dependencies explicitly", () => {
@@ -331,6 +296,7 @@ test("rule editor hydration configures Home Assistant controls through callbacks
     "rule-source",
     "rule-operator",
     "rule-entity-ids",
+    "rule-family",
     "rule-label-ids",
     "rule-attribute",
     "rule-condition-template",
@@ -1055,4 +1021,16 @@ test("a rule switch only updates the draft, including the YAML and save payloads
   assert.doesNotMatch(markup, /id="rule-enabled"[^>]+checked/);
   assert.match(markup, /class="rule-information" data-rule-id="rule-1" >[\s\S]*data-rule-name>Temperature</);
   assert.match(markup, /data-field="duration"[\s\S]*class="rule-advanced"[\s\S]*data-field="evaluation_interval"[\s\S]*<\/ha-expansion-panel>\s*<div class="rule-preview">[\s\S]*data-rule-preview/);
+});
+
+
+test("assigning or clearing a family alone never serializes a typed threshold back to the server", () => {
+  const saved = rule({ name: "Garage · Temperature", value: 25 });
+  const draft = normalizeRuleDraft({ ...saved, family: "Probes" });
+  assert.deepEqual(ruleUpdatePayload(saved, serializeRuleDraft(draft)), { family: "Probes" });
+  draft.family = "";
+  assert.deepEqual(ruleUpdatePayload({ ...saved, family: "Probes" }, serializeRuleDraft(draft)), { family: null });
+  draft.family = "Heating";
+  draft.value = "19";
+  assert.deepEqual(ruleUpdatePayload(saved, serializeRuleDraft(draft)), serializeRuleDraft(draft));
 });

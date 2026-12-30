@@ -74,7 +74,7 @@ test("mobile tables scroll as a page and follow filtered and collapsed native ro
   }
 });
 
-test("only rules retain the native scrolling table", async () => {
+test("all tabs use page scrolling without a nested table", async () => {
   const { renderActivityPanel } = await import("../frontend-src/views/alert-activity.js");
   const { renderRules } = await import("../frontend-src/views/rules.js");
   const { renderCoherence } = await import("../frontend-src/views/coherence.js");
@@ -88,13 +88,12 @@ test("only rules retain the native scrolling table", async () => {
   const coherence = renderCoherence({ ...shared, result: { results: [] } });
   assert.doesNotMatch(coherence, /hass-tabs-subpage-data-table/);
   assert.match(coherence, /data-coherence-page/);
-  const pages = {
-    rules: renderRules({ ...shared, editor: "", renderFacetFilter: () => "" }),
-
-  };
-  for (const [name, markup] of Object.entries(pages)) {
-    assert.equal((markup.match(/<hass-tabs-subpage-data-table\b/g) ?? []).length, 1, name);
-    assert.match(markup, /slot="top-header"/, name);
-  }
+  const rules = renderRules({
+    t, state: { search: "", groupBy: "name", filters: {}, collapsed: new Set() },
+    visibleRows: [], sourceRows: [],
+  });
+  assert.doesNotMatch(rules, /hass-tabs-subpage-data-table/);
+  assert.match(rules, /data-rule-page/);
+  assert.match(rules, /<ha-input-search/);
 });
 

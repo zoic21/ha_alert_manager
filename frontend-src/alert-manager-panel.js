@@ -13,7 +13,7 @@ import {
   nativeTableData, nativeTimelineCell, navigate, openAlertDeepLink, openAlertDetails, openMoreInfo,
   overviewContentScroller, preserveOverviewScrollAfterMoreInfo, refreshAlertTableData,
   renderAlertDetailsPanel, renderSelectionActions, renderDateFilter, renderFacetFilter, renderFilterPane,
-  resetTableFilters, syncMobileTableLayout, syncNarrowTableHeaderBackgrounds, tableColumns, tableRows,
+  resetTableFilters, syncMobileTableLayout, tableColumns, tableRows,
   tableSortStateColumn, tableStateGroupColumn, updateAlertDrawer, updateSelectionToolbar,
 } from "./components/alert-table.js";
 import { applyCompleteConfiguration, handleConfigBackupAction, hydrateConfigBackups, renderBackupRestoreDialogPanel, renderConfigBackups } from "./components/config-backups.js";
@@ -51,9 +51,8 @@ import {
   refreshCoherenceData, renderCoherencePanel,
 } from "./views/coherence.js";
 import {
-  deleteRule, handleRulesAction, handleSelected, hydrateRuleTable, nativeRuleEntitiesCell,
-  nativeRuleNameCell, nativeRuleToggleCell, openRuleEditor, refreshRulesData, renderRulesPanel,
-  replaceRule, ruleTableRows, syncRuleTableEditingHighlight, toggleRule,
+  deleteRule, handleRulesAction, handleSelected, hydrateRulesPanel, openRuleEditor,
+  refreshRulesData, renderRulesPanel, replaceRule, ruleRows, syncRuleEditingHighlight, toggleRule,
 } from "./views/rules.js";
 import { captureAutomaticConfigurationValues, captureAutomaticMapValues, ensureAutomaticDraft, handleAutomaticAction, hydrateAutomaticControls, refreshAutomaticConfigurationDrawer, renderAutomaticPanel, resetAutomaticDraft, saveAutomatic } from "./views/automatic.js";
 import { configurationDrawerForTab } from "./components/configuration-yaml.js";
@@ -108,12 +107,9 @@ class AlertManagerPanel extends HTMLElement {
   _openCoherenceLink = openCoherenceLink;
   _renderCoherence = renderCoherencePanel;
   _refreshRulesData = refreshRulesData;
-  _hydrateRuleTable = hydrateRuleTable;
-  _nativeRuleEntitiesCell = nativeRuleEntitiesCell;
-  _nativeRuleToggleCell = nativeRuleToggleCell;
+  _hydrateRulesPanel = hydrateRulesPanel;
   _renderRules = renderRulesPanel;
-  _ruleTableRows = ruleTableRows;
-  _nativeRuleNameCell = nativeRuleNameCell;
+  _ruleRows = ruleRows;
   _handleSelected = handleSelected;
   _deleteRule = deleteRule;
   _toggleRule = toggleRule;
@@ -186,10 +182,9 @@ class AlertManagerPanel extends HTMLElement {
   _cancelMoreInfoScrollRestore = cancelMoreInfoScrollRestore;
   _preserveOverviewScrollAfterMoreInfo = preserveOverviewScrollAfterMoreInfo;
   _navigate = navigate;
-  _syncNarrowTableHeaderBackgrounds = syncNarrowTableHeaderBackgrounds;
   _refreshRuleEditor = refreshRuleEditor;
   _refreshRuleConditionSection = refreshRuleConditionSection;
-  _syncRuleTableEditingHighlight = syncRuleTableEditingHighlight;
+  _syncRuleEditingHighlight = syncRuleEditingHighlight;
   _openRuleEditor = openRuleEditor;
   _clearRuleEditorError = clearRuleEditorError;
   _clearRuleTestResult = clearRuleTestResult;
@@ -344,12 +339,6 @@ class AlertManagerPanel extends HTMLElement {
     const previousNarrow = this._narrow;
     this._narrow = Boolean(value);
     this.toggleAttribute?.("narrow", this._narrow);
-    for (const selector of [
-      "[data-rules-table-page]",
-    ]) {
-      const tablePage = this.shadowRoot?.querySelector(selector);
-      if (tablePage) tablePage.narrow = this._narrow;
-    }
     if (previousNarrow !== this._narrow) void syncMobileTableLayout.call(this);
     void this._updateDrawerLayout(previousNarrow);
   }
@@ -403,17 +392,15 @@ class AlertManagerPanel extends HTMLElement {
     const content = this._loading
       ? `<div class="loading">${esc(this._t("loading"))}</div>`
       : this._renderTab();
-    const nativeTablePage = !this._loading && this._config
-      && this._activeTab === "rules";
-    const page = nativeTablePage ? content : `<main>${this._renderPageMessages()}${content}</main>`;
+    const page = `<main>${this._renderPageMessages()}${content}</main>`;
     this.shadowRoot.innerHTML = `
       <style>${this._styles()}</style>
-      ${this._hass && !nativeTablePage ? `<hass-tabs-subpage id="panel-shell"${this._readOnly ? "" : " main-page"}>${page}</hass-tabs-subpage>` : page}
+      ${this._hass ? `<hass-tabs-subpage id="panel-shell"${this._readOnly ? "" : " main-page"}>${page}</hass-tabs-subpage>` : page}
       ${this._renderBackupRestoreDialog()}`;
     mountConfigurationDrawer(this.shadowRoot);
     this._refreshActiveNotice();
     this._hydrateSelectors();
-    this._hydrateRuleTable();
+    this._hydrateRulesPanel();
     this._hydrateCoherence(); hydrateEntityReplacement(this.shadowRoot, this);
     hydrateHistoryStatistics(this.shadowRoot, this);
     hydrateActivity(this.shadowRoot, this);
@@ -421,7 +408,7 @@ class AlertManagerPanel extends HTMLElement {
     this._hydrateConfigBackups();
     this._updateCountdowns();
     this._decorateActionIcons();
-    this._syncNarrowTableHeaderBackgrounds(); void syncMobileTableLayout.call(this);
+    void syncMobileTableLayout.call(this);
   }
   _noticeTarget = activeNoticeTarget;
   _refreshActiveNotice = refreshActiveNotice;
@@ -455,7 +442,7 @@ class AlertManagerPanel extends HTMLElement {
       "bulk-acknowledge", "activity-ack",
       "bulk-unacknowledge",
       "save-automatic",
-      "save-rule",
+      "save-rule", "toggle-rule", "new-rule",
       "save-settings", "save-configuration",
       "export-config",
       "choose-config-import",
@@ -499,8 +486,8 @@ class AlertManagerPanel extends HTMLElement {
       const selected = event.detail && Object.hasOwn(event.detail, "value")
         ? event.detail.value
         : element.value;
-      // Clearing a state picker must also clear the previously selected state.
-      const eventValue = selector.state ? selected ?? "" : selected;
+      // Clearing these optional pickers must also clear the controlled draft value.
+      const eventValue = selector.state || id === "rule-family" ? selected ?? "" : selected;
       if (eventValue !== undefined) {
         // Home Assistant selectors are controlled components: their host
         // value is not updated automatically when the inner selector emits
@@ -549,7 +536,7 @@ class AlertManagerPanel extends HTMLElement {
   }
 
   _updateHassReferences() {
-    this.shadowRoot?.querySelectorAll("ha-selector, #panel-shell, [data-rules-table-page], [data-history-statistics-page], ha-code-editor").forEach((element) => {
+    this.shadowRoot?.querySelectorAll("ha-selector, #panel-shell, [data-history-statistics-page], ha-code-editor").forEach((element) => {
       element.hass = this._hass;
     });
   }

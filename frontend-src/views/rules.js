@@ -1,11 +1,13 @@
-import { newSequenceStep } from "../components/rule-editor.js";
+import { newSequenceStep, ruleConditionType, ruleFamilyKey, ruleSourceIcon } from "../components/rule-editor.js";
 import { sortAnalysisEpisodes } from "../components/history-rule.js";
 import { revealAddedRow } from "../components/configuration-drawer.js";
 import { confirmDiscard } from "../components/confirmation-dialog.js";
-import { filterValues, labelMetadata, nativeLabelBadges } from "../components/alert-table.js";
-import { MDI_PLUS } from "../utils/constants.js";
+import { filterValues, hydrateAlertFilters, labelMetadata, loadNativeLabels } from "../components/alert-table.js";
+import { liveSignature } from "../components/alert-measure.js";
+import { entityDisplayIcon, entityDisplayName, normalizeRuleTarget } from "../utils/formatting.js";
+import { activityIcon, activityTool } from "./alert-activity.js";
 import { esc } from "../utils/escaping.js";
-import { DEFAULT_RULES_TABLE_STATE, RULES_COLUMNS, RULES_SECONDARY_COLUMNS } from "../utils/table-preferences.js";
+import { RULE_GROUPINGS, RULES_COLUMNS } from "../utils/table-preferences.js";
 
 const RULE_ENTITY_FILTERS = {
   integration: "table.filters.integration",
@@ -14,23 +16,7 @@ const RULE_ENTITY_FILTERS = {
   area: "table.columns.area",
 };
 
-const RULES_TABLE_CONTEXT = Symbol("alert-manager-rules-table-context");
-const RULES_TABLE_HYDRATED = Symbol("alert-manager-rules-table-hydrated");
-const RULES_FILTER_HYDRATED = Symbol("alert-manager-rules-filter-hydrated");
-const RULES_TABLE_EDITING_RULE = Symbol("alert-manager-rules-table-editing-rule");
-
-async function applyRuleTableEditorState(tablePage, editingRuleId) {
-    const selectedId = editingRuleId ? String(editingRuleId) : null;
-    tablePage[RULES_TABLE_EDITING_RULE] = selectedId;
-    if (tablePage.updateComplete) await tablePage.updateComplete;
-    if (tablePage[RULES_TABLE_EDITING_RULE] !== selectedId) return;
-    const table = tablePage.shadowRoot?.querySelector?.("ha-data-table");
-    if (table?.updateComplete) await table.updateComplete;
-    if (tablePage[RULES_TABLE_EDITING_RULE] !== selectedId) return;
-    table?.select?.(selectedId ? [selectedId] : [], true);
-}
-
-function ruleTableFilterData(sourceRows, filters) {
+export function ruleFilterData(sourceRows, filters) {
     const selectedFilters = {
       enabled: filterValues(filters.enabled),
       labels: filterValues(filters.labels),
@@ -50,247 +36,6 @@ function ruleTableFilterData(sourceRows, filters) {
         && entityFilters.every(([key, values]) => row.targets.some((target) => values.has(target[key])))
       )),
     };
-}
-
-export function refreshRulesData() {
-    if (this._activeTab !== "rules") return;
-    const tablePage = this.shadowRoot?.querySelector?.("[data-rules-table-page]");
-    if (!tablePage || !this._config) {
-      this._render();
-      return;
-    }
-    const state = this._ensureRulesTableState();
-    const sourceRows = this._ruleTableRows();
-    const { selectedFilters, visibleRows } = ruleTableFilterData(sourceRows, state.filters);
-    tablePage.hass = this._hass;
-    tablePage.data = visibleRows;
-    tablePage._alertManagerRows = visibleRows;
-    tablePage.filters = Object.values(selectedFilters).filter((values) => values.length).length;
-    tablePage.noDataText = sourceRows.length
-      ? this._t("rules.empty_filtered")
-      : this._t("rules.empty");
-    const filterPane = tablePage.querySelector?.("[data-rules-filters]");
-    if (filterPane) {
-      filterPane.innerHTML = renderRuleFilters(ruleFilterContext(this, sourceRows));
-      hydrateRuleFilters(tablePage, { ...tablePage[RULES_TABLE_CONTEXT], selectedFilters });
-    }
-    void applyRuleTableEditorState(tablePage, this._editingRule?.id);
-    this._refreshUiState();
-}
-
-export function syncRuleTableEditingHighlight() {
-    const tablePage = this.shadowRoot?.querySelector?.("[data-rules-table-page]");
-    if (tablePage) void applyRuleTableEditorState(tablePage, this._editingRule?.id);
-}
-
-export function ruleTableColumns(context) {
-    const { t, narrow, renderNameCell, renderEntitiesCell, renderToggleCell } = context;
-    return {
-      name: {
-        title: t("rules.name"),
-        label: t("rules.name"),
-        main: true,
-        sortable: true,
-        hideable: false,
-        moveable: false,
-        minWidth: "180px",
-        flex: 1.2,
-        template: (row) => renderNameCell(row, narrow),
-      },
-      entities: {
-        title: t("rules.entities"),
-        sortable: true,
-        minWidth: "220px",
-        flex: 1.4,
-        template: (row) => renderEntitiesCell(row),
-      },
-      condition: {
-        title: t("rules.condition"),
-        minWidth: "260px",
-        flex: 1.7,
-      },
-      duration: {
-        title: t("rules.duration"),
-        sortable: true,
-        valueColumn: "durationSort",
-        type: "numeric",
-        minWidth: "120px",
-        flex: 0.7,
-      },
-      enabled: {
-        title: t("rules.status"),
-        label: t("rules.status"),
-        sortable: true,
-        valueColumn: "enabledSort",
-        type: "icon",
-        showNarrow: true,
-        hideable: false,
-        moveable: false,
-        minWidth: "88px",
-        flex: 0.5,
-        template: (row) => renderToggleCell(row),
-      },
-      search_index: {
-        title: "",
-        hidden: true,
-        filterable: true,
-      },
-    };
-}
-
-export function hydrateRules(root, context) {
-    const tablePage = root?.querySelector?.("[data-rules-table-page]");
-    if (!tablePage) return;
-    tablePage[RULES_TABLE_CONTEXT] = context;
-    const { state, sourceRows, visibleRows, selectedFilters } = context;
-    tablePage.hass = context.hass;
-    tablePage.narrow = context.narrow;
-    tablePage.tabs = context.tabs;
-    tablePage.route = { prefix: "", path: "/alert-manager/rules" };
-    tablePage.mainPage = true;
-    tablePage.backPath = undefined;
-    tablePage.backCallback = undefined;
-    tablePage.id = "id";
-    tablePage.clickable = true;
-    tablePage.searchLabel = context.t("rules.search");
-    tablePage.filter = state.search;
-    tablePage.filters = Object.values(selectedFilters).filter((values) => values.length).length;
-    tablePage.showFilters = context.filterPaneOpen;
-    tablePage.columns = ruleTableColumns(context);
-    tablePage.columnOrder = [...state.columnOrder];
-    tablePage.hiddenColumns = [...state.hiddenColumns];
-    tablePage.initialSorting = { column: state.sortBy, direction: state.sortDirection };
-    tablePage.data = visibleRows;
-    tablePage._alertManagerRows = visibleRows;
-    tablePage.noDataText = sourceRows.length
-      ? context.t("rules.empty_filtered")
-      : context.t("rules.empty");
-    if (!tablePage[RULES_TABLE_HYDRATED]) {
-      tablePage.addEventListener("search-changed", (event) => {
-        tablePage[RULES_TABLE_CONTEXT].onSearch(String(event.detail?.value ?? ""));
-      });
-      tablePage.addEventListener("clear-filter", () => {
-        tablePage[RULES_TABLE_CONTEXT].onClearFilter();
-      });
-      tablePage.addEventListener("sorting-changed", (event) => {
-        tablePage[RULES_TABLE_CONTEXT].onSortingChanged(event.detail ?? {});
-      });
-      tablePage.addEventListener("columns-changed", (event) => {
-        tablePage[RULES_TABLE_CONTEXT].onColumnsChanged(event.detail ?? {});
-      });
-      tablePage.addEventListener("row-click", (event) => {
-        tablePage[RULES_TABLE_CONTEXT].onRowClick(event.detail?.id);
-      });
-      tablePage[RULES_TABLE_HYDRATED] = true;
-    }
-    hydrateRuleFilters(tablePage, context);
-    void applyRuleTableEditorState(tablePage, context.editingRuleId);
-}
-
-function hydrateRuleFilters(tablePage, context) {
-    const { selectedFilters } = context;
-    tablePage.querySelectorAll?.("ha-checkbox[data-table-filter-option]").forEach((checkbox) => {
-      const key = checkbox.dataset.tableFilterOption;
-      const value = checkbox.dataset.filterValue;
-      checkbox.checked = selectedFilters[key].includes(value);
-      checkbox[RULES_TABLE_CONTEXT] = context;
-      if (checkbox[RULES_FILTER_HYDRATED]) return;
-      checkbox.addEventListener("change", (event) => {
-        event.stopPropagation();
-        checkbox[RULES_TABLE_CONTEXT].onFilterChanged(key, value, checkbox.checked);
-      });
-      checkbox[RULES_FILTER_HYDRATED] = true;
-    });
-}
-
-export function hydrateRuleTable() {
-    if (!this._config) return;
-    const state = this._ensureRulesTableState();
-    const sourceRows = this._ruleTableRows();
-    const { selectedFilters, visibleRows } = ruleTableFilterData(sourceRows, state.filters);
-    hydrateRules(this.shadowRoot, {
-      hass: this._hass,
-      narrow: Boolean(this._narrow),
-      tabs: this._tabs(),
-      state,
-      sourceRows,
-      visibleRows,
-      selectedFilters,
-      editingRuleId: this._editingRule?.id,
-      filterPaneOpen: this._filterPaneKind === "rules",
-      t: (key, replacements) => this._t(key, replacements),
-      renderNameCell: (row, narrow) => this._nativeRuleNameCell(row, narrow),
-      renderEntitiesCell: (row) => this._nativeRuleEntitiesCell(row),
-      renderToggleCell: (row) => this._nativeRuleToggleCell(row),
-      onSearch: (search) => { state.search = search; },
-      onClearFilter: () => {
-        for (const key of Object.keys(selectedFilters)) state.filters[key] = [];
-        this._filterPaneKind = "rules";
-        this._render();
-      },
-      onSortingChanged: ({ column, direction }) => {
-        if (!RULES_COLUMNS.includes(column) || !["asc", "desc"].includes(direction)) return;
-        state.sortBy = column;
-        state.sortDirection = direction;
-        this._saveRulesTableState();
-      },
-      onColumnsChanged: ({ columnOrder, hiddenColumns }) => {
-        const order = Array.isArray(columnOrder)
-          ? columnOrder.filter((column) => RULES_SECONDARY_COLUMNS.has(column))
-          : DEFAULT_RULES_TABLE_STATE.columnOrder.filter(
-            (column) => RULES_SECONDARY_COLUMNS.has(column),
-          );
-        state.columnOrder = [
-          "name",
-          ...order,
-          ...RULES_COLUMNS.filter((column) => (
-            RULES_SECONDARY_COLUMNS.has(column) && !order.includes(column)
-          )),
-          "enabled",
-        ];
-        state.hiddenColumns = (hiddenColumns ?? [])
-          .filter((column) => RULES_SECONDARY_COLUMNS.has(column));
-        this._saveRulesTableState();
-      },
-      onRowClick: (ruleId) => void this._openRuleEditor(ruleId),
-      onFilterChanged: (key, value, checked) => {
-        const selected = new Set(this._filterValues(state.filters[key]));
-        if (checked) selected.add(value);
-        else selected.delete(value);
-        state.filters[key] = [...selected];
-        this._filterPaneKind = "rules";
-        this._render();
-      },
-    });
-}
-
-export function nativeRuleEntitiesCell(row) {
-    if (!globalThis.document?.createElement) return row.entityIds.join(", ");
-    const entities = document.createElement("span");
-    entities.className = "rule-entities";
-    for (const entityId of row.entityIds) {
-      const entity = document.createElement("code");
-      entity.textContent = entityId;
-      entities.append(entity);
-    }
-    return entities;
-}
-
-export function nativeRuleToggleCell(row) {
-    if (!globalThis.document?.createElement) return row.enabled;
-    const toggle = document.createElement("ha-switch");
-    toggle.checked = row.enabled;
-    toggle.disabled = this._busy;
-    toggle.haptic = true;
-    toggle.setAttribute(
-      "aria-label",
-      this._t(row.enabled ? "rules.aria_disable" : "rules.aria_enable", { name: row.name }),
-    );
-    toggle.addEventListener("click", (event) => {
-      event.stopPropagation();
-      if (!this._busy) void this._toggleRule(row.id);
-    });
-    return toggle;
 }
 
 function renderRuleFilters({ t, renderFacetFilter, labels = [], entityFilters = {} }) {
@@ -321,7 +66,6 @@ function ruleFilterContext(panel, rows) {
       }))];
     }));
     return {
-      t: (key, replacements) => panel._t(key, replacements),
       renderFacetFilter: (...args) => panel._renderFacetFilter(...args),
       labels: sortOptions([...new Map(rows.flatMap((row) => row.labels)
         .map((label) => [label.id, { value: label.id, label: label.name }])).values()]),
@@ -329,45 +73,7 @@ function ruleFilterContext(panel, rows) {
     };
 }
 
-export function renderRules(context) {
-    const { editor, pageMessages, t } = context;
-    return `<div class="rules-layout">
-      <hass-tabs-subpage-data-table
-        id="panel-shell"
-        data-rules-table-page
-        has-filters
-        clickable
-        main-page
-      >
-        <div slot="top-header" class="table-page-top">
-          ${pageMessages}
-          <ha-card outlined class="panel rules-list-panel">
-            <div class="rules-header">
-              <div><h2>${esc(t("rules.title"))}</h2><p>${esc(t("rules.description"))}</p></div>
-              <div class="rules-header-actions">
-                <ha-button appearance="accent" variant="brand" data-action="new-rule"><ha-svg-icon slot="start" path="${MDI_PLUS}"></ha-svg-icon>${esc(t("rules.new"))}</ha-button>
-              </div>
-            </div>
-          </ha-card>
-        </div>
-        <div slot="filter-pane" class="filter-pane-content" data-rules-filters>
-          ${renderRuleFilters(context)}
-        </div>
-      </hass-tabs-subpage-data-table>
-      ${editor}
-    </div>`;
-}
-
-export function renderRulesPanel() {
-    this._ensureRulesTableState();
-    return renderRules({
-      ...ruleFilterContext(this, this._ruleTableRows()),
-      editor: this._editingRule ? this._renderRuleEditor() : "",
-      pageMessages: this._renderPageMessages(),
-    });
-}
-
-export function buildRuleTableRows(rules, context) {
+export function buildRuleRows(rules, context) {
     const { t, summarizeRule, formatDuration, labels = [], hass } = context;
     const labelRegistry = new Map(labels.map((label) => [label.label_id, label]));
     return rules.map((rule) => {
@@ -375,7 +81,15 @@ export function buildRuleTableRows(rules, context) {
       const repetitions = rule.source === "period" ? rule.analysis?.confirmations ?? 1 : 1;
       const duration = rule.analysis ? rule.analysis.window * repetitions
         : rule.source === "value_sequence" ? null : Number(rule.duration);
+      const source = ruleConditionType(normalizeRuleTarget(rule));
+      const names = (rule.entity_ids ?? []).map((id) => entityDisplayName(hass, id));
       const row = {
+        source,
+        sourceLabel: t(`rules.source_${source}`),
+        family: rule.family?.trim() || "",
+        names,
+        icon: rule.entity_ids?.length === 1 ? entityDisplayIcon(hass, rule.entity_ids[0]) : null,
+        attribute: rule.attribute || "",
         id: rule.id,
         name: rule.name,
         labels: labelMetadata(rule.label_ids ?? [], labelRegistry),
@@ -402,6 +116,11 @@ export function buildRuleTableRows(rules, context) {
       };
       row.search_index = [
         row.name,
+        row.family,
+        row.sourceLabel,
+        row.attribute,
+        ...row.names,
+        ...row.targets.map(({ area }) => hass?.areas?.[area]?.name || area),
         row.entities,
         row.condition,
         row.duration,
@@ -412,8 +131,8 @@ export function buildRuleTableRows(rules, context) {
     });
 }
 
-export function ruleTableRows() {
-    return buildRuleTableRows(this._config?.rules ?? [], {
+export function ruleRows() {
+    return buildRuleRows(this._config?.rules ?? [], {
       t: (key, replacements) => this._t(key, replacements),
       summarizeRule: (rule) => this._ruleSummary(rule),
       formatDuration: (duration) => this._durationText(duration),
@@ -422,30 +141,267 @@ export function ruleTableRows() {
     });
 }
 
-export function nativeRuleNameCell(row, narrow = false) {
-    if (!globalThis.document?.createElement) return row.name;
-    const state = this._ensureRulesTableState();
-    const hiddenColumns = new Set(state.hiddenColumns);
-    const secondaryColumns = state.columnOrder.filter((column) => (
-      RULES_SECONDARY_COLUMNS.has(column) && !hiddenColumns.has(column)
-    ));
-    const content = document.createElement("span");
-    content.style.cssText = "display:flex;min-width:0;flex-direction:column;line-height:1.35";
-    const primary = document.createElement("span");
-    primary.textContent = row.name;
-    primary.style.cssText = "min-width:0;overflow:hidden;color:var(--primary-text-color,#212121);font-weight:var(--ha-font-weight-medium,500);text-overflow:ellipsis;white-space:nowrap";
-    content.append(primary);
-    if (row.labels?.length) content.append(nativeLabelBadges(row.labels, this._hass));
-    if (narrow && secondaryColumns.length) {
-      const secondary = document.createElement("span");
-      secondary.textContent = secondaryColumns
-        .map((column) => row[column])
-        .filter((value) => value !== undefined && value !== null && value !== "")
-        .join(" · ");
-      secondary.style.cssText = "display:block;min-width:0;overflow:hidden;color:var(--secondary-text-color,#727272);font-weight:var(--ha-font-weight-normal,400);text-overflow:ellipsis;white-space:nowrap";
-      content.append(secondary);
+function memberships(row, groupBy, areas) {
+  switch (groupBy) {
+    case "family": return row.family ? [[ruleFamilyKey(row.family), row.family]] : [];
+    case "condition": return [[row.source, row.sourceLabel]];
+    case "area": return row.targets.filter(({ area }) => area)
+      .map(({ area }) => [area, areas?.[area]?.name || area]);
+    case "label": return row.labels.map(({ id, name }) => [id, name]);
+    default: return [["name", ""]];
+  }
+}
+
+export function groupRules(rows, state, { t, areas, language }) {
+  const { groupBy, sortBy, sortDirection, collapsed } = state;
+  const term = state.search.trim().toLocaleLowerCase(language);
+  const collator = new Intl.Collator(language, { numeric: true, sensitivity: "base" });
+  const direction = sortDirection === "desc" ? -1 : 1;
+  const groups = new Map();
+  const matches = rows.filter((row) => !term || row.search_index.toLocaleLowerCase(language).includes(term));
+  matches.sort((a, b) => {
+    const order = sortBy === "duration" ? (a.durationSort ?? -1) - (b.durationSort ?? -1)
+      : sortBy === "enabled" ? a.enabledSort - b.enabledSort
+      : collator.compare(a[sortBy], b[sortBy]);
+    return order * direction || collator.compare(a.name, b.name);
+  });
+  for (const row of matches) {
+    const entries = new Map(memberships(row, groupBy, areas));
+    if (!entries.size) entries.set("", t(`rules.no_${groupBy}`));
+    for (const [id, title] of entries) {
+      const key = `${groupBy}:${id}`;
+      if (!groups.has(key)) groups.set(key, {
+        key, title, rows: [], missing: !id,
+        folded: Boolean(title && !term && collapsed.has(key)),
+      });
+      groups.get(key).rows.push(row);
     }
-    return content;
+  }
+  return [...groups.values()].sort((a, b) => Number(a.missing) - Number(b.missing)
+    || collator.compare(a.title, b.title));
+}
+
+function ruleLabelTag(label) {
+  return `<ha-label dense title="${esc(label.description || label.name)}"${label.color ? ` color="${esc(label.color)}"` : ""}>
+    ${label.icon ? `<ha-icon slot="icon" icon="${esc(label.icon)}"></ha-icon>` : ""}${esc(label.name)}</ha-label>`;
+}
+
+function ruleListItem(row, { t, state, editingRuleId, duplicateLabel, busy }, groupKey) {
+  const label = esc(t("rules.row_menu", { name: row.name }));
+  const toggle = esc(t(row.enabled ? "rules.aria_disable" : "rules.aria_enable", { name: row.name }));
+  const id = esc(row.id);
+  const representative = state.groupBy === "area"
+    ? row.targets.findIndex(({ area }) => `area:${area}` === groupKey) : 0;
+  const first = row.names[representative] || row.names[0] || "";
+  const family = row.family && state.groupBy !== "family" ? `${esc(row.family)} · ` : "";
+  const attribute = row.attribute && !row.condition.includes(row.attribute) ? ` · ${esc(row.attribute)}` : "";
+  const immediate = row.durationSort === 0;
+  const icon = row.icon || `mdi:${ruleSourceIcon(row.source)}`;
+  return `<div class="rule-item${row.enabled ? "" : " is-disabled"}${editingRuleId === row.id ? " is-editing" : ""}" data-rule-item="${id}">
+    <div role="button" tabindex="0" data-action="edit-rule" data-id="${id}" class="rule-main">
+      <span class="am-symbol"><ha-icon icon="${esc(icon)}" aria-hidden="true"></ha-icon></span>
+      <div class="am-identity">
+        <strong>${esc(row.name)}</strong>
+        <small title="${esc(row.entities)}">${family}${esc(first)}${row.names.length > 1 ? ` +${row.names.length - 1}` : ""}${attribute}</small>
+        ${row.labels.length ? `<div class="rule-tags">${row.labels.map(ruleLabelTag).join("")}</div>` : ""}
+      </div>
+      <span class="rule-comparison">${esc(row.condition)}</span>
+      ${row.durationSort === null ? "" : `<small class="rule-delay">${activityIcon(immediate ? "flash-outline" : "clock-outline")}${esc(immediate ? t("rules.immediate") : row.duration)}</small>`}
+    </div>
+    <ha-switch data-action="toggle-rule" data-id="${id}" aria-label="${toggle}"${row.enabled ? " checked" : ""}${busy ? " disabled" : ""}></ha-switch>
+    <ha-dropdown data-rule-menu="${id}" placement="bottom-end">
+      <ha-icon-button slot="trigger" title="${label}" aria-label="${label}">${activityIcon("dots-vertical")}</ha-icon-button>
+      <ha-dropdown-item value="edit-rule">${activityIcon("pencil-outline", "icon")}${esc(t("rules.modify"))}</ha-dropdown-item>
+      <ha-dropdown-item value="test-rule">${activityIcon("play-outline", "icon")}${esc(t("buttons.test"))}</ha-dropdown-item>
+      <ha-dropdown-item value="duplicate-rule">${activityIcon("content-copy", "icon")}${esc(duplicateLabel)}</ha-dropdown-item>
+    </ha-dropdown>
+  </div>`;
+}
+
+function ruleListContent(context, groups) {
+  const { t, sourceRows, state } = context;
+  if (!groups.length) return `<ha-card outlined role="status">${esc(t(sourceRows.length ? "rules.empty_filtered" : "rules.empty"))}</ha-card>`;
+  // Native switches and menus are relatively expensive. Bound the initial
+  // render even when one rule is listed in many areas or labels.
+  let remaining = state.limit ?? 50;
+  let more = 0;
+  const sections = groups.map(({ key, title, folded, rows }) => {
+    const visible = folded ? [] : rows.slice(0, remaining);
+    if (!folded) more += rows.length - visible.length;
+    if (!folded && !visible.length) return "";
+    remaining -= visible.length;
+    const heading = title ? `<h2 class="rule-group-heading">
+      <span${state.search.trim() ? "" : ` role="button" tabindex="0" data-action="rule-group" data-group="${esc(key)}" aria-expanded="${!folded}"`}>
+        ${state.search.trim() ? "" : activityIcon(folded ? "chevron-right" : "chevron-down")}
+        ${esc(title)} <span class="rule-count">${rows.length}</span>
+      </span></h2>` : "";
+    return heading + (folded ? "" : `<ha-card outlined class="rule-items">${visible.map((row) => ruleListItem(row, context, key)).join("")}</ha-card>`);
+  }).join("");
+  return sections + (more ? `<ha-button appearance="plain" data-action="rule-more">${esc(t("activity.more", { count: more }))}</ha-button>` : "");
+}
+
+function ruleMenu(id, options, selected, title) {
+  const items = options.map(({ value, label, icon }) =>
+    `<ha-dropdown-item value="${esc(value)}"${value === selected ? " selected" : ""}>${icon ? activityIcon(icon, "icon") : ""}${esc(label)}${value === selected ? activityIcon("check", "details") : ""}</ha-dropdown-item>`);
+  return `<ha-dropdown id="${id}" placement="bottom-end">
+    <ha-button slot="trigger" type="button" appearance="plain">${esc(title)}${activityIcon("chevron-down", "end")}</ha-button>
+    ${items.join("")}
+  </ha-dropdown>`;
+}
+
+function ruleSortControls({ state, t }) {
+  const options = RULES_COLUMNS.map((value) => ({ value, label: t(`rules.${value === "enabled" ? "status" : value}`) }));
+  const title = `${t("table.sort.title")} · ${options.find(({ value }) => value === state.sortBy).label}`;
+  return `<div class="rule-sort">${ruleMenu("rule-sort", options, state.sortBy, title)}
+    ${activityTool("rule-order", t(`table.sort.${state.sortDirection === "asc" ? "desc" : "asc"}`), `sort-${state.sortDirection === "asc" ? "ascending" : "descending"}`)}</div>`;
+}
+
+function foldTool(groups, state, t) {
+  if (state.groupBy === "name" || !groups.length || state.search.trim()) return "";
+  const folded = groups.every((group) => group.folded);
+  return activityTool("rule-fold-all", t(folded ? "rules.expand_all" : "rules.collapse_all"),
+    folded ? "unfold-more-horizontal" : "unfold-less-horizontal");
+}
+
+function rulePage(context) {
+  const { state, sourceRows, visibleRows, t, filterPaneOpen } = context;
+  const groups = groupRules(visibleRows, state, context);
+  const active = sourceRows.filter((row) => row.enabled).length;
+  const inactive = sourceRows.length - active;
+  const count = sourceRows.length;
+  const filterCount = Object.values(state.filters).filter((values) => values.length).length;
+  const icons = { name: "sort-alphabetical-ascending", family: "folder-outline", area: "floor-plan", label: "tag-outline", condition: "function-variant" };
+  const options = RULE_GROUPINGS.map((value) => ({ value, icon: icons[value], label: t(`rules.by_${value}`) }));
+  const add = esc(t("rules.new"));
+  return `<ha-card outlined class="rules-banner">
+    <div class="am-primary"><span class="am-symbol">${activityIcon("format-list-checks")}</span>
+      <div><strong>${esc(t(count === 1 ? "rules.count_one" : "rules.count_many", { count }))}</strong>
+      <small>${esc(t(active === 1 ? "rules.enabled_one" : "rules.enabled_many", { count: active }))} · ${esc(t(inactive === 1 ? "rules.disabled_one" : "rules.disabled_many", { count: inactive }))}</small></div>
+    </div>
+    ${liveSignature(true)}
+    <ha-button variant="brand" appearance="accent" data-action="new-rule" title="${add}" aria-label="${add}">${activityIcon("plus", "start")}<span>${add}</span></ha-button>
+  </ha-card>
+  <div class="am-list-tools">
+    <div class="am-search">
+      <ha-input-search id="rule-search" appearance="outlined" type="search" value="${esc(state.search)}" placeholder="${esc(t("rules.search"))}" aria-label="${esc(t("rules.search"))}"></ha-input-search>
+      ${activityTool("rule-filters", t("table.filters.title"), "tune", Boolean(filterPaneOpen || filterCount))}
+    </div>
+    <div class="rule-organize">${ruleMenu("rule-grouping", options, state.groupBy, t(`rules.by_${state.groupBy}`))}
+      <span data-rule-fold>${foldTool(groups, state, t)}</span>
+    </div>
+  </div>
+  ${filterCount ? `<ha-button size="s" appearance="plain" data-action="rule-reset">${activityIcon("filter-remove-outline", "start")}${esc(t("table.filters.reset"))} (${filterCount})</ha-button>` : ""}
+  ${filterPaneOpen ? `<ha-card outlined class="am-filters">${ruleSortControls(context)}${renderRuleFilters(context)}</ha-card>` : ""}
+  <div data-rule-list>${ruleListContent(context, groups)}</div>`;
+}
+
+export function renderRules(context) {
+  return `<div class="am-activity am-rules" data-rule-page>${rulePage(context)}</div><div class="rules-layout">${context.editor || ""}</div>`;
+}
+
+function rulesContext(panel, state) {
+  const sourceRows = panel._ruleRows();
+  const filterPaneOpen = panel._filterPaneKind === "rules";
+  return {
+    ...(filterPaneOpen ? ruleFilterContext(panel, sourceRows) : {}),
+    t: (key, vars) => panel._t(key, vars),
+    language: panel._language,
+    areas: panel._hass?.areas,
+    state, sourceRows, filterPaneOpen,
+    visibleRows: ruleFilterData(sourceRows, state.filters).visibleRows,
+    editingRuleId: panel._editingRule?.id,
+    duplicateLabel: panel._duplicateRuleLabel(),
+    busy: panel._busy,
+  };
+}
+
+export function renderRulesPanel() {
+  return renderRules({
+    ...rulesContext(this, this._ensureRulesTableState()),
+    editor: this._editingRule ? this._renderRuleEditor() : "",
+  });
+}
+
+export function syncRuleEditingHighlight() {
+  for (const row of this.shadowRoot?.querySelectorAll?.("[data-rule-item]") ?? []) {
+    row.classList.toggle("is-editing", row.dataset.ruleItem === this._editingRule?.id);
+  }
+}
+
+function hydrateRuleItems(page, hass) {
+  if (page.querySelector("ha-label")) void loadNativeLabels(hass);
+  for (const button of page.querySelectorAll("ha-icon-button[aria-label]")) {
+    button.label = button.getAttribute("aria-label");
+  }
+}
+
+export function hydrateRules(root, context) {
+  const search = root?.querySelector?.("#rule-search");
+  if (!search) return;
+  search.accessibleLabel = context.t("rules.search");
+  if (search.value !== context.state.search) search.value = context.state.search;
+  search.oninput = () => {
+    if (context.state.search === search.value) return;
+    context.state.search = search.value;
+    context.state.limit = 50;
+    context.onSearch();
+  };
+  if (!context.configured.has(search)) {
+    search.addEventListener("wa-clear", () => {
+      search.value = "";
+      search.oninput();
+    });
+    context.configured.add(search);
+  }
+}
+
+export function hydrateRulesPanel() {
+  const page = this.shadowRoot?.querySelector?.("[data-rule-page]");
+  if (!page) return;
+  if (globalThis.customElements && (!customElements.get("ha-switch") || !customElements.get("ha-selector"))) {
+    void this._loadNativeBottomSheet(true);
+  }
+  const state = this._ensureRulesTableState();
+  if (!this._configuredControls.has(page)) {
+    // Read the native dropdown's event path before the async global menu handler.
+    page.addEventListener("wa-select", (event) => {
+      event.stopPropagation();
+      if (!this._readOnly) void this._handleSelected(event);
+    }, true);
+    this._configuredControls.add(page);
+  }
+  const filters = page.querySelector(".am-filters");
+  if (filters && !this._configuredControls.has(filters)) {
+    hydrateAlertFilters(this, filters, "rules");
+    this._configuredControls.add(filters);
+  }
+  hydrateRuleItems(page, this._hass);
+  let index;
+  hydrateRules(page, {
+    state, configured: this._configuredControls, t: (key) => this._t(key),
+    onSearch: () => {
+      index ??= rulesContext(this, state);
+      const groups = groupRules(index.visibleRows, state, index);
+      page.querySelector("[data-rule-list]").innerHTML = ruleListContent(index, groups);
+      page.querySelector("[data-rule-fold]").innerHTML = foldTool(groups, state, index.t);
+      hydrateRuleItems(page, this._hass);
+    },
+  });
+}
+
+export function refreshRulesData() {
+  if (this._activeTab !== "rules") return;
+  const page = this.shadowRoot?.querySelector?.("[data-rule-page]");
+  if (!page || !this._config) {
+    this._render();
+    return;
+  }
+  const filtersTop = page.querySelector(".am-filters")?.scrollTop;
+  page.innerHTML = rulePage(rulesContext(this, this._ensureRulesTableState()));
+  this._hydrateRulesPanel();
+  const filters = page.querySelector(".am-filters");
+  if (filters && filtersTop) filters.scrollTop = filtersTop;
+  this._refreshUiState();
 }
 
 export async function openRuleEditor(ruleId, { navigate = false } = {}) {
@@ -477,7 +433,37 @@ export async function handleSelected(event) {
     const path = event.composedPath?.() ?? [event.target];
     const ruleMenu = path.find((node) => node?.dataset?.ruleEditorMenu !== undefined);
     const ruleValue = event.detail?.item?.value ?? event.detail?.value;
-    if (!ruleMenu || this._busy) return;
+    if (this._busy) return;
+    const menu = path.find((node) => node?.id === "rule-grouping" || node?.id === "rule-sort");
+    if (menu) {
+      const state = this._ensureRulesTableState();
+      if (menu.id === "rule-grouping" && RULE_GROUPINGS.includes(ruleValue)) {
+        state.groupBy = ruleValue;
+        state.limit = 50;
+        // Switching to the flat list restores its alphabetical order.
+        if (ruleValue === "name") {
+          state.sortBy = "name";
+          state.sortDirection = "asc";
+        }
+      } else if (menu.id === "rule-sort" && RULES_COLUMNS.includes(ruleValue)) {
+        state.sortBy = ruleValue;
+      } else return;
+      this._saveRulesTableState();
+      this._refreshRulesData();
+      const trigger = this.shadowRoot.querySelector(`#${menu.id} [slot="trigger"]`);
+      await trigger?.updateComplete;
+      trigger?.focus?.({ preventScroll: true });
+      return;
+    }
+    const rowMenu = path.find((node) => node?.dataset?.ruleMenu);
+    if (rowMenu) {
+      if (!["edit-rule", "duplicate-rule", "test-rule"].includes(ruleValue)) return;
+      if (!await this._openRuleEditor(rowMenu.dataset.ruleMenu)) return;
+      if (ruleValue === "duplicate-rule") await this._duplicateRuleDraft();
+      if (ruleValue === "test-rule") await handleRulesAction.call(this, "test-rule");
+      return;
+    }
+    if (!ruleMenu) return;
     if (ruleValue === "switch-editor") {
       await this._switchRuleEditor();
       return;
@@ -520,11 +506,16 @@ export async function deleteRule(ruleId) {
 export async function toggleRule(ruleId) {
     const rule = (this._config?.rules ?? []).find((item) => item.id === ruleId);
     if (!rule || this._busy) return;
+    const enabled = rule.enabled !== false;
     const updated = await this._call(
-      { type: "alert_manager/rules/update", rule_id: rule.id, rule: { enabled: !rule.enabled } },
-      this._t(rule.enabled ? "success.rule_disabled" : "success.rule_enabled"),
+      { type: "alert_manager/rules/update", rule_id: rule.id, rule: { enabled: !enabled } },
+      this._t(enabled ? "success.rule_disabled" : "success.rule_enabled"),
     );
-    if (!updated) return;
+    if (!updated) {
+      // Restore all copies of the switch on failed updates.
+      this._refreshRulesData();
+      return;
+    }
     if (this._editingRule?.id === updated.id) {
       this._editingRule.enabled = updated.enabled;
       const toggle = this.shadowRoot?.querySelector?.("#rule-enabled");
@@ -542,6 +533,38 @@ export function replaceRule(rule) {
 }
 
 export async function handleRulesAction(action, button) {
+  if (["rule-filters", "rule-reset", "rule-order", "rule-fold-all", "rule-group", "rule-more"].includes(action)) {
+    const state = this._ensureRulesTableState();
+    if (action === "rule-more") {
+      state.limit = (state.limit ?? 50) + 50;
+    } else if (action === "rule-filters") {
+      this._filterPaneKind = this._filterPaneKind === "rules" ? "" : "rules";
+    } else if (action === "rule-reset") {
+      for (const key of Object.keys(state.filters)) state.filters[key] = [];
+    } else if (action === "rule-order") {
+      state.sortDirection = state.sortDirection === "asc" ? "desc" : "asc";
+      this._saveRulesTableState();
+    } else {
+      if (state.search.trim()) return true;
+      let keys = [button.dataset.group];
+      if (action === "rule-fold-all") {
+        const context = rulesContext(this, state);
+        keys = groupRules(context.visibleRows, state, context).map(({ key }) => key);
+      }
+      const expand = keys.every((key) => state.collapsed.has(key));
+      for (const key of keys) {
+        if (expand) state.collapsed.delete(key);
+        else state.collapsed.add(key);
+      }
+      this._saveRulesTableState();
+    }
+    this._refreshRulesData();
+    const controls = this.shadowRoot.querySelectorAll(`[data-action="${action}"]`);
+    const next = [...controls].find((node) => node.dataset.group === button.dataset.group);
+    await next?.updateComplete;
+    next?.focus?.({ preventScroll: true });
+    return true;
+  }
   if (action === "sort-analysis-episodes") {
     sortAnalysisEpisodes(button, (key) => this._t(key));
     return true;

@@ -549,3 +549,31 @@ def test_rule_yaml_mutations_parse_in_executor(hass, entry, monkeypatch):
     assert updated["id"] == created["id"]
     assert updated["name"] == "Edited"
     assert len(manager.config["rules"]) == 1
+
+
+def test_family_is_optional_and_independent_of_the_rule_name(hass, entry):
+    """YAML, full backups and partial edits preserve only explicit families."""
+    manager = AlertManager(hass, entry)
+    run(manager.async_setup())
+    raw = rule_yaml(name="Garage · Temperature")
+    created = run(manager.async_create_rule_yaml(raw))
+    assert "family" not in created
+    rule_id = created["id"]
+    updated = run(manager.async_update_rule(rule_id, {"family": "  Sondes  "}))
+    assert updated["family"] == "Sondes"
+    assert updated["name"] == created["name"]
+    assert parse_rule_yaml(dump_rule_yaml(updated)).family == "Sondes"
+    config = parse_config_yaml(dump_config_yaml(manager.get_config()))
+    assert config["rules"][0]["family"] == "Sondes"
+    assert (
+        run(manager.async_update_rule(rule_id, {"enabled": False}))["family"]
+        == "Sondes"
+    )
+    assert "family" not in run(manager.async_update_rule_yaml(rule_id, raw))
+    assert "family" not in run(manager.async_update_rule(rule_id, {"family": " "}))
+
+
+@pytest.mark.parametrize("family", ["true", "[one, two]", "a" * 256])
+def test_invalid_rule_family(family):
+    with pytest.raises(ValueError, match="Invalid rule family"):
+        parse_rule_yaml(rule_yaml() + f"family: {family}\n")

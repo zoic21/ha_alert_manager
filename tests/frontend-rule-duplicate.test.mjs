@@ -141,41 +141,15 @@ test("the native bottom sheet never keeps the desktop drawer nested inside", () 
   assert.match(styles, /:host\(\[narrow\]\) \.side-drawer-backdrop \+ ha-card\.side-drawer\{inset:auto 0 0;width:100%;max-width:none/);
 });
 
-test("narrow native table action rows stay gray on rules", () => {
-  const panel = new AlertManagerPanel();
-  const selectors = [
-    "[data-rules-table-page]",
-  ];
-  const pages = new Map(selectors.map((selector) => {
-    const injectedStyles = [];
-    const shadowRoot = {
-      querySelector(query) {
-        if (!query.startsWith("#")) return null;
-        return injectedStyles.find((style) => style.id === query.slice(1)) ?? null;
-      },
-      append(style) {
-        injectedStyles.push(style);
-      },
-    };
-    return [selector, { shadowRoot, injectedStyles }];
-  }));
-  panel.shadowRoot.querySelector = (selector) => pages.get(selector) ?? null;
-
-  panel._syncNarrowTableHeaderBackgrounds();
-  panel._syncNarrowTableHeaderBackgrounds();
-
-  for (const { injectedStyles } of pages.values()) {
-    assert.equal(injectedStyles.length, 1);
-    assert.equal(injectedStyles[0].tagName, "STYLE");
-    assert.match(
-      injectedStyles[0].textContent,
-      /:host\(\[narrow\]\) \.narrow-header-row \{[\s\S]*background: var\(--ha-panel-toolbar-background, var\(--primary-background-color\)\);/,
-    );
-    assert.match(
-      injectedStyles[0].textContent,
-      /border-bottom: 1px solid var\(--divider-color\);/,
-    );
-  }
+test("the rules overlay mounts outside the scrollable page", async () => {
+  const { mountConfigurationDrawer } = await import("../frontend-src/components/configuration-drawer.js");
+  const layout = { parentNode: {} };
+  const root = {
+    querySelector: (selector) => selector === ".rules-layout" ? layout : null,
+    append: (node) => { node.parentNode = root; },
+  };
+  mountConfigurationDrawer(root);
+  assert.equal(layout.parentNode, root);
 });
 
 test("runtime does not force focus before opening more info", () => {
@@ -338,6 +312,7 @@ test("changing selected entities refreshes attribute suggestions immediately", (
 test("duplicating a rule creates an unsaved copy without reusing its id or name", async () => {
   const panel = new AlertManagerPanel();
   const original = rule();
+  original.family = "Basement";
   const originalEntities = original.entity_ids;
   const originalValues = original.value;
   panel._editingRule = original;
@@ -352,9 +327,29 @@ test("duplicating a rule creates an unsaved copy without reusing its id or name"
   assert.equal("id" in panel._editingRule, false);
   assert.equal(panel._editingRule.name, "");
   assert.equal(panel._editingRule.message, "Unsaved draft change");
+  assert.equal(panel._editingRule.family, "Basement");
   assert.deepEqual(panel._editingRule.entity_ids, ["sensor.one"]);
   assert.deepEqual(panel._editingRule.value, ["on"]);
   assert.notEqual(panel._editingRule.entity_ids, originalEntities);
   assert.notEqual(panel._editingRule.value, originalValues);
   assert.equal(panel._ruleDirty, true);
+});
+
+test("family picker suggests saved families, accepts a new one and handles HA clearing with undefined", () => {
+  const panel = new AlertManagerPanel();
+  panel._hass = { states: {} };
+  panel._config = { rules: [rule(), { ...rule(), id: "two", enabled: false, family: "Basement" }] };
+  panel._editingRule = rule();
+  const listeners = new Map();
+  const field = { addEventListener(name, callback) { listeners.set(name, callback); } };
+  panel.shadowRoot.querySelector = (selector) => selector === "#rule-family" ? field : null;
+  panel._hydrateRuleEditorControls();
+  assert.deepEqual(field.selector.select, { options: ["Basement"], mode: "dropdown", custom_value: true });
+  assert.equal(field.required, false);
+  listeners.get("value-changed")({ detail: { value: "Garage" } });
+  assert.equal(panel._editingRule.family, "Garage");
+  assert.equal(panel._ruleDirty, true);
+  listeners.get("value-changed")({ detail: { value: undefined } });
+  assert.equal(field.value, "");
+  assert.equal(panel._editingRule.family, "");
 });

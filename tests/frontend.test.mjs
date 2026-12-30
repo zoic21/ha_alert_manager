@@ -654,6 +654,7 @@ test("an open side drawer follows Home Assistant narrow resize changes", async (
 test("new rules start enabled with safe defaults", () => {
   assert.deepEqual(newRuleDefaults(), {
     name: "",
+    family: "",
     entity_ids: [],
     label_ids: [],
     enabled: true,
@@ -963,10 +964,10 @@ test("rules data refresh updates filtered rows without rebuilding the page", () 
     ...completeConfig(),
     rules: [{ ...ruleValues({ id: "rule-1", enabled: true }), entity_ids: ["sensor.one"] }],
   };
-  const tablePage = { querySelector() { return null; } };
+  const tablePage = { querySelector() { return null; }, querySelectorAll: () => [], addEventListener() {} };
   const messages = { innerHTML: "" };
   panel.shadowRoot.querySelector = (selector) => {
-    if (selector === "[data-rules-table-page]") return tablePage;
+    if (selector === "[data-rule-page]") return tablePage;
     if (selector === "[data-page-messages]") return messages;
     return null;
   };
@@ -976,7 +977,7 @@ test("rules data refresh updates filtered rows without rebuilding the page", () 
   panel._refreshRulesData();
 
   assert.equal(renders, 0);
-  assert.deepEqual(tablePage.data.map((row) => row.id), ["rule-1"]);
+  assert.match(tablePage.innerHTML, /data-rule-item="rule-1"/);
 });
 
 test("websocket actions update busy state and messages without rebuilding the page", async () => {
@@ -1384,6 +1385,7 @@ test("saving a new rule keeps the form open and subsequent saves update the same
       type: "alert_manager/rules/create",
       rule: {
         name: "Liste vide",
+        family: null,
         label_ids: [],
         entity_ids: ["todo.liste_d_achats"],
         enabled: true,
@@ -3022,7 +3024,7 @@ test("saving the editor preserves the activation controlled by the table", async
   assert.equal(savedRule.enabled, false);
 });
 
-test("rule rows and editor use native Home Assistant components", () => {
+test("rule rows and editor use native Home Assistant components", async () => {
   const Panel = customElements.get("alert-manager-panel");
   const panel = new Panel();
   panel._config = {
@@ -3034,14 +3036,7 @@ test("rule rows and editor use native Home Assistant components", () => {
   };
 
   const rules = panel._renderRules();
-  const listeners = {};
-  const table = {
-    addEventListener(name, callback) { listeners[name] = callback; },
-    querySelectorAll() { return []; },
-  };
   panel._hass = { states: {} };
-  panel.shadowRoot.querySelector = (selector) => selector === "[data-rules-table-page]" ? table : null;
-  panel._hydrateRuleTable();
   panel._editingRule = { ...panel._config.rules[0] };
   const editor = panel._renderRuleEditor();
   panel._ensureSettingsDraft();
@@ -3049,21 +3044,15 @@ test("rule rows and editor use native Home Assistant components", () => {
   panel._configurationDrawer = { kind: "settings", id: "entity_delays" };
   const settings = panel._renderSettings();
 
-  assert.match(rules, /<hass-tabs-subpage-data-table[\s\S]*data-rules-table-page/);
-  assert.doesNotMatch(rules, /<table|<thead|<tbody|<tr|<td|<th/);
-  assert.deepEqual(table.columnOrder, ["name", "entities", "condition", "duration", "enabled"]);
-  assert.deepEqual(table.data.map((row) => row.id), ["enabled", "disabled"]);
-  assert.equal(table.columns.name.main, true);
-  assert.equal(table.columns.name.sortable, true);
-  assert.equal(table.columns.enabled.template(table.data[0]).checked, true);
-  assert.equal(table.columns.enabled.template(table.data[1]).checked, false);
-  assert.deepEqual(
-    table.columns.entities.template(table.data[0]).children.map((child) => child.textContent),
-    ["sensor.one"],
-  );
+  assert.match(rules, /<ha-input-search id="rule-search"/);
+  assert.doesNotMatch(rules, /<table|<thead|<tbody|<tr|<td|<th|hass-tabs-subpage-data-table/);
+  assert.match(rules, /<ha-switch data-action="toggle-rule" data-id="enabled"[^>]* checked/);
+  assert.doesNotMatch(rules, /<ha-switch data-action="toggle-rule" data-id="disabled"[^>]* checked/);
+  assert.match(rules, /data-rule-item="disabled"/);
+  assert.match(rules, /sensor.one/);
   assert.doesNotMatch(rules, /data-action="delete-rule"/);
-  assert.match(rules, /<ha-button appearance="accent" variant="brand" data-action="new-rule"><ha-svg-icon slot="start"/);
-  assert.ok(rules.indexOf("</ha-data-table>") < rules.indexOf('data-action="new-rule"'));
+  assert.match(rules, /<ha-button [^>]*data-action="new-rule"/);
+  assert.match(editor, /id="rule-family" label="Famille"/);
   assert.match(editor, /<ha-card outlined class="side-drawer rule-editor-drawer"[\s\S]*<ha-dialog-header show-border>[\s\S]*<ha-icon-button id="rule-editor-close"/);
   assert.match(editor, /<ha-dropdown slot="actionItems" data-rule-editor-menu/);
   assert.match(editor, /<ha-icon-button slot="trigger"/);
@@ -3107,7 +3096,8 @@ test("rule rows and editor use native Home Assistant components", () => {
   let editorRefreshes = 0;
   panel._render = () => { fullRenders += 1; };
   panel._refreshRuleEditor = () => { editorRefreshes += 1; };
-  listeners["row-click"]({ detail: { id: "enabled" } });
+  panel._hass.user = { is_admin: true };
+  await panel._handleClick(actionEvent("edit-rule", "enabled"));
   assert.equal(editorRefreshes, 1);
   assert.equal(fullRenders, 0);
 });
@@ -6860,8 +6850,8 @@ test("invalid or inaccessible preferences restore rule defaults during panel ini
       assert.ok(panel._tableState.overview && panel._tableState.history);
       const state = panel._ensureRulesTableState();
       assert.equal(state.sortBy, "name");
-      assert.deepEqual(state.columnOrder, ["name", "entities", "condition", "duration", "enabled"]);
-      assert.deepEqual(state.hiddenColumns, []);
+      assert.equal(state.groupBy, "name");
+      assert.equal(state.collapsed.size, 0);
     }
   } finally { window.localStorage = storage; }
 });

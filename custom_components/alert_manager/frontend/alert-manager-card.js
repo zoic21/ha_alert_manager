@@ -227,6 +227,14 @@ function entityDisplayName(hass, entityId, fallback = "") {
     || entry?.name || entry?.original_name || entityId;
 }
 
+function entityDisplayIcon(hass, id) {
+  const state = hass?.states?.[id];
+  return state?.attributes?.icon || hass?.entities?.[id]?.icon
+    || (state?.attributes?.device_class === "temperature" ? "mdi:thermometer"
+      : state?.attributes?.device_class === "power" ? "mdi:flash-outline"
+        : ({ light: "mdi:lightbulb-outline", script: "mdi:script-text-outline", automation: "mdi:robot-outline" })[String(id).split(".")[0]]);
+}
+
 const lines = (value) =>
   String(value ?? "")
     .split(/[\n,]+/)
@@ -235,6 +243,7 @@ const lines = (value) =>
 
 const newRuleDefaults = () => ({
   name: "",
+  family: "",
   entity_ids: [],
   label_ids: [],
   enabled: true,
@@ -295,6 +304,7 @@ const ruleToYaml = (rule) => {
   const source = rule.source;
   const lines = [
     `name: ${yamlValue(rule.name)}`,
+    ...(rule.family?.trim() ? [`family: ${yamlValue(rule.family.trim())}`] : []),
     `enabled: ${yamlValue(rule.enabled ?? true)}`,
     "entity_ids:",
     ...(rule.entity_ids ?? []).map((entityId) => `  - ${yamlValue(entityId)}`),

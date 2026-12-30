@@ -12,7 +12,7 @@ Select the rule type next to **Condition**. The eight choices are grouped by pur
 
 For example, **Current value** can alert when a fridge stays above 9.5 °C for 40 uninterrupted minutes. **Period analysis** can alert when its average exceeds 9.5 °C over an hour, even if it cooled down briefly. **Unusual behavior** compares a measurement with its history.
 
-Expand the rule name to edit its name, entities or labels. For current values, changes, transitions and sequences, **Monitored value** stays visible at the top of **Condition** even when the entity list is collapsed. Choose **Entity state** (the default), a suggested attribute or **Other attribute…** to enter a name or nested path. The choice applies to every entity in the rule. For example, select `error` to compare each device’s error message.
+Expand the rule name to edit its name, family, entities or labels. For current values, changes, transitions and sequences, **Monitored value** stays visible at the top of **Condition** even when the entity list is collapsed. Choose **Entity state** (the default), a suggested attribute or **Other attribute…** to enter a name or nested path. The choice applies to every entity in the rule. For example, select `error` to compare each device’s error message.
 
 Where available, **Advanced settings** contains the additional Jinja condition or minimum evaluation interval. For every rule type, expand **Message and options** below the summary to edit the alert message, control when it updates or configure instability detection if available. Changes to the switch in the editor take effect when you save.
 
@@ -60,23 +60,24 @@ and do not offer this setting. Historical rules calculate their own check freque
 
 ## Find and organize rules
 
-On mobile, the page header scrolls together with the rules table to leave more
-room for the rules as you scroll down.
+Choose **By name** for an alphabetical list or group rules by **family**, **area**, **label** or **condition**. A rule covering several areas or labels appears once in each relevant group. The header counts each rule once. Grouping and collapsed sections are remembered in this browser. Searching temporarily opens matching sections. Clear the search to restore the previous layout.
 
-The rules table supports search, sorting, configurable columns and filters for enabled/disabled status, labels, integration, device, domain and area. Active/inactive here means the rule is enabled/disabled, not that it currently has an alert.
+To assign a **Family**, expand the rule name, pick a suggestion or enter a new name, then save. Suggestions include families used by disabled rules. Clear the field to remove the assignment. In YAML, use the optional `family` field, for example `family: Ventilation`. Rules without a family appear under **No family** regardless of their name. Families only organize this view. They have no effect on notification routing or rule evaluation.
+
+Select a rule to edit it in the side panel. Its menu also offers testing and duplication. Use the switch to enable or disable monitoring for that rule. **Filters** contains sorting options and filters for status, labels, integration, device, domain and area. Status indicates whether the rule is enabled.
 
 - **Labels** matches only labels attached directly to the rule. Entity/device labels participate in notification routing and alert filtering, but are not inherited by this rules-list filter.
 - **Integration, device, domain and area** use only the target entities selected at the top of the rule. References inside Jinja conditions or messages are ignored. An entity's own area takes precedence over its device's area.
 - Multiple selections within a filter match any selected value; different filters combine. For a multi-entity rule, each entity filter may be satisfied by a different target of that rule.
 
-The global Duration column is empty for sequences: holds belong to individual steps.
+Sequences have a separate hold for each step, so their rows omit the overall delay.
 
-Numeric conditions in the rules table include the unit when every selected entity
+Numeric conditions in the list include the unit when every selected entity
 uses the same unit, for example **State below 200 V**. This applies to state values
 and variations, including both bounds of a range. Mixed or missing units and
 attribute comparisons omit the unit.
 
-<img src="assets/screenshots/regle%20personalis%C3%A9e.png" alt="Custom rules table and visual rule editor">
+<img src="assets/screenshots/regle%20personalis%C3%A9e.png" alt="Custom rules and visual rule editor">
 
 ## Operations and comparisons
 

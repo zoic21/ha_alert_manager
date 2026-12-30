@@ -1780,27 +1780,6 @@ export function preserveOverviewScrollAfterMoreInfo() {
     target.addEventListener("dialog-closed", listener, true);
 }
 
-export function syncNarrowTableHeaderBackgrounds() {
-    if (!globalThis.document?.createElement) return;
-    const styleId = "alert-manager-narrow-table-header-style";
-    for (const selector of [
-      "[data-rules-table-page]",
-    ]) {
-      const root = this.shadowRoot?.querySelector?.(selector)?.shadowRoot;
-      if (!root || root.querySelector?.(`#${styleId}`)) continue;
-      const style = document.createElement("style");
-      style.id = styleId;
-      style.textContent = `
-        :host([narrow]) .narrow-header-row {
-          background: var(--ha-panel-toolbar-background, var(--primary-background-color));
-          border-bottom: 1px solid var(--divider-color);
-          box-sizing: border-box;
-        }
-      `;
-      root.append(style);
-    }
-}
-
 export async function handleAlertTableAction(action, button, event) {
   if (action === "toggle-alert-id") {
     event.preventDefault?.();

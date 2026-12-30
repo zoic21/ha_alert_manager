@@ -301,8 +301,10 @@ function restoreDrawerScroll(scroller, scrollTop, revealSelector) {
 }
 
 export function mountConfigurationDrawer(root) {
-  // Like the rule editor, drawers must sit outside hass-tabs-subpage's
+  // Drawers must sit outside hass-tabs-subpage's
   // scrolling content and stacking context, above its mobile navigation.
+  const rules = root?.querySelector?.(".rules-layout");
+  if (rules && rules.parentNode !== root) root.append(rules);
   const drawer = root?.querySelector?.(".configuration-drawer");
   if (!drawer) return;
   const sheet = drawer.closest?.(".side-drawer-bottom-sheet");
