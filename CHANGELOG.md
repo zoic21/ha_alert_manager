@@ -5,6 +5,57 @@ Development, beta and release-candidate entries summarize user-facing changes. I
 implementation details, cosmetic adjustments, temporary experiments and changes reverted
 before a stable release are intentionally omitted.
 
+## 2.19.0-dev.9 — December 30, 2026
+
+### English
+
+Development prerelease.
+
+- **Alerts and Analysis** keep search visible. Cards and the activity log
+  replace the tables. Open an alert without shifting the page and go
+  straight to its entity, device or rule from the details panel.
+- **Coherence** groups issues by reference. Review the affected locations,
+  choose which ones to fix and check the results of the automatic rescan.
+- **Custom rules** can be grouped by family, area, label or condition.
+  Enter a family or pick a suggestion. Existing rules stay unassigned
+  until you choose a family.
+- **Configuration** brings packs, notification profiles and maintenance
+  tools together. Monitoring switches take effect immediately and offer
+  an undo action. You can keep editing after saving a pack or profile.
+- **Backups** lets you save the current configuration on demand. Manual
+  and automatic backups share the same three slots.
+
+If you are upgrading from 2.18, review the consecutive intervals in your
+period rules. Save a copy of any custom sensitivity settings before updating.
+Since 2.19.0-dev.2, loading a rule replaces custom sensitivity with Normal.
+
+### Français
+
+Préversion de développement.
+
+- **Alertes et Analyse** gardent la recherche visible. Les cartes et le
+  journal remplacent les tableaux. Ouvrez une alerte sans décaler la page
+  et accédez directement à son entité, à son appareil ou à sa règle.
+- **Cohérence** regroupe les problèmes par référence. Choisissez les
+  utilisations à corriger, puis vérifiez le résultat de la nouvelle
+  analyse lancée automatiquement.
+- **Règles personnalisées** permet de regrouper les règles par famille,
+  pièce, étiquette ou condition. Saisissez une famille ou choisissez une
+  suggestion. Les règles existantes restent sans famille tant que vous
+  ne leur en attribuez pas.
+- **Configuration** réunit les packs, les profils de notification et les
+  outils de maintenance. Les interrupteurs de surveillance agissent
+  immédiatement et vous pouvez annuler le changement. Le volet reste
+  ouvert après l’enregistrement d’un pack ou d’un profil.
+- **Sauvegardes** permet de créer une copie de la configuration à la
+  demande. Les trois dernières sauvegardes sont conservées, qu’elles
+  soient manuelles ou automatiques.
+
+Si vous venez de la version 2.18, vérifiez les tranches consécutives de vos
+règles « Sur une période ». Conservez une copie de vos réglages de sensibilité
+personnalisée avant la mise à jour. Depuis la 2.19.0-dev.2, le chargement
+d’une règle remplace cette sensibilité par « Normale ».
+
 ## 2.19.0-dev.8 — December 30, 2026
 
 ### English
