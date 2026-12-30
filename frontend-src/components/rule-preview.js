@@ -74,7 +74,12 @@ function historyPreview(rule, unit, tr, duration, format, stateLabel) {
   return [condition, "", details];
 }
 
+export function missingRequiredAttribute(rule) {
+  return (rule?._inactivityAttribute || rule?._customAttribute) && !rule.attribute?.trim();
+}
+
 function standardPreview(rule, unit, tr, duration, format) {
+  if (missingRequiredAttribute(rule)) return [];
   const { source, attribute, operator } = rule;
   const hasTemplate = Boolean(String(rule.condition_template ?? "").trim());
   const variation = VARIATION_RULE_SOURCES.has(source);
@@ -95,7 +100,6 @@ function standardPreview(rule, unit, tr, duration, format) {
     if (!String(rule.from_value ?? "").trim() || !String(rule.to_value ?? "").trim()) return [];
     condition = tr("transition", { subject, from: rule.from_value, to: rule.to_value });
   } else if (operator === "unchanged") {
-    if (rule._inactivityAttribute && !attribute?.trim()) return [];
     condition = tr("stable", { subject });
   } else {
     const target = variation ? tr(attribute ? "attribute_change" : "state_change", { attribute }) : subject;

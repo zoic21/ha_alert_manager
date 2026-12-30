@@ -1421,28 +1421,77 @@ test("history help toggles without touching the draft or stacking listeners", ()
   assert.deepEqual(panel._editingRule, before);
 });
 
-test("an empty attribute choice cannot become a state-only rule on save, test or YAML switch", async () => {
-  const panel = historyPanel("fr", "value");
-  const rule = panel._editingRule;
-  Object.assign(rule, { operator: "unchanged", value: "", _inactivityAttribute: true });
-  panel._ruleEditorMode = "visual";
-  panel._captureRuleDraft = () => rule;
-  panel._refreshRuleEditor = panel._updateRuleTestDisplay = () => {};
-  panel._call = panel._api.testRule = () => assert.fail("Incomplete rules must stay in the editor");
-  const error = panel._t("rules.inactivity_attribute_required");
-  await panel._saveRule();
-  assert.equal(panel._ruleEditorError, error);
-  await panel._testRule();
-  assert.equal(panel._ruleTestResult.request_error, error);
-  await panel._switchRuleEditor();
-  assert.equal(panel._ruleEditorMode, "visual");
-  assert.equal(panel._ruleEditorError, error);
-  rule.attribute = "temperature";
-  await panel._switchRuleEditor();
-  assert.equal(panel._ruleEditorMode, "yaml");
-  assert.match(panel._ruleYaml, /attribute: "temperature"/);
-  assert.doesNotMatch(panel._ruleYaml, /_inactivity/);
-});
+for (const mode of ["inactivity", "custom"]) {
+  test(`an empty ${mode} attribute cannot become a state-only rule on save, test or YAML switch`, async () => {
+    const panel = historyPanel("fr", "value");
+    const rule = panel._editingRule;
+    if (mode === "inactivity") Object.assign(rule, { operator: "unchanged", value: "", _inactivityAttribute: true });
+    else rule._customAttribute = true;
+    assert.equal(renderRulePreview(rule, panel._t), panel._t("rules.preview.incomplete"));
+    panel._ruleEditorMode = "visual";
+    panel._captureRuleDraft = () => rule;
+    panel._refreshRuleEditor = panel._updateRuleTestDisplay = () => {};
+    panel._call = panel._api.testRule = () => assert.fail("Incomplete rules must stay in the editor");
+    const error = panel._t("rules.inactivity_attribute_required");
+    await panel._saveRule();
+    assert.equal(panel._ruleEditorError, error);
+    await panel._testRule();
+    assert.equal(panel._ruleTestResult.request_error, error);
+    await panel._switchRuleEditor();
+    assert.equal(panel._ruleEditorMode, "visual");
+    assert.equal(panel._ruleEditorError, error);
+    rule.attribute = "temperature";
+    await panel._switchRuleEditor();
+    assert.equal(panel._ruleEditorMode, "yaml");
+    assert.match(panel._ruleYaml, /attribute: "temperature"/);
+    assert.doesNotMatch(panel._ruleYaml, /_inactivity|_customAttribute/);
+  });
+}
+
+for (const mobile of [false, true]) {
+  test(`one monitored value remains outside the collapsed entity list (mobile=${mobile})`, (context) => {
+    if (mobile) {
+      customElements.define("ha-bottom-sheet", class {});
+      customElements.define("ha-snap-bottom-sheet", class {});
+      context.after(() => {
+        customElements._items.delete("ha-bottom-sheet");
+        customElements._items.delete("ha-snap-bottom-sheet");
+      });
+    }
+    const panel = historyPanel(mobile ? "fr" : "en", "value");
+    panel._narrow = mobile;
+    panel._ruleEditorMode = "visual";
+    panel._editingRule = {};
+    const controls = {};
+    panel._configureSelector = (id, selector, value, change) => { controls[id] = { selector, value, change }; };
+    panel._hydrateRuleEditorControls();
+    assert.equal(controls["rule-attribute"].value, "state");
+    assert.equal(controls["rule-attribute"].selector.select.options[0].label, mobile ? "État de l’entité" : "Entity state");
+
+    const entity_ids = Array.from({ length: 6 }, (_, index) => `cover.room_${index}`);
+    panel._hass = { states: { [entity_ids[0]]: { attributes: { error: "timeout", state: 1, custom: 2 } } } };
+    panel._editingRule = draft({ id: "shared", entity_ids, attribute: "error", operator: "equals", value: ["timeout"] });
+    const markup = panel._renderRuleEditor();
+    assert.match(markup, mobile ? /<ha-bottom-sheet id="rule-source-sheet"/ : /<ha-dropdown id="rule-source"/);
+    assert.match(markup, /class="rule-information" data-rule-id="shared"\s*>[^]*?<\/ha-expansion-panel>\s*<div data-rule-condition-section>/);
+    assert.equal(markup.match(/id="rule-attribute"/g)?.length, 1);
+    assert.match(markup, mobile ? /label="Valeur surveillée"/ : /label="Monitored value"/);
+    panel._hydrateRuleEditorControls();
+    const picker = controls["rule-attribute"];
+    assert.equal(picker.value, "attribute:error");
+    assert.deepEqual(picker.selector.select.options.map(({ value }) => value), [
+      "state", "attribute:custom", "attribute:error", "attribute:state", "custom",
+    ]);
+    assert.equal(picker.selector.select.options.at(-1).label, mobile ? "Autre attribut…" : "Other attribute…");
+    for (const name of ["state", "custom", "error"]) {
+      picker.change(`attribute:${name}`);
+      assert.equal(serializeRuleDraft(panel._editingRule).attribute, name);
+    }
+    picker.change("state");
+    assert.equal(serializeRuleDraft(panel._editingRule).attribute, null);
+    assert.deepEqual(panel._editingRule.entity_ids, entity_ids);
+  });
+}
 
 test("custom instability summaries combine rule, entity, device and pack values without filling blank overrides", () => {
   for (const language of ["fr", "en"]) {
@@ -1498,6 +1547,9 @@ test("all rule types separate advanced conditions from message options around on
     if (source === "period" || source === "anomaly") {
       assert.equal(advanced, "");
       assert.match(main, /rule-analysis-confirmations.*class="rule-preview".*data-rule-preview/s);
+    } else if (source === "value_sequence") {
+      assert.equal(advanced, "");
+      assert.match(main, /sequence-editor.*class="rule-preview".*data-rule-preview/s);
     } else {
       assert.match(advanced, /Réglages avancés.*?<\/ha-expansion-panel>\s*<div class="rule-preview">.*data-rule-preview/s);
     }
@@ -1508,8 +1560,15 @@ test("all rule types separate advanced conditions from message options around on
       assert.match(main, /id="rule-condition-template"[^>]+required/);
       assert.doesNotMatch(advanced, /id="rule-condition-template"/);
     }
-    if (source === "value") assert.match(advanced, /rule-attribute[\s\S]*rule-condition-template[\s\S]*evaluation_interval/);
-    if (source === "value_sequence") assert.match(advanced, /rule-attribute/);
+    assert.doesNotMatch(advanced, /rule-attribute/);
+    if (source === "value") assert.match(advanced, /rule-condition-template[\s\S]*evaluation_interval/);
+    const firstField = { value: "rule-operator", value_variation: "rule-operator", value_transition: "from_value", value_sequence: "sequence-editor" }[source];
+    if (firstField) {
+      assert.match(main, /class="fields rule-condition-fields">\s*<div class="field rule-attribute-field">\s*<ha-selector id="rule-attribute" label="Valeur surveillée"/);
+      assert.ok(main.indexOf('id="rule-attribute"') < main.indexOf(firstField));
+    } else {
+      assert.doesNotMatch(main, /rule-attribute/);
+    }
   }
 });
 

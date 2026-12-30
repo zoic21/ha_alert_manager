@@ -5566,7 +5566,12 @@ function historyPreview(rule, unit, tr, duration, format, stateLabel) {
   return [condition, "", details];
 }
 
+function missingRequiredAttribute(rule) {
+  return (rule?._inactivityAttribute || rule?._customAttribute) && !rule.attribute?.trim();
+}
+
 function standardPreview(rule, unit, tr, duration, format) {
+  if (missingRequiredAttribute(rule)) return [];
   const { source, attribute, operator } = rule;
   const hasTemplate = Boolean(String(rule.condition_template ?? "").trim());
   const variation = VARIATION_RULE_SOURCES.has(source);
@@ -5587,7 +5592,6 @@ function standardPreview(rule, unit, tr, duration, format) {
     if (!String(rule.from_value ?? "").trim() || !String(rule.to_value ?? "").trim()) return [];
     condition = tr("transition", { subject, from: rule.from_value, to: rule.to_value });
   } else if (operator === "unchanged") {
-    if (rule._inactivityAttribute && !attribute?.trim()) return [];
     condition = tr("stable", { subject });
   } else {
     const target = variation ? tr(attribute ? "attribute_change" : "state_change", { attribute }) : subject;
@@ -6054,12 +6058,8 @@ function serializeRuleDraft(draft) {
     };
 }
 
-function missingInactivityAttribute(rule) {
-  return rule?._inactivityAttribute && !rule.attribute?.trim();
-}
-
 function validateRuleDraft(draft) {
-    if (missingInactivityAttribute(draft)) {
+    if (missingRequiredAttribute(draft)) {
       return { valid: false, errorKey: "rules.inactivity_attribute_required" };
     }
     if (isAnalysisSource(draft.source) && ["duration", "count"].includes(draft.analysis?.metric)) {
@@ -6177,21 +6177,37 @@ function ruleAttributeOptions() {
       if (!stateAttributes || typeof stateAttributes !== "object") continue;
       for (const attribute of Object.keys(stateAttributes)) attributes.add(attribute);
     }
+    // Keep the configured path selectable even if an entity is unavailable.
+    const rule = this._editingRule;
+    if (rule?.attribute && !rule._customAttribute) attributes.add(rule.attribute);
     return [...attributes].sort();
+}
+
+function ruleAttributeControl(panel) {
+  const rule = normalizeRuleTarget(panel._editingRule);
+  if (!showsRuleAttribute(rule)) return null;
+  const attributes = panel._ruleAttributeOptions();
+  const attribute = rule.attribute ?? "";
+  if (ruleConditionType(rule) === "unchanged") {
+    return { select: { options: attributes, custom_value: true, mode: "dropdown" }, value: attribute };
+  }
+  const options = [
+    { value: "state", label: panel._t("rules.entity_state") },
+    ...attributes.map((label) => ({ value: `attribute:${label}`, label })),
+    { value: "custom", label: panel._t("rules.other_attribute") },
+  ];
+  const value = rule._customAttribute ? "custom" : attribute ? `attribute:${attribute}` : "state";
+  return { select: { options, mode: "dropdown" }, value };
 }
 
 function refreshRuleAttributeSelector() {
     const element = this.shadowRoot?.querySelector?.("#rule-attribute");
     if (!element) return;
+    const control = ruleAttributeControl(this);
+    if (!control) return;
     element.hass = this._hass;
-    element.selector = {
-      select: {
-        options: this._ruleAttributeOptions(),
-        custom_value: true,
-        mode: "dropdown",
-      },
-    };
-    element.value = this._editingRule?.attribute ?? "";
+    element.selector = { select: control.select };
+    element.value = control.value;
 }
 
 function renderSavedRuleActions(t, duplicateLabel) {
@@ -6340,21 +6356,30 @@ function inactivityScope(rule) {
   return rule.attribute || rule._inactivityAttribute ? "attribute" : "value";
 }
 
+function showsRuleAttribute(rule) {
+  return ATTRIBUTE_RULE_SOURCES.has(rule.source)
+    && (ruleConditionType(rule) !== "unchanged" || inactivityScope(rule) === "attribute");
+}
+
 function renderRuleAttribute(rule, t) {
+  if (!showsRuleAttribute(rule)) return "";
   if (ruleConditionType(rule) === "unchanged") {
-    if (inactivityScope(rule) !== "attribute") return "";
     return `<div class="field rule-attribute-field"><ha-selector id="rule-attribute" data-field="attribute" label="${esc(t("rules.attribute"))}" required></ha-selector></div>`;
   }
   const help = rule.source === "value" ? "rules.attribute_path_help" : "rules.attribute_variation_path_help";
-  return `<div class="field rule-attribute-field" ${ATTRIBUTE_RULE_SOURCES.has(rule.source) ? "" : "hidden"}><ha-selector id="rule-attribute" data-field="attribute" label="${esc(t("rules.attribute_name"))}" helper="${esc(t(help))}"></ha-selector></div>`;
+  return `<div class="field rule-attribute-field">
+    <ha-selector id="rule-attribute" label="${esc(t("rules.monitored_value"))}"></ha-selector>
+    ${rule._customAttribute ? `<ha-input data-field="attribute" type="text" inset-label label="${esc(t("rules.attribute_path"))}" value="${esc(rule.attribute ?? "")}" required></ha-input>
+    <small>${esc(t(help))}</small>` : ""}
+  </div>`;
 }
 
 function renderRuleAdvancedFields({ rule, t, renderNumberField }, optionalTemplate) {
     const interval = supportsEvaluationInterval(rule.source)
       ? renderNumberField("evaluation_interval", t("rules.evaluation_interval"), rule.evaluation_interval ?? 0, t("units.seconds"), 0, MAX_DURATION_SECONDS, { nameMode: "name", help: t("rules.evaluation_interval_help") })
       : "";
+    if (!optionalTemplate && !interval) return "";
     return `<div class="fields">
-      ${ruleConditionType(rule) === "unchanged" ? "" : renderRuleAttribute(rule, t)}
       ${optionalTemplate}
       ${interval}
     </div>`;
@@ -6525,10 +6550,11 @@ function renderRuleConditionSection(context) {
         </div>
         ${analysis?.fields ?? `
         <div class="fields rule-condition-fields">
+          ${unchanged ? `<div class="field full"><ha-select id="rule-inactivity" label="${esc(t("rules.inactivity_scope"))}"></ha-select></div>` : ""}
+          ${renderRuleAttribute(rule, t)}
           ${transition ? `${renderTextField("from_value", t("rules.from_value"), rule.from_value ?? "", true, "name", "", true)}${renderTextField("to_value", t("rules.to_value"), rule.to_value ?? "", true, "name", "", true)}${renderResolutionEditor({ rule, t, renderNumberField })}<small class="full">${esc(t("rules.transition_help"))}</small>` : ""}
           ${sequence ? renderSequenceEditor({ rule, t, renderNumberField, unit: sequenceUnit }) + renderResolutionEditor({ rule, t, renderNumberField }) : ""}
-          ${unchanged ? `<div class="field full"><ha-select id="rule-inactivity" label="${esc(t("rules.inactivity_scope"))}"></ha-select></div>
-          ${renderRuleAttribute(rule, t)}` : comparison}
+          ${comparison}
           ${requiredTemplate ? template : ""}
           ${delay}
         </div>`}
@@ -6680,7 +6706,7 @@ async function switchRuleEditor() {
     this._clearRuleTestResult();
     if (this._ruleEditorMode === "visual") {
       this._captureRuleDraft();
-      if (missingInactivityAttribute(this._editingRule)) {
+      if (missingRequiredAttribute(this._editingRule)) {
         this._ruleEditorError = this._t("rules.inactivity_attribute_required");
         this._refreshRuleEditor();
         return;
@@ -6896,12 +6922,10 @@ function hydrateRuleEditor(root, context) {
     context.draft.label_ids ?? [],
     context.onLabelsChanged,
   );
-  context.configureSelector(
-    "rule-attribute",
-    { select: { options: context.attributeOptions, custom_value: true, mode: "dropdown" } },
-    context.draft.attribute ?? "",
-    context.onAttributeChanged,
-  );
+  if (context.attributeControl) {
+    const { select, value } = context.attributeControl;
+    context.configureSelector("rule-attribute", { select }, value, context.onAttributeChanged);
+  }
   context.configureSelector(
     "rule-condition-template",
     { template: {} },
@@ -6966,7 +6990,7 @@ function hydrateRuleEditorControls() {
       const delta = deltaDirection(this._editingRule, value);
       return { value, label: this._t(delta ? `rules.analysis.${delta}` : `operators.${value}`) };
     }),
-    attributeOptions: this._ruleAttributeOptions(),
+    attributeControl: this._ruleEditorMode === "visual" ? ruleAttributeControl(this) : null,
     resolveModeOptions: [
       { value: "duration", label: this._t("rules.resolve_mode_duration") },
       { value: "state", label: this._t(this._editingRule.source === "value_sequence" ? "rules.resolve_mode_last_step" : "rules.resolve_mode_state") },
@@ -6981,9 +7005,9 @@ function hydrateRuleEditorControls() {
     configureSelect: (...args) => this._configureSelect(...args),
     configureSelector: (id, ...args) => {
       const field = this.shadowRoot?.querySelector?.(`#${id}`);
-      // HA selectors default to required, including optional templates and attributes.
+      // The monitored value always has a selection, including the entity state.
       if (field) field.required = id === "rule-entity-ids"
-        || (id === "rule-attribute" && ruleConditionType(this._editingRule) === "unchanged")
+        || id === "rule-attribute"
         || (id === "rule-condition-template" && (variation || this._editingRule.source === "jinja"));
       this._configureSelector(id, ...args);
     },
@@ -7047,7 +7071,10 @@ function hydrateRuleEditorControls() {
         this._editingRule.duration = 0;
         this._editingRule.operator = "equals";
       }
-      if (!ATTRIBUTE_RULE_SOURCES.has(value)) this._editingRule.attribute = "";
+      if (!ATTRIBUTE_RULE_SOURCES.has(value)) {
+        this._editingRule.attribute = "";
+        delete this._editingRule._customAttribute;
+      }
       if (VARIATION_RULE_SOURCES.has(value) && !VARIATION_RULE_OPERATORS.has(this._editingRule.operator)) {
         this._editingRule.operator = "above";
         this._editingRule.value = this._ruleValueList(this._editingRule.value)[0] ?? "";
@@ -7090,11 +7117,22 @@ function hydrateRuleEditorControls() {
     },
     onAttributeChanged: (value) => {
       this._captureRuleDraft();
-      if (ruleConditionType(this._editingRule) === "unchanged") this._editingRule._inactivityAttribute = true;
-      this._editingRule.attribute = String(value ?? "");
+      const rule = this._editingRule;
+      const wasCustom = Boolean(rule._customAttribute);
+      if (ruleConditionType(rule) === "unchanged") {
+        rule._inactivityAttribute = true;
+        rule.attribute = String(value ?? "");
+      } else {
+        // Only the raw attribute belongs in the draft and the saved rule.
+        rule._customAttribute = value === "custom";
+        if (value === "state") rule.attribute = "";
+        else if (value?.startsWith("attribute:")) rule.attribute = value.slice("attribute:".length);
+      }
       this._ruleDirty = true;
-      if (this._editingRule.source === "value_sequence") this._refreshRuleConditionSection();
-      else updateRulePreview(this);
+      if (wasCustom !== Boolean(rule._customAttribute) || rule.source === "value_sequence") {
+        this._refreshRuleConditionSection();
+        if (rule._customAttribute) this.shadowRoot.querySelector('ha-input[data-field="attribute"]')?.focus?.();
+      } else updateRulePreview(this);
     },
     onConditionTemplateChanged: (value) => {
       this._editingRule.condition_template = String(value ?? "");
@@ -7223,7 +7261,7 @@ function ruleComparisonOptions(t) {
 }
 
 function sequenceRuleUnit(rule, states = {}) {
-  if (rule?.attribute || !rule?.entity_ids?.length) return "";
+  if (rule?.attribute || rule?._customAttribute || !rule?.entity_ids?.length) return "";
   const units = rule.entity_ids.map((id) => states[id]?.attributes?.unit_of_measurement ?? "");
   return units.every((unit) => unit === units[0]) ? units[0] : "";
 }
@@ -12371,9 +12409,6 @@ const ruleEditorStyles = `
   }
   .rule-editor-form .full {
     margin-top: 0;
-  }
-  .rule-attribute-field[hidden] {
-    display: none;
   }
   .rule-flapping-settings[hidden] {
     display: none;

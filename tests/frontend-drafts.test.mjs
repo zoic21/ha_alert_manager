@@ -142,7 +142,7 @@ test("native selector events retain source, operator, entities and cleared Jinja
     ["source", "selected", "value"],
     ["operator", "selected", "below"],
     ["entity-ids", "value-changed", ["sensor.changed"]],
-    ["attribute", "value-changed", "battery"],
+    ["attribute", "value-changed", "attribute:battery"],
     ["condition-template", "value-changed", "{{ true }}"],
     ["message-template", "value-changed", "New message"],
     ["message-template", "value-changed", ""],

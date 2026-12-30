@@ -3121,7 +3121,7 @@ test("rule rows and editor use native Home Assistant components", () => {
   assert.match(editor, /le message reste figé à l’activation/);
   assert.match(editor, /id="rule-update-message-when-active"/);
   assert.doesNotMatch(editor, /component\.alert_manager\.config_panel\.rules\.condition_template/);
-  assert.match(editor, /class="field rule-attribute-field" >/);
+  assert.match(editor, /class="field rule-attribute-field">\s*<ha-selector id="rule-attribute" label="Valeur surveillée"/);
   assert.match(editor, /<ha-switch slot="actionItems" id="rule-enabled" aria-label="Règle activée"/);
   assert.doesNotMatch(editor.split('<form id="rule-form"')[1], /id="rule-enabled"|Activer la règle/);
   assert.match(editor, /<section class="rule-editor-section">[\s\S]*<h3>Condition<\/h3>/);
@@ -3178,7 +3178,7 @@ test("attribute input follows the selected rule source without rerendering", () 
   panel._hydrateSelectors();
   source.listener({ detail: { value: "value" } });
   assert.equal(panel._editingRule.source, "value");
-  assert.match(panel._renderRuleEditor(), /class="field rule-attribute-field" >/);
+  assert.match(panel._renderRuleEditor(), /class="field rule-attribute-field">/);
   assert.equal(refreshes, 0);
   source.listener({ detail: { value: "unchanged" } });
   assert.doesNotMatch(panel._renderRuleEditor(), /id="rule-attribute"/);
@@ -4342,8 +4342,10 @@ test("variation with an optional attribute requires its starting Jinja condition
   assert.match(editor, /Condition Jinja de début/);
   assert.match(editor, /rule-condition-template"[^>]* required aria-required="true"/);
   assert.match(editor, /La valeur de départ est enregistrée quand la condition devient vraie et effacée quand elle redevient fausse/);
-  assert.match(editor, /<ha-selector id="rule-attribute" data-field="attribute" label="[^"\n]+" helper="[^"\n]+"><\/ha-selector>/);
-  assert.match(editor, /sans joker/);
+  assert.match(editor, /<ha-selector id="rule-attribute" label="Valeur surveillée"><\/ha-selector>/);
+  assert.doesNotMatch(editor, /sans joker/);
+  panel._editingRule._customAttribute = true;
+  assert.match(panel._renderRuleEditor(), /data-field="attribute"[^>]*value="metrics.power"[^]*sans joker/);
 
   const calls = [];
   panel._hass = { callWS: async (message) => { calls.push(message); return message.rule; } };

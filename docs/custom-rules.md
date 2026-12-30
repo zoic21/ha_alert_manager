@@ -12,7 +12,9 @@ Select the rule type next to **Condition**. The eight choices are grouped by pur
 
 For example, **Current value** can alert when a fridge stays above 9.5 °C for 40 uninterrupted minutes. **Period analysis** can alert when its average exceeds 9.5 °C over an hour, even if it cooled down briefly. **Unusual behavior** compares a measurement with its history.
 
-Expand the rule name to edit its name, entities or labels. **Advanced settings** holds optional fields such as the attribute, additional Jinja condition and minimum evaluation interval. For every rule type, expand **Message and options** below the summary to edit the alert message, control when it updates or configure instability detection if available. Changes to the switch in the editor take effect when you save.
+Expand the rule name to edit its name, entities or labels. For current values, changes, transitions and sequences, **Monitored value** stays visible at the top of **Condition** even when the entity list is collapsed. Choose **Entity state** (the default), a suggested attribute or **Other attribute…** to enter a name or nested path. The choice applies to every entity in the rule. For example, select `error` to compare each device’s error message.
+
+Where available, **Advanced settings** contains the additional Jinja condition or minimum evaluation interval. For every rule type, expand **Message and options** below the summary to edit the alert message, control when it updates or configure instability detection if available. Changes to the switch in the editor take effect when you save.
 
 For **Period analysis**, choose a threshold for each interval and the number of consecutive matches. For **Unusual behavior**, choose a measurement and window, select the history to compare with, then choose the direction, sensitivity and number of consecutive detections. For either mode, select **Simulate** next to **Save** to replay the rule before saving it.
 

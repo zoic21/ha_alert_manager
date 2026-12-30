@@ -5,6 +5,38 @@ Development, beta and release-candidate entries summarize user-facing changes. I
 implementation details, cosmetic adjustments, temporary experiments and changes reverted
 before a stable release are intentionally omitted.
 
+## 2.19.0-dev.7 — December 30, 2026
+
+### English
+
+Development prerelease.
+
+- **See what the rule monitors.** The **Monitored value** field stays at the
+  top of **Condition** when the entity list is collapsed. Choose the entity
+  state or one attribute for all selected entities.
+- **Enter a custom attribute.** Choose **Other attribute…** to type a name or
+  nested path. Existing rules keep their monitored value.
+
+If you are upgrading from 2.18, review the consecutive intervals in your
+period rules. Save a copy of any custom sensitivity settings before updating.
+Since 2.19.0-dev.2, loading a rule replaces custom sensitivity with Normal.
+
+### Français
+
+Préversion de développement.
+
+- **Voyez ce que la règle surveille.** Le champ **Valeur surveillée** reste
+  visible en haut de **Condition**, même quand la liste des entités est
+  repliée. Choisissez l’état ou un attribut commun à toutes les entités.
+- **Saisissez un attribut personnalisé.** Choisissez **Autre attribut…**
+  pour saisir un nom ou un chemin imbriqué. Les règles existantes conservent
+  la valeur surveillée.
+
+Si vous venez de la version 2.18, vérifiez les tranches consécutives de vos
+règles « Sur une période ». Conservez une copie de vos réglages de sensibilité
+personnalisée avant la mise à jour. Depuis la 2.19.0-dev.2, le chargement
+d’une règle remplace cette sensibilité par « Normale ».
+
 ## 2.19.0-dev.6 — December 29, 2026
 
 ### English

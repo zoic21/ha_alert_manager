@@ -315,7 +315,7 @@ test("rule editor hydration configures Home Assistant controls through callbacks
     closeLabel: "Close",
     sourceOptions: [{ value: "state", label: "State" }],
     operatorOptions: [{ value: "above", label: "Above" }],
-    attributeOptions: ["temperature"],
+    attributeControl: { select: { options: ["temperature"] }, value: "temperature" },
     configureSelect: (...args) => calls.push(["select", ...args.slice(0, 3)]),
     configureSelector: (...args) => calls.push(["selector", ...args.slice(0, 3)]),
     onSourceChanged() {},
@@ -728,6 +728,33 @@ function conditionEditor(draft, stateClass) {
   hydrateRuleEditorControls.call(panel);
   return { controls, draft: panel._editingRule };
 }
+
+test("custom paths survive captures and compatible source changes without leaking selector values", () => {
+  const { controls, draft } = conditionEditor(rule());
+  controls["rule-attribute"].change("custom");
+  assert.equal(controls["rule-attribute"].value, "custom");
+  const render = () => renderRuleConditionSection({
+    rule: draft, t, renderTextField: () => "", renderNumberField: () => "",
+  });
+  assert.match(render(), /data-field="attribute"[^>]+required[^]*rules.attribute_path_help/);
+  const form = { querySelector: (key) => key === '[data-field="attribute"]' ? { value: "data.*.key" } : null };
+  Object.assign(draft, captureRuleDraftFromForm(form, draft));
+  assert.equal(serializeRuleDraft(draft).attribute, "data.*.key");
+  assert.match(ruleToYaml(draft), /attribute: "data\.\*\.key"/);
+  draft.attribute = "metrics.power";
+  controls["rule-source"].change("value_transition");
+  assert.equal(controls["rule-attribute"].value, "custom");
+  assert.match(render(), /value="metrics.power"[^]*rules.attribute_variation_path_help/);
+  assert.equal(serializeRuleDraft(draft).attribute, "metrics.power");
+  controls["rule-attribute"].change("state");
+  assert.equal(serializeRuleDraft(draft).attribute, null);
+  assert.doesNotMatch(render(), /data-field="attribute"|path_help/);
+  controls["rule-attribute"].change("custom");
+  controls["rule-source"].change("jinja");
+  controls["rule-source"].change("value");
+  assert.equal(controls["rule-attribute"].value, "state");
+  assert.equal(validateRuleDraft(draft).valid, true);
+});
 
 test("No change groups both saved forms without changing their target, delay or template", () => {
   for (const attribute of ["", "temperature"]) {

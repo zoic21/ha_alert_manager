@@ -242,8 +242,8 @@ test("attribute mode uses a Home Assistant selector instead of a plain text inpu
 
   const markup = panel._renderRuleEditor();
 
-  assert.match(markup, /<ha-selector id="rule-attribute" data-field="attribute" label="[^"\n]+" helper="[^"\n]+"><\/ha-selector>/);
-  assert.doesNotMatch(markup, /<ha-input name="attribute"/);
+  assert.match(markup, /<ha-selector id="rule-attribute" label="[^"\n]+"><\/ha-selector>/);
+  assert.doesNotMatch(markup, /<ha-input [^>]*(?:name|data-field)="attribute"/);
 });
 
 test("attribute suggestions merge first-level attributes across selected entities without duplicates", () => {
@@ -288,20 +288,27 @@ test("attribute suggestions merge first-level attributes across selected entitie
   panel._refreshRuleAttributeSelector();
 
   assert.equal(selectorElement.hass, panel._hass);
-  assert.equal(selectorElement.value, "unit_of_measurement");
+  assert.equal(selectorElement.value, "attribute:unit_of_measurement");
   assert.deepEqual(selectorElement.selector, {
     select: {
       options: [
-        "device_class",
-        "friendly_name",
-        "nested",
-        "precision",
-        "unit_of_measurement",
+        { value: "state", label: panel._t("rules.entity_state") },
+        { value: "attribute:device_class", label: "device_class" },
+        { value: "attribute:friendly_name", label: "friendly_name" },
+        { value: "attribute:nested", label: "nested" },
+        { value: "attribute:precision", label: "precision" },
+        { value: "attribute:unit_of_measurement", label: "unit_of_measurement" },
+        { value: "custom", label: panel._t("rules.other_attribute") },
       ],
-      custom_value: true,
       mode: "dropdown",
     },
   });
+  panel._editingRule.entity_ids = ["sensor.missing"];
+  panel._refreshRuleAttributeSelector();
+  assert.equal(selectorElement.value, "attribute:unit_of_measurement");
+  assert.deepEqual(selectorElement.selector.select.options.map(({ value }) => value), [
+    "state", "attribute:unit_of_measurement", "custom",
+  ]);
 });
 
 test("changing selected entities refreshes attribute suggestions immediately", () => {

@@ -137,9 +137,6 @@ export const ruleEditorStyles = `
   .rule-editor-form .full {
     margin-top: 0;
   }
-  .rule-attribute-field[hidden] {
-    display: none;
-  }
   .rule-flapping-settings[hidden] {
     display: none;
   }
