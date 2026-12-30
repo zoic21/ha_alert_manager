@@ -133,7 +133,7 @@ const ACTION_ICONS = Object.freeze({
   "save-automatic": "mdi:content-save",
   "save-rule": "mdi:content-save",
   "save-settings": "mdi:content-save",
-  "save-configuration": "mdi:content-save",
+  "create-config-backup": "mdi:database-plus-outline",
   "save-notification-profile": "mdi:content-save",
   "enable-monitoring": "mdi:play",
   "open-history-settings": "mdi:cog",

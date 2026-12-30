@@ -83,6 +83,24 @@ def backup_controller(hass, entry):
     return recovery, lock, export
 
 
+def test_manual_backup_rotates_and_rearms_only_after_success(backup_controller):
+    """Manual and daily requests share retention, the guard and one timer."""
+    recovery, _, export = backup_controller
+    recent = [run(recovery.async_create_if_due(manual=True)) for _ in range(4)]
+    assert (run(recovery.async_status()))["backups"] == list(reversed(recent[-3:]))
+    deadline = recovery._cancel_deadline
+    assert deadline is not None
+    assert run(recovery.async_create_if_due()) is None
+    export.side_effect = ValueError("invalid snapshot")
+    with pytest.raises(ValueError, match="invalid snapshot"):
+        run(recovery.async_create_if_due(manual=True))
+    assert recovery._cancel_deadline is deadline
+    recovery.enter()
+    assert run(recovery.async_create_if_due(manual=True)) is None
+    assert recovery._cancel_deadline is None
+    assert (run(recovery.async_status()))["backups"] == list(reversed(recent[-3:]))
+
+
 def test_cancelled_recovery_import_blocks_waiting_backup(hass, backup_controller):
     """A queued backup rechecks the guard when a restore is cancelled."""
     recovery, lock, export = backup_controller

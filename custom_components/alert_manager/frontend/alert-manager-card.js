@@ -147,7 +147,7 @@ const ACTION_ICONS = Object.freeze({
   "save-automatic": "mdi:content-save",
   "save-rule": "mdi:content-save",
   "save-settings": "mdi:content-save",
-  "save-configuration": "mdi:content-save",
+  "create-config-backup": "mdi:database-plus-outline",
   "save-notification-profile": "mdi:content-save",
   "enable-monitoring": "mdi:play",
   "open-history-settings": "mdi:cog",
@@ -505,6 +505,12 @@ class AlertManagerApi {
 
   call(message) {
     return this._getHass().callWS(message);
+  }
+
+  setMonitoring(alerts, enabled) {
+    return this._getHass().callService("switch", enabled ? "turn_on" : "turn_off", {
+      entity_id: integrationEntityId(alerts, "switch.alert_manager_main_monitoring"),
+    });
   }
 
   acknowledgeFor(alertId, duration) {

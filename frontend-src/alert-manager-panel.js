@@ -59,8 +59,8 @@ import { configurationDrawerForTab } from "./components/configuration-yaml.js";
 import {
   captureEntityDelayValues, commitIgnoredReferenceInput, ensureSettingsDraft, exportConfiguration,
   handleImportSelection, handleSettingsAction, handleSettingsInput, hydrateSettingsControls, removeIgnoredReference,
-  markConfigurationControlDirty, markConfigurationDirty, refreshNotificationProfileUsage, refreshSettingsConfigurationDrawer, renderSettingsPanel,
-  resetSettingsDraft, saveConfiguration, saveSettings, setEntityDelayEntity, updateConfigurationSaveButton,
+  syncSettingsControls, refreshNotificationProfileUsage, refreshSettingsConfigurationDrawer, renderSettingsPanel,
+  resetSettingsDraft, saveSettings, setEntityDelayEntity,
 } from "./views/settings.js";
 const ACTION_HANDLERS = [
   handleTranslationAction, handleConfigBackupAction,
@@ -125,9 +125,8 @@ class AlertManagerPanel extends HTMLElement {
   _removeIgnoredReference = removeIgnoredReference;
   _exportConfiguration = exportConfiguration;
   _handleImportSelection = handleImportSelection;
-  _saveSettings = saveSettings; _saveConfiguration = saveConfiguration;
-  _resetSettingsDraft = resetSettingsDraft; _markConfigurationDirty = markConfigurationDirty;
-  _markConfigurationControlDirty = markConfigurationControlDirty; _updateConfigurationSaveButton = updateConfigurationSaveButton;
+  _saveSettings = saveSettings;
+  _resetSettingsDraft = resetSettingsDraft;
   _ensureSettingsDraft = ensureSettingsDraft;
   _captureEntityDelayValues = captureEntityDelayValues; _refreshNotificationProfileUsage = refreshNotificationProfileUsage;
   _captureNotificationProfileDraft() { captureNotificationProfileDraft(this); }
@@ -267,7 +266,7 @@ class AlertManagerPanel extends HTMLElement {
     this._ruleTestResult = null;
     this._ruleTestLoading = false;
     this._ruleTestSequence = 0;
-    this._ruleDirty = false; this._automaticDirty = false;
+    this._ruleDirty = false;
     this._loading = true;
     this._cachedStateNeedsRefresh = false;
     this._busy = false;
@@ -443,7 +442,7 @@ class AlertManagerPanel extends HTMLElement {
       "bulk-unacknowledge",
       "save-automatic",
       "save-rule", "toggle-rule", "new-rule",
-      "save-settings", "save-configuration",
+      "save-settings", "save-notification-profile", "create-config-backup",
       "export-config",
       "choose-config-import",
       "download-config-backup",
@@ -454,10 +453,10 @@ class AlertManagerPanel extends HTMLElement {
       if (button.dataset.action === "clear-history") {
         button.disabled = this._busy || !this._history?.events?.length;
       } else if (busyActions.has(button.dataset.action)) {
-        button.disabled = this._busy;
+        button.disabled = this._busy || Boolean(this._configRecovery?.active && ["save-settings", "save-automatic", "save-notification-profile", "create-config-backup", "export-config"].includes(button.dataset.action));
       }
     }
-    this._updateConfigurationSaveButton();
+    syncSettingsControls.call(this);
     this._decorateActionIcons();
   }
 
@@ -496,7 +495,6 @@ class AlertManagerPanel extends HTMLElement {
         if (id.startsWith("rule-")) this._clearRuleEditorError();
         if (id.startsWith("rule-")) this._clearRuleTestResult();
         onChange(eventValue);
-        this._markConfigurationControlDirty(element);
         if (id === "rule-entity-ids") this._refreshRuleAttributeSelector();
       }
     });
@@ -529,7 +527,6 @@ class AlertManagerPanel extends HTMLElement {
       if (id.startsWith("rule-")) this._clearRuleEditorError();
       if (id.startsWith("rule-")) this._clearRuleTestResult();
       onChange?.(selected);
-      this._markConfigurationControlDirty(element);
       if (id === "rule-source") this._refreshRuleAttributeSelector();
     });
     this._configuredControls.add(element);
@@ -628,8 +625,7 @@ class AlertManagerPanel extends HTMLElement {
     const action = button.dataset.action;
     if (!canUsePanelAction(this._readOnly, action, button.dataset.tab) || !prepareDrawerClick.call(this, button)) return;
     if (SIDE_DRAWER_OPEN_ACTIONS.has(action)
-      && ["settings", "automatic"].includes(this._configurationDrawer?.kind)
-      && this._configurationDrawer.mode === "yaml") {
+      && ["settings", "automatic", "notification"].includes(this._configurationDrawer?.kind)) {
       for (const handler of ACTION_HANDLERS) {
         if (await handler.call(this, "close-configuration-drawer", button, event)) break;
       }
@@ -653,13 +649,11 @@ class AlertManagerPanel extends HTMLElement {
   }
   _handleInput(event) {
     handleSettingsInput.call(this, event);
-    this._markConfigurationControlDirty(event.target);
     this._handleRuleInput(event);
   }
 
   _handleChange(event) {
     handleSettingsInput.call(this, event);
-    this._markConfigurationControlDirty(event.target);
     this._handleRuleInput(event);
     if (event.target?.id === "coherence-scan-esphome") {
       this._ensureSettingsDraft();

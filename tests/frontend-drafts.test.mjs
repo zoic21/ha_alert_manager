@@ -1,3 +1,4 @@
+import { changeMonitoring } from "../frontend-src/views/settings.js";
 import { automaticPacks } from "./automatic-fixtures.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -26,14 +27,20 @@ function panel() {
   p._hass = { user: { is_admin: true } };
   p._config = { automatic: { battery: { enabled: true, delay: 60, threshold: 15, device_overrides: { dev: { threshold: 20 } }, entity_overrides: {}, label_ids: [] } }, entity_delays: { "sensor.a": 60 } };
   p._packs = automaticPacks().filter((pack) => pack.id === "battery");
-  p._clearRuleEditorError = p._clearRuleTestResult = p._updateConfigurationSaveButton = () => {};
+  p._clearRuleEditorError = p._clearRuleTestResult = () => {};
   p._refreshTabData = p._hydrateSelectors = p._refreshUiState = () => {};
+  p.dispatchEvent = () => {};
+  p._api.call = async (message) => {
+    const next = structuredClone(p._config);
+    for (const [id, patch] of Object.entries(message.config.automatic)) Object.assign(next.automatic[id], patch);
+    return next;
+  };
   p._refreshSettingsConfigurationDrawer = () => {};
   p._render = () => { p.shadowRoot.controls.clear(); };
   p._activeTab = "settings";
   return p;
 }
-function control(p, selector, props, form = "#automatic-form") {
+function control(p, selector, props, form = ".configuration-drawer") {
   const c = Object.assign(new EventTarget(), { id: selector.slice(1), dataset: {}, closest: (s) => s === form ? {} : null }, props);
   for (const type of ["input", "change"]) c.addEventListener(type, (event) => {
     const delegated = new Event(type);
@@ -48,7 +55,8 @@ for (const narrow of [false, true]) {
   test(`automatic inputs survive navigation and resize, then save the draft (narrow=${narrow})`, async () => {
     const p = panel();
     p._ensureAutomaticDraft();
-    control(p, "#auto-battery-enabled", { checked: false }).dispatchEvent(new Event("change"));
+    await changeMonitoring(p, "battery", false);
+    p._configurationDrawer = { kind: "automatic", id: "battery", fieldId: "pack" };
     control(p, "#auto-battery-delay", { value: "0" }).dispatchEvent(new Event("input"));
     control(p, "#auto-battery-threshold", { value: "27" }).dispatchEvent(new Event("input"));
     const level = control(p, "#auto-battery-hysteresis", { value: "27", dataset: { packDefault: "battery", settingId: "hysteresis", batteryLevel: "32" } });
@@ -185,7 +193,7 @@ test("pack labels use a native multi-selector and retain an independent draft", 
   p._configurationDrawer = { kind: "automatic", id: "battery" };
   p._hydrateAutomaticControls();
   updateLabels(["cold", "technical"]);
-  assert.equal(p._automaticDirty, false);
+  assert.deepEqual(p._configurationDrawer, { kind: "automatic", id: "battery" });
   assert.deepEqual(p._config.automatic.battery.label_ids, ["old"]);
   assert.deepEqual(p._automaticMapDraft.battery.label_ids, ["cold", "technical"]);
   assert.match(p._renderAutomatic(), /<ha-selector id="auto-battery-labels"/);
@@ -208,13 +216,11 @@ test("detached configuration drawer inputs capture their draft without dirtying 
   for (const kind of ["automatic", "settings"]) {
     const p = panel();
     p._configurationDrawer = { kind };
-    p._automaticDirty = p._settingsDirty = false;
     let captures = 0;
     p._captureAutomaticConfigurationValues = () => { captures += 1; };
     const c = control(p, "#drawer-field", {}, ".configuration-drawer");
     c.dispatchEvent(new Event("input"));
-    assert.equal(p._automaticDirty, false);
-    assert.equal(p._settingsDirty, false);
+    assert.equal(p._configurationDrawer.kind, kind);
     assert.equal(captures, kind === "automatic" ? 1 : 0);
   }
 });
@@ -282,7 +288,6 @@ for (const kind of ["automatic", "entity_delays", "excluded_entities"]) {
     p._ensureAutomaticDraft();
     p._ensureSettingsDraft();
     p._settingsDraft.excluded_entities = ["sensor.keep"];
-    p._automaticDirty = p._settingsDirty = true;
     const handler = kind === "automatic" ? handleAutomaticAction : handleSettingsAction;
     const open = () => handler.call(p, kind === "automatic" ? "open-automatic-configuration" : "open-settings-configuration", {
       dataset: { packId: "battery", fieldId: "pack", configurationId: kind },
@@ -309,8 +314,7 @@ for (const kind of ["automatic", "entity_delays", "excluded_entities"]) {
       assert.equal(p._configurationDrawer, null);
       assert.equal(JSON.stringify(value()), original);
       assert.equal(p._automaticMapDraft.battery.threshold, 15);
-      assert.equal(p._settingsDirty, true, "pre-existing unsaved edits stay dirty");
-      assert.equal(p._automaticDirty, true);
+      assert.equal(p._config.automatic.battery.enabled, true);
     } finally { p._confirmAction = () => false; }
   });
 }
@@ -438,7 +442,7 @@ test("backup switch explains local storage and keeps a boolean through save", as
   toggle.checked = true;
   toggle.onchange();
   assert.match(p._renderAutomatic(), /id="auto-backups-check_offsite"[^>]*checked/);
-  assert.equal(p._automaticDirty, false);
+  assert.equal(p._automaticMapDraft.backups.check_offsite, true);
   assert.equal(p._config.automatic.backups.check_offsite, false);
   let saved;
   p._call = async (message) => { saved = message.config.automatic.backups; return null; };
@@ -462,14 +466,11 @@ test("pack drawer actions and monitoring switch do not reveal the general Save b
   toggle.checked = false;
   toggle.onchange();
   assert.equal(row.enabled, false);
-  assert.equal(p._automaticDirty, false);
   await handleAutomaticAction.call(p, "add-pack-map-row", { dataset: { packId: "battery", fieldId: "device_overrides" } });
   assert.equal(p._automaticMapDraft.battery.device_overrides.length, 2);
-  assert.equal(p._automaticDirty, false);
   await handleAutomaticAction.call(p, "remove-pack-map-row", { dataset: { packId: "battery", fieldId: "device_overrides", index: "1" } });
   assert.equal(p._automaticMapDraft.battery.device_overrides.length, 1);
-  assert.equal(p._automaticDirty, false);
-  assert.equal(p._settingsDirty, false);
+  assert.doesNotMatch(p._renderSettings(), /data-action="save-configuration"/);
 });
 
 for (const drawerEdited of [false, true]) {
@@ -477,7 +478,7 @@ for (const drawerEdited of [false, true]) {
     const p = panel();
     p._render = () => {};
     await handleAutomaticAction.call(p, "open-automatic-configuration", { dataset: { packId: "battery" } });
-    control(p, "#auto-battery-enabled", { checked: false }).dispatchEvent(new Event("change"));
+    await changeMonitoring(p, "battery", false);
     control(p, "#history-limit", { value: "123" }, "#settings-form").dispatchEvent(new Event("input"));
     if (drawerEdited) p._automaticMapDraft.battery.device_overrides[0].threshold = 99;
     let prompts = 0;
@@ -485,8 +486,8 @@ for (const drawerEdited of [false, true]) {
     try {
       await handleAutomaticAction.call(p, "close-configuration-drawer", {});
       assert.equal(prompts, drawerEdited ? 1 : 0);
-      assert.equal(p._automaticDirty, true);
-      assert.equal(p._settingsDirty, true);
+      assert.equal(p._config.automatic.battery.enabled, false);
+      assert.equal(p._settingsDraft.history_limit, "123");
       assert.equal(p._automaticMapDraft.battery.enabled, false);
       assert.equal(p._automaticMapDraft.battery.device_overrides[0].threshold, 20);
     } finally { p._confirmAction = () => false; }
@@ -575,7 +576,7 @@ test("battery levels round-trip capped and fractional margins without materializ
   assert.equal(draft.hysteresis, 20, "a displayed 100% must not reduce the saved margin");
   assert.equal(sensor.placeholder, "15.2");
   assert.deepEqual(draft.entity_overrides, [{ target_id: "sensor.a", delay: 30 }]);
-  assert.equal(summary.textContent, "automatic.battery_levels 95 100");
+  assert.match(summary.textContent, /automatic\.after.*automatic\.battery_levels 95 100/);
   trigger.value = "15";
   p._captureAutomaticConfigurationValues();
   assert.equal(level.value, "35");
@@ -583,7 +584,7 @@ test("battery levels round-trip capped and fractional margins without materializ
   level.value = "15";
   sensor.value = "15.5";
   p._captureAutomaticConfigurationValues();
-  assert.equal(summary.textContent, "automatic.battery_above 15 15");
+  assert.match(summary.textContent, /automatic\.after.*automatic\.battery_above 15 15/);
   assert.equal(draft.entity_overrides[0].hysteresis, 0.6);
   sensor.value = "";
   p._captureAutomaticConfigurationValues();
@@ -668,10 +669,7 @@ test("page switches send only changed flags while preserving remote settings and
   p._ensureAutomaticDraft();
   p._automaticMapDraft.battery.delay = 45;
   p._configurationDrawer = { kind: "automatic", id: "battery", original: JSON.stringify(p._automaticMapDraft.battery) };
-  p.shadowRoot.controls.set("#settings-form", { querySelectorAll: () => [] });
-  const controlOne = control(p, "#auto-battery-enabled", { checked: false });
-  control(p, "#auto-other-enabled", { checked: true });
-  const third = control(p, "#auto-third-enabled", { checked: true });
+  p.dispatchEvent = () => {};
   const remote = structuredClone(p._config);
   remote.automatic.battery.delay = 900;
   remote.automatic.other.enabled = false;
@@ -685,20 +683,39 @@ test("page switches send only changed flags while preserving remote settings and
     }
     return structuredClone(remote);
   };
-  p._automaticDirty = true;
-  assert.equal(await p._saveConfiguration(), true);
-  assert.deepEqual(calls, [{ type: "alert_manager/config/update",
-    config: { automatic: { battery: { enabled: false }, third: { enabled: true } } } }]);
+  assert.equal(await changeMonitoring(p, "battery", false), true);
+  assert.equal(await changeMonitoring(p, "third", true), true);
+  assert.deepEqual(calls, [
+    { type: "alert_manager/config/update", config: { automatic: { battery: { enabled: false } } } },
+    { type: "alert_manager/config/update", config: { automatic: { third: { enabled: true } } } },
+  ]);
   assert.equal(p._config.automatic.battery.delay, 900);
   assert.deepEqual(p._config.excluded_labels, ["remote"]);
   assert.deepEqual(p._config.coherence_ignored_entity_references, ["sensor.remote"]);
   assert.equal(p._automaticMapDraft.battery.delay, 45);
   assert.equal(p._automaticMapDraft.other.enabled, false);
-  controlOne.checked = true;
-  controlOne.checked = false;
-  p._automaticDirty = true;
-  assert.equal(third.checked, true);
-  assert.equal(await p._saveConfiguration(), true);
-  assert.equal(calls.length, 1);
-  assert.equal(p._automaticDirty, false);
+  assert.equal(p._automaticMapDraft.third.enabled, true);
+  assert.equal(await changeMonitoring(p, "third", true), false);
+  assert.equal(calls.length, 2);
+});
+
+test("pack save keeps the drawer open and tracks only edits after the submitted snapshot", async () => {
+  const p = panel();
+  await handleAutomaticAction.call(p, "open-automatic-configuration", { dataset: { packId: "battery" } });
+  const drawer = p._configurationDrawer;
+  p._automaticMapDraft.battery.threshold = 12;
+  p._call = async (message) => {
+    p._automaticMapDraft.battery.threshold = 11;
+    return message.config;
+  };
+  assert.equal(await p._saveAutomatic(), true);
+  assert.equal(p._configurationDrawer, drawer);
+  assert.equal(JSON.parse(drawer.original).threshold, 12);
+  assert.equal(p._config.automatic.battery.threshold, 12);
+  assert.equal(p._automaticMapDraft.battery.threshold, 11);
+  await handleAutomaticAction.call(p, "close-configuration-drawer", {});
+  assert.equal(p._configurationDrawer, drawer);
+  p._confirmAction = () => true;
+  await handleAutomaticAction.call(p, "close-configuration-drawer", {});
+  assert.equal(p._automaticMapDraft.battery.threshold, 12);
 });

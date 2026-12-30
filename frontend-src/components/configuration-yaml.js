@@ -3,14 +3,14 @@ import { MDI_DOTS_VERTICAL } from "../utils/constants.js";
 
 export function configurationDrawerForTab(panel, activeTab) {
   const drawer = panel._configurationDrawer;
-  // Other tabs may be visited while editing. Keep the raw text, including invalid
-  // YAML, until Configuration is shown again; never silently fall back to rows.
-  if (["settings", "automatic"].includes(drawer?.kind) && drawer.mode === "yaml") {
-    panel._suspendedConfigurationYamlDrawer = drawer;
+  // Keep the original snapshot alongside the draft when visiting other tabs,
+  // including invalid YAML that cannot be represented by the visual editor.
+  if (["settings", "automatic", "notification"].includes(drawer?.kind)) {
+    panel._suspendedConfigurationDrawer = drawer;
   }
   if (activeTab !== "settings") return null;
-  const resumed = panel._suspendedConfigurationYamlDrawer ?? null;
-  panel._suspendedConfigurationYamlDrawer = null;
+  const resumed = panel._suspendedConfigurationDrawer ?? null;
+  panel._suspendedConfigurationDrawer = null;
   return resumed;
 }
 
@@ -134,7 +134,13 @@ export async function validateConfigurationYaml(panel) {
       yaml,
     });
     if (panel._configurationDrawer !== drawer || drawer.yaml !== yaml) return false;
-    context.apply(configurationValueToDraft(result.value, context.fieldType));
+    const value = configurationValueToDraft(result.value, context.fieldType);
+    // An immediate switch or its undo may have run while the raw editor was open.
+    // Only override the new state if the user explicitly edited it in YAML.
+    if (drawer.kind === "automatic" && value.enabled === drawer.yamlEnabled) {
+      value.enabled = panel._automaticMapDraft[drawer.id].enabled;
+    }
+    context.apply(value);
     drawer.notice = null;
     return true;
   } catch (error) {
@@ -168,6 +174,7 @@ export async function switchConfigurationYaml(panel) {
       return;
     }
     drawer.yamlOriginal = drawer.yaml;
+    if (drawer.kind === "automatic") drawer.yamlEnabled = context.draft.enabled;
     drawer.mode = "yaml";
     drawer.notice = null;
   }

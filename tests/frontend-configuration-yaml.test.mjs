@@ -6,7 +6,7 @@ import {
 } from "../frontend-src/components/configuration-yaml.js";
 import { confirmConfigurationDiscard } from "../frontend-src/components/configuration-drawer.js";
 import { saveAutomatic, renderAutomaticConfigurationDrawer } from "../frontend-src/views/automatic.js";
-import { saveConfiguration, saveSettings, renderSettingsConfigurationDrawer } from "../frontend-src/views/settings.js";
+import { changeMonitoring, saveSettings, renderSettingsConfigurationDrawer } from "../frontend-src/views/settings.js";
 
 function panel(kind = "settings", id = "entity_delays", fieldId = undefined) {
   const p = {
@@ -196,7 +196,7 @@ test("raw YAML survives navigation, then the regular save sends validated pack v
 
 for (const kind of ["settings", "automatic", "notification"]) {
   for (const mode of ["visual", "yaml"]) {
-    test(`page Save ignores and preserves an incomplete ${kind} ${mode} drawer`, async () => {
+    test(`immediate pack toggle ignores and preserves an incomplete ${kind} ${mode} drawer`, async () => {
       const p = kind === "automatic" ? panel("automatic", "flapping", "entity_overrides") : panel(kind);
       p._config = { automatic: { flapping: { enabled: false, label_ids: [], entity_overrides: {} } } };
       Object.assign(p._settingsDraft, { excluded_labels: [], coherence_ignored_entity_references: [] });
@@ -212,21 +212,9 @@ for (const kind of ["settings", "automatic", "notification"]) {
       if (kind === "automatic") drawer.original = JSON.stringify({ ...p._automaticMapDraft.flapping, entity_overrides: [] });
       const exceptions = structuredClone(p._automaticMapDraft.flapping.entity_overrides);
       const notifications = structuredClone(p._notificationProfileDraft);
-      p._automaticDirty = p._settingsDirty = true;
-      p._ensureSettingsDraft = () => {};
-      p._commitIgnoredReferenceInput = () => true;
-      p._reportFormValidity = (form, options) => {
-        assert.equal(form.id, "settings-form");
-        assert.equal(options.includeDrawer, false);
-        return true;
-      };
-      p._historyConfig = { retention_limit: 100 };
-      const controls = {
-        "#settings-form": { id: "settings-form" }, "#history-limit": { value: 100 },
-        "#pending-display-delay": { value: 15 }, "#auto-flapping-enabled": { checked: true },
-        "#coherence-schedule": { value: "none" }, "#coherence-scan-esphome": { checked: true },
-      };
-      p.shadowRoot = { querySelector: (id) => controls[id] ?? null, querySelectorAll: () => [] };
+      p.shadowRoot = { querySelector: () => null, querySelectorAll: () => [] };
+      let feedback;
+      p.dispatchEvent = (event) => { feedback = event.detail; };
       const calls = [];
       p._api.call = async (request) => {
         calls.push(request);
@@ -236,23 +224,20 @@ for (const kind of ["settings", "automatic", "notification"]) {
           flapping: { ...p._config.automatic.flapping, ...request.config.automatic.flapping },
         } };
       };
-      p._saveSettings = saveSettings.bind(p);
-      assert.equal(await saveConfiguration.call(p), true);
+      assert.equal(await changeMonitoring(p, "flapping", true), true);
       assert.equal(calls.length, 1);
       assert.deepEqual(calls[0].config.automatic.flapping, { enabled: true });
       assert.deepEqual(p._config.automatic.flapping, { enabled: true, label_ids: [], entity_overrides: {} });
-      assert.equal(calls[0].config.pending_display_delay, 15);
+      assert.equal(calls[0].config.pending_display_delay, undefined);
       assert.equal(calls[0].config.notification_profiles, undefined);
       assert.equal(p._configurationDrawer, drawer);
-      assert.deepEqual(p._pageNotice, { kind: "success", text: "success.settings_saved" });
+      assert.equal(typeof feedback.action.action, "function");
       assert.deepEqual(drawer.notice, { kind: "info", text: "Drawer feedback" });
-      p._automaticDirty = true;
-      controls["#auto-flapping-enabled"].checked = false;
       p._api.call = async () => { throw new Error("Save failed"); };
-      assert.equal(await saveConfiguration.call(p), false);
+      assert.equal(await changeMonitoring(p, "flapping", false), false);
       assert.deepEqual(p._pageNotice, { kind: "error", text: "Save failed" });
       assert.deepEqual(drawer.notice, { kind: "info", text: "Drawer feedback" });
-      p._automaticDirty = false;
+      assert.equal(p._automaticMapDraft.flapping.enabled, true);
       assert.equal(drawer.yaml, "invalid: [");
       if (kind === "automatic") {
         assert.equal(JSON.parse(drawer.original).enabled, true);
@@ -260,8 +245,22 @@ for (const kind of ["settings", "automatic", "notification"]) {
       }
       assert.deepEqual(p._automaticMapDraft.flapping.entity_overrides, exceptions);
       assert.deepEqual(p._notificationProfileDraft, notifications);
-      assert.equal(p._automaticDirty, false);
-      assert.equal(p._settingsDirty, false);
     });
   }
 }
+
+test("untouched YAML activation follows a pack switch while an edited flag is respected", async () => {
+  const p = panel("automatic", "flapping");
+  await switchConfigurationYaml(p);
+  assert.equal(p._configurationDrawer.yamlEnabled, false);
+  p._automaticMapDraft.flapping.enabled = true;
+  const validate = async (enabled) => {
+    p._api.call = async () => ({ value: { enabled, entity_overrides: {} } });
+    assert.equal(await validateConfigurationYaml(p), true);
+  };
+  await validate(false);
+  assert.equal(p._automaticMapDraft.flapping.enabled, true);
+  p._automaticMapDraft.flapping.enabled = false;
+  await validate(true);
+  assert.equal(p._automaticMapDraft.flapping.enabled, true);
+});

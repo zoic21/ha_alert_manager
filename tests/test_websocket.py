@@ -19,6 +19,7 @@ from custom_components.alert_manager.websocket import (
     websocket_coherence_ignored_entity_add,
     websocket_coherence_ignored_entity_remove,
     websocket_coherence_scan,
+    websocket_config_backup_create,
     websocket_config_backup_download,
     websocket_config_backup_restore,
     websocket_config_export,
@@ -416,6 +417,7 @@ def test_configuration_reads_and_sensitive_paths_remain_admin_only(hass, entry):
         (websocket_deleted_entities_list, {"id": 23}),
         (websocket_entity_renames_list, {"id": 24}),
         (websocket_config_recovery_get, {"id": 20}),
+        (websocket_config_backup_create, {"id": 25}),
         (websocket_config_backup_download, {"id": 21, "backup_id": "one"}),
         (
             websocket_config_backup_restore,
@@ -423,7 +425,7 @@ def test_configuration_reads_and_sensitive_paths_remain_admin_only(hass, entry):
         ),
     ):
         asyncio.run(command(hass, connection, message))
-    assert [error[1] for error in connection.errors] == ["unauthorized"] * 25
+    assert [error[1] for error in connection.errors] == ["unauthorized"] * 26
     assert connection.results == []
 
 
@@ -653,6 +655,12 @@ def test_admin_recovery_websockets_list_download_and_restore_one_backup(hass, en
     assert status["active"] is False
     assert len(status["backups"]) == 1
     backup_id = status["backups"][0]["id"]
+
+    asyncio.run(websocket_config_backup_create(hass, connection, {"id": 53}))
+    snapshots = connection.results[-1][1]["backups"]
+    assert len(snapshots) == 2
+    assert snapshots[0]["id"] != backup_id
+    assert snapshots[1] == status["backups"][0]
 
     asyncio.run(
         websocket_config_backup_download(

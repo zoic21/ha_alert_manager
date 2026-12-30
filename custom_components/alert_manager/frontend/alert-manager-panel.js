@@ -136,7 +136,7 @@ const ACTION_ICONS = Object.freeze({
   "save-automatic": "mdi:content-save",
   "save-rule": "mdi:content-save",
   "save-settings": "mdi:content-save",
-  "save-configuration": "mdi:content-save",
+  "create-config-backup": "mdi:database-plus-outline",
   "save-notification-profile": "mdi:content-save",
   "enable-monitoring": "mdi:play",
   "open-history-settings": "mdi:cog",
@@ -254,6 +254,12 @@ class AlertManagerApi {
 
   call(message) {
     return this._getHass().callWS(message);
+  }
+
+  setMonitoring(alerts, enabled) {
+    return this._getHass().callService("switch", enabled ? "turn_on" : "turn_off", {
+      entity_id: integrationEntityId(alerts, "switch.alert_manager_main_monitoring"),
+    });
   }
 
   acknowledgeFor(alertId, duration) {
@@ -1228,6 +1234,7 @@ function setHass(value) {
       this._backupRestoreCandidate = null;
       this._coherenceLoaded = false;
       this._configurationDrawer = null;
+      this._suspendedConfigurationDrawer = null;
       this._editingRule = null;
       this._selectedAlertIds?.clear();
       this._selectedHistoryIds?.clear();
@@ -1238,7 +1245,9 @@ function setHass(value) {
     if (this._readOnly && !["overview", "history"].includes(this._activeTab)) this._activeTab = "overview";
     this._language = language;
     if (!this._config) this._restorePanelState();
+    const monitoring = this._monitoringEnabled;
     const alertsChanged = this._syncSensor();
+    if (this.isConnected && this._activeTab === "settings" && monitoring !== this._monitoringEnabled) this._refreshUiState();
     const refreshAlerts = identitiesChanged || (usesLiveAlerts(this) && alertsChanged);
     // The journal needs current incidents, while the archive and rankings only
     // need history. Catch up once when returning from a non-live view.
@@ -3741,6 +3750,7 @@ function renderConfigBackups(context) {
   const { backups, busy, date, t } = context;
   return `<section class="config-backups" data-config-backups>
     <div><h3>${esc(t("recovery.backups_title"))}</h3><small>${esc(t("recovery.backups_help"))}</small></div>
+    <ha-button type="button" appearance="plain" data-action="create-config-backup" ${busy || context.recoveryActive ? "disabled" : ""}>${esc(t("recovery.create"))}</ha-button>
     <div class="config-backup-list">${backups.length ? backups.map((backup) => `
       <div class="config-backup-row" data-backup-id="${esc(backup.id)}">
         <div class="config-backup-details"><strong>${esc(date(backup.created_at))}</strong><span>${esc(t("recovery.rule_count", { count: backup.rules }))}</span></div>
@@ -3795,6 +3805,7 @@ function downloadTextPayload(payload) {
 async function applyCompleteConfiguration(result) {
   if (!result?.config) return false;
   this._config = result.config;
+  this._historyConfig = { retention_limit: result.config.history_limit, enabled: result.config.history_limit > 0 };
   this._monitoringEnabled = this._config.monitoring_enabled !== false;
   this._resetSettingsDraft();
   this._resetAutomaticDraft();
@@ -3830,6 +3841,17 @@ function hydrateConfigBackups() {
 }
 
 async function handleConfigBackupAction(action, button) {
+  if (action === "create-config-backup") {
+    if (this._busy || this._readOnly || this._configRecovery?.active) return true;
+    const recovery = await this._call(
+      { type: "alert_manager/config/backups/create" }, this._t("recovery.created"),
+    );
+    if (recovery) {
+      this._configRecovery = recovery;
+      if (this._configurationDrawer?.id === "transfer") this._refreshSettingsConfigurationDrawer();
+    }
+    return true;
+  }
   if (action === "download-config-backup") {
     const payload = await this._call(
       {
@@ -3946,10 +3968,23 @@ function notificationProfileHasChanges(panel) {
   ));
 }
 
-function automaticDrawerOriginal(panel, drawer) {
-  const original = JSON.parse(drawer.original);
-  original.enabled = panel.shadowRoot.querySelector(`#auto-${drawer.id}-enabled`)?.checked ?? original.enabled;
-  return original;
+function settingsDrawerValue(panel, id) {
+  const draft = panel._settingsDraft;
+  if (id === "general") return {
+    history_limit: draft.history_limit === "" ? null : Number(draft.history_limit),
+    pending_display_delay: Number(draft.pending_display_delay),
+    excluded_labels: [...draft.excluded_labels],
+  };
+  if (id === "coherence") return {
+    coherence_schedule: draft.coherence_schedule,
+    coherence_alert_enabled: draft.coherence_alert_enabled,
+    coherence_scan_esphome: draft.coherence_scan_esphome,
+    coherence_report_disabled_entities: draft.coherence_report_disabled_entities,
+    coherence_ignored_entity_references: [...draft.coherence_ignored_entity_references],
+    pendingReference: panel._ignoredReferenceDraft,
+  };
+  if (id === "notifications") return { notification_batch_delay: Number(draft.notification_batch_delay) };
+  return id === "entity_delays" ? panel._entityDelayDraft : draft[id];
 }
 
 function guardDrawerDismissal(panel) {
@@ -3962,12 +3997,11 @@ function guardDrawerDismissal(panel) {
   }
   if (drawer?.kind === "automatic") {
     panel._captureAutomaticConfigurationValues();
-    return configurationHasChanges(panel, panel._automaticMapDraft[drawer.id],
-      JSON.stringify(automaticDrawerOriginal(panel, drawer)));
+    return configurationHasChanges(panel, panel._automaticMapDraft[drawer.id], drawer.original);
   }
   if (drawer?.kind !== "settings") return false;
   panel._captureEntityDelayValues();
-  const value = drawer.id === "entity_delays" ? panel._entityDelayDraft : panel._settingsDraft[drawer.id];
+  const value = settingsDrawerValue(panel, drawer.id);
   return configurationHasChanges(panel, value, drawer.original);
 }
 
@@ -4173,21 +4207,23 @@ function renderConfigurationDrawer({
   content,
   saveAction,
   saveLabel,
+  saveInHeader = false,
   busy,
   bottomSheetTag,
 }) {
+  const save = saveAction ? `<ha-button ${saveInHeader ? `slot="actionItems" title="${esc(saveLabel)}" aria-label="${esc(saveLabel)}"` : ""} type="button" appearance="accent" variant="brand" data-action="${esc(saveAction)}" ${busy ? "disabled" : ""}>${esc(saveLabel)}</ha-button>` : "";
   const drawer = `<ha-card outlined class="side-drawer configuration-drawer" role="dialog" aria-modal="false" aria-label="${esc(title)}">
       ${renderDrawerResizeHandle(resizeLabel)}
       <ha-dialog-header show-border>
         <ha-icon-button slot="navigationIcon" path="${MDI_CLOSE}" data-action="close-configuration-drawer" aria-label="${esc(ariaLabel)}"></ha-icon-button>
         <span slot="title">${esc(title)}</span>
-        ${headerAction}
+        ${headerAction}${saveInHeader ? save : ""}
       </ha-dialog-header>
       ${banner ? `<div class="configuration-drawer-banner">${banner}</div>` : ""}
       <div class="side-drawer-form">
         <section class="side-drawer-section"><div data-active-notice></div>${content}</section>
       </div>
-      <div class="actions side-drawer-actions"><span class="action-spacer"></span><ha-button type="button" appearance="accent" variant="brand" data-action="${esc(saveAction)}" ${busy ? "disabled" : ""}>${esc(saveLabel)}</ha-button></div>
+      ${save && !saveInHeader ? `<div class="actions side-drawer-actions"><span class="action-spacer"></span>${save}</div>` : ""}
     </ha-card>`;
   return renderSideDrawer({
     drawer,
@@ -4330,14 +4366,14 @@ function hydrateConfigurationSorting(panel, { selector, handleSelector, count, m
 // Source: frontend-src/components/configuration-yaml.js
 function configurationDrawerForTab(panel, activeTab) {
   const drawer = panel._configurationDrawer;
-  // Other tabs may be visited while editing. Keep the raw text, including invalid
-  // YAML, until Configuration is shown again; never silently fall back to rows.
-  if (["settings", "automatic"].includes(drawer?.kind) && drawer.mode === "yaml") {
-    panel._suspendedConfigurationYamlDrawer = drawer;
+  // Keep the original snapshot alongside the draft when visiting other tabs,
+  // including invalid YAML that cannot be represented by the visual editor.
+  if (["settings", "automatic", "notification"].includes(drawer?.kind)) {
+    panel._suspendedConfigurationDrawer = drawer;
   }
   if (activeTab !== "settings") return null;
-  const resumed = panel._suspendedConfigurationYamlDrawer ?? null;
-  panel._suspendedConfigurationYamlDrawer = null;
+  const resumed = panel._suspendedConfigurationDrawer ?? null;
+  panel._suspendedConfigurationDrawer = null;
   return resumed;
 }
 
@@ -4461,7 +4497,13 @@ async function validateConfigurationYaml(panel) {
       yaml,
     });
     if (panel._configurationDrawer !== drawer || drawer.yaml !== yaml) return false;
-    context.apply(configurationValueToDraft(result.value, context.fieldType));
+    const value = configurationValueToDraft(result.value, context.fieldType);
+    // An immediate switch or its undo may have run while the raw editor was open.
+    // Only override the new state if the user explicitly edited it in YAML.
+    if (drawer.kind === "automatic" && value.enabled === drawer.yamlEnabled) {
+      value.enabled = panel._automaticMapDraft[drawer.id].enabled;
+    }
+    context.apply(value);
     drawer.notice = null;
     return true;
   } catch (error) {
@@ -4495,6 +4537,7 @@ async function switchConfigurationYaml(panel) {
       return;
     }
     drawer.yamlOriginal = drawer.yaml;
+    if (drawer.kind === "automatic") drawer.yamlEnabled = context.draft.enabled;
     drawer.mode = "yaml";
     drawer.notice = null;
   }
@@ -4569,30 +4612,22 @@ function cloneNotificationProfile(profile) {
   };
 }
 
-function renderNotificationProfiles({ profiles, usage = {}, busy, t, batchDelayField = "" }) {
-  return `<ha-card id="settings-section-notifications" outlined class="panel settings-card notification-profiles-card settings-scroll-section">
-    <div class="notification-section-header">
-      <div><h2>${esc(t("notifications.title"))}</h2><small>${esc(t("notifications.help"))}</small></div>
-      <ha-button type="button" appearance="plain" data-action="new-notification-profile" ${busy ? "disabled" : ""}><ha-svg-icon slot="start" path="${MDI_PLUS}"></ha-svg-icon>${esc(t("notifications.add"))}</ha-button>
-    </div>
-    <div class="settings-grid">${batchDelayField}</div>
-    <div class="notification-profile-list">
-      ${profiles.length ? profiles.map((profile) => renderProfileRow(profile, usage, busy, t)).join("") : `<div class="empty compact">${esc(t("notifications.empty"))}</div>`}
-    </div>
-    ${profiles.length ? `<small>${esc(t("notifications.usage_period"))}</small>` : ""}
+function renderNotificationProfiles({ profiles, usage = {}, busy, t, labels = [] }) {
+  const registry = new Map(labels.map((label) => [label.label_id, label]));
+  return `<ha-card id="settings-section-notifications" outlined class="settings-list notification-profiles-card">
+    ${profiles.length ? profiles.map((profile) => {
+      const names = labelMetadata(profile.label_ids ?? [], registry).map((label) => label.name);
+      const scope = profile.enabled ? names.join(", ") || t("notifications.all_alerts") : t("notifications.disabled");
+      return `<div class="settings-item notification-profile-row" data-enabled="${Boolean(profile.enabled)}" role="button" tabindex="0" data-action="edit-notification-profile" data-profile-id="${esc(profile.id)}">
+        <span class="am-symbol" aria-hidden="true">${esc(Array.from(profile.name.trim())[0]?.toLocaleUpperCase() ?? "")}</span>
+        <div class="am-identity">
+          <div class="notification-profile-name"><strong>${esc(profile.name)}</strong></div>
+          <div class="notification-profile-meta"><span>${esc(scope)}</span> · <span title="${esc(t("notifications.usage_period"))}" data-notification-profile-usage="${esc(profile.id)}">${esc(notificationUsageText(usage[profile.id] ?? 0, t))}</span></div>
+        </div><ha-icon icon="mdi:chevron-right" aria-hidden="true"></ha-icon>
+      </div>`;
+    }).join("") : `<div class="empty compact">${esc(t("notifications.empty"))}</div>`}
+    <ha-button type="button" appearance="plain" data-action="new-notification-profile" ${busy ? "disabled" : ""}><ha-svg-icon slot="start" path="${MDI_PLUS}"></ha-svg-icon>${esc(t("notifications.add"))}</ha-button>
   </ha-card>`;
-}
-
-function renderProfileRow(profile, usage, busy, t) {
-  return `<div class="notification-profile-row">
-    <div class="notification-profile-summary">
-      <div class="notification-profile-name"><strong>${esc(profile.name)}</strong></div>
-      <div class="notification-profile-meta"><span class="notification-profile-status">${esc(t(profile.enabled ? "notifications.enabled" : "notifications.disabled"))}</span><span aria-hidden="true">·</span><span class="notification-profile-usage" data-notification-profile-usage="${esc(profile.id)}">${esc(notificationUsageText(usage[profile.id] ?? 0, t))}</span></div>
-    </div>
-    <div class="actions notification-profile-actions">
-      <ha-button type="button" appearance="plain" data-action="edit-notification-profile" data-profile-id="${esc(profile.id)}" ${busy ? "disabled" : ""}>${esc(t("rules.modify"))}</ha-button>
-    </div>
-  </div>`;
 }
 
 function notificationUsageText(value, t) {
@@ -4650,6 +4685,7 @@ function renderNotificationProfileDrawer({
       : "",
     content,
     saveAction: "save-notification-profile",
+    saveInHeader: true,
     saveLabel: t("buttons.save"),
     busy,
     bottomSheetTag,
@@ -4907,7 +4943,7 @@ async function sendNotificationTest(panel, profileId) {
 }
 
 function offerNotificationTest(panel, profile) {
-  // Closing a drawer restores focus deep in the list. A native toast stays visible.
+  // The explicit test remains available even when the editor is scrolled.
   let sent = false;
   const test = async () => {
     if (sent || panel._busy || panel._readOnly || !panel.isConnected || !profile.enabled
@@ -4942,10 +4978,12 @@ async function saveNotificationProfiles(panel, candidateProfiles, savedId = null
     panel._settingsDraft.notification_profiles = (
       panel._config.notification_profiles ?? []
     ).map(cloneNotificationProfile);
-    panel._notificationProfileDraft = null;
-    panel._notificationProfileId = null;
-    panel._notificationProfileOriginal = null;
-    panel._configurationDrawer = null;
+    const profile = panel._settingsDraft.notification_profiles.find((item) => item.id === savedId);
+    panel._notificationProfileId = profile?.id ?? null;
+    panel._notificationProfileDraft = profile ? cloneNotificationProfile(profile) : null;
+    panel._notificationProfileOriginal = profile ? JSON.stringify(panel._notificationProfileDraft) : null;
+    if (!profile) panel._configurationDrawer = null;
+    else if (panel._notificationEditorMode === "yaml") panel._notificationYamlOriginal = panel._notificationYaml;
     panel._notice = { kind: "success", text: panel._t("success.settings_saved") };
     saved = true;
   } catch (error) {
@@ -4954,8 +4992,18 @@ async function saveNotificationProfiles(panel, candidateProfiles, savedId = null
   } finally {
     panel._busy = false;
     if (saved) {
-      panel._render();
-      const profile = panel._settingsDraft.notification_profiles.find((item) => item.id === savedId);
+      panel._rememberPanelState?.();
+      const profiles = panel._settingsDraft.notification_profiles;
+      const section = panel.shadowRoot?.querySelector?.('[data-settings-section="notifications"]');
+      if (section) {
+        section.querySelector(".settings-count").textContent = String(profiles.length);
+        section.querySelector("#settings-section-notifications").outerHTML = renderNotificationProfiles({
+          profiles, labels: panel._labels, usage: panel._notificationStats.last_24h,
+          t: (key, vars) => panel._t(key, vars),
+        });
+        panel._refreshSettingsConfigurationDrawer();
+      } else panel._render();
+      const profile = profiles.find((item) => item.id === savedId);
       if (profile?.enabled) offerNotificationTest(panel, profile);
     } else panel._refreshSettingsConfigurationDrawer();
   }
@@ -5016,6 +5064,7 @@ function confirmNotificationDiscard(panel) {
 }
 
 async function handleNotificationProfileAction(action, button) {
+  if (this._busy && ["new-notification-profile", "edit-notification-profile"].includes(action)) return true;
   if (action === "new-notification-profile") {
     this._ensureSettingsDraft();
     await openNotificationProfile(this);
@@ -5046,7 +5095,7 @@ async function handleNotificationProfileAction(action, button) {
     return true;
   }
   if (action === "save-notification-profile") {
-    if (this._busy) return true;
+    if (this._busy || this._configRecovery?.active) return true;
     if (this._notificationEditorMode === "yaml" && !await validateNotificationYaml(this)) {
       this._refreshSettingsConfigurationDrawer();
       return true;
@@ -8168,9 +8217,7 @@ async function handleOverviewAction(action, button) {
     this._busy = true;
     this._refreshUiState();
     try {
-      await this._hass.callService("switch", "turn_on", {
-        entity_id: integrationEntityId(this._alerts, "switch.alert_manager_main_monitoring"),
-      });
+      await this._api.setMonitoring(this._alerts, true);
       this._monitoringEnabled = true;
       if (this._config) this._config.monitoring_enabled = true;
     } catch (error) {
@@ -8321,7 +8368,9 @@ async function handleHistoryAction(action, button) {
     this._activeTab = "settings";
     this._notice = null;
     window.history?.pushState?.(null, "", "/alert-manager/settings");
+    if (this._narrow) await this._loadNativeBottomSheet();
     this._render();
+    await handleSettingsAction.call(this, "open-settings-configuration", { dataset: { configurationId: "general" } });
     return true;
   }
   return false;
@@ -9559,7 +9608,7 @@ function rulePage(context) {
   const icons = { name: "sort-alphabetical-ascending", family: "folder-outline", area: "floor-plan", label: "tag-outline", condition: "function-variant" };
   const options = RULE_GROUPINGS.map((value) => ({ value, icon: icons[value], label: t(`rules.by_${value}`) }));
   const add = esc(t("rules.new"));
-  return `<ha-card outlined class="rules-banner">
+  return `<ha-card outlined class="am-banner">
     <div class="am-primary"><span class="am-symbol">${activityIcon("format-list-checks")}</span>
       <div><strong>${esc(t(count === 1 ? "rules.count_one" : "rules.count_many", { count }))}</strong>
       <small>${esc(t(active === 1 ? "rules.enabled_one" : "rules.enabled_many", { count: active }))} · ${esc(t(inactive === 1 ? "rules.disabled_one" : "rules.disabled_many", { count: inactive }))}</small></div>
@@ -9993,7 +10042,7 @@ function exceptionFields(pack, packs, sourceId = "") {
 function automaticContext(panel) {
   return {
     availablePacks: panel._packs, config: panel._config, draft: panel._automaticMapDraft,
-    configurationDrawer: panel._configurationDrawer, busy: panel._busy,
+    configurationDrawer: panel._configurationDrawer, busy: panel._busy, recoveryActive: panel._configRecovery?.active,
     bottomSheetTag: panel._nativeBottomSheetTag(), hass: panel._hass,
     t: (key, replacements) => panel._t(key, replacements),
   };
@@ -10039,18 +10088,68 @@ function packSummary(id, pack, row, fields, t, { kind, sourceId, hass } = {}) {
   return result.join(" · ");
 }
 
+function automaticSummary(pack, settings, t, sourceId = "") {
+  const duration = (value) => durationText.call({ _t: t }, value);
+  const scope = scopeFor(settings, sourceId);
+  if (!scope) return "";
+  if (pack.id === "flapping") return instabilitySummary(settings, scope, t, { sourceId });
+  const parts = [];
+  if (pack.id === "battery") parts.push(batterySummary(batteryLevels(settings, settings), t));
+  if (pack.id === "unavailable") parts.push(settings.device_threshold
+    ? t("automatic.device_minimum", { percent: settings.device_threshold }) : t("automatic.per_entity"));
+  if (pack.id === "execution_errors") parts.push(t(settings.failure_threshold === 1
+    ? "automatic.first_failure" : "automatic.failures", { count: settings.failure_threshold }));
+  if (pack.uses_delay !== false && Number.isFinite(settings.delay)) {
+    if (settings.delay || !parts.length) parts.unshift(settings.delay
+      ? t("automatic.after", { duration: duration(settings.delay) }) : t("automatic.immediate"));
+  }
+  if (pack.id === "integration_errors") parts.push(t("automatic.excluded_count", { count: settings.excluded_entries?.length ?? 0 }));
+  if (pack.id === "backups") parts.push(settings.max_age
+    ? t("automatic.backup_age", { duration: duration(settings.max_age) }) : t("automatic.auto_age"));
+  if (pack.id === "system_health") parts.push(t("automatic.restart_after", { duration: duration(settings.restart_delay) }));
+  return parts.filter(Boolean).join(" · ") || packSummary(pack.id, settings, settings, settingFields(pack), t);
+}
+
+function automaticRowText(pack, settings, t) {
+  if (pack.available === false) return t("automatic.unavailable_pack");
+  if (!settings.enabled) return t("automatic.monitoring_disabled");
+  if (pack.id === "battery") {
+    const levels = batteryLevels(settings, settings);
+    return t(levels.threshold === levels.recovery ? "automatic.short_above" : "automatic.short_levels", levels);
+  }
+  if (pack.id === "flapping") return t("automatic.short_instability", {
+    count: settings.occurrences, window: durationText.call({ _t: t }, settings.window),
+  });
+  return automaticSummary(pack, settings, t);
+}
+
 function renderAutomatic(context) {
-  const { availablePacks, draft, t } = context;
-  return `<ha-card id="settings-section-automatic" outlined class="panel settings-card automatic-section settings-scroll-section">
-    <h2>${esc(t("tabs.automatic"))}</h2><div id="automatic-form" class="automatic-grid">
+  const { availablePacks, draft, t, config, busy, recoveryActive } = context;
+  return `<ha-card id="settings-section-automatic" outlined class="settings-list">
+    <div id="automatic-form" class="automatic-grid">
     ${availablePacks.map((pack) => {
-      const settings = draft[pack.id];
+      const settings = config?.automatic?.[pack.id] ?? draft[pack.id];
       const name = t(`packs.${pack.translation_key || pack.id}.name`);
-      const delay = pack.uses_delay === false ? "" : `${t("automatic.pack_delay")}: ${formatSetting(settings.delay, { unit: "s" }, t)}`;
-      const summary = [delay, packSummary(pack.id, settings, settings, settingFields(pack), t)].filter(Boolean).join(" · ");
-      return `<section class="category-card automatic-pack-row"><div class="category-header"><h2>${esc(name)}</h2><ha-icon-button data-action="open-automatic-configuration" data-pack-id="${esc(pack.id)}" aria-label="${esc(t("settings.configure_aria", { name }))}" title="${esc(t("buttons.configuration", { count: totalExceptions(settings) }))}"><ha-icon icon="mdi:cog"></ha-icon></ha-icon-button><ha-switch id="auto-${pack.id}-enabled" aria-label="${esc(t("automatic.aria_enable", { name }))}" ${settings.enabled ? "checked" : ""}></ha-switch></div>
-        <small>${esc(summary)}</small>${pack.available === false ? `<small>${esc(t("automatic.unavailable_pack"))}</small>` : ""}</section>`;
-    }).join("")}</div>${renderAutomaticConfigurationDrawer(context)}</ha-card>`;
+      const id = esc(pack.id);
+      return `<section class="automatic-pack-row" data-pack-row="${id}" data-enabled="${Boolean(settings.enabled)}">
+        <div class="settings-item" data-action="open-automatic-configuration" data-pack-id="${id}" role="button" tabindex="0" aria-label="${esc(t("settings.configure_aria", { name }))}" aria-describedby="summary-${id}" title="${esc(t("buttons.configuration", { count: totalExceptions(draft[pack.id]) }))}">
+          <span class="am-symbol"><ha-icon aria-hidden="true" icon="${esc(alertAppearance(pack.id).icon)}"></ha-icon></span>
+          <span class="am-identity"><strong>${esc(name)}</strong><small id="summary-${id}">${esc(automaticRowText(pack, settings, t))}</small></span>
+          <ha-icon aria-hidden="true" icon="mdi:cog"></ha-icon>
+        </div><ha-switch id="auto-${id}-enabled" data-monitor-switch="${id}" aria-label="${esc(t("automatic.aria_enable", { name }))}" ${settings.enabled ? "checked" : ""} ${busy || recoveryActive ? "disabled" : ""}></ha-switch>
+      </section>`;
+    }).join("")}</div></ha-card>${renderAutomaticConfigurationDrawer(context)}`;
+}
+
+function refreshPackRow(panel, pack) {
+  const row = panel.shadowRoot.querySelector(`[data-pack-row="${pack.id}"]`);
+  if (!row) return;
+  const settings = panel._config.automatic[pack.id];
+  const t = (key, vars) => panel._t(key, vars);
+  row.dataset.enabled = String(settings.enabled);
+  row.querySelector("ha-switch").checked = settings.enabled;
+  row.querySelector("small").textContent = automaticRowText(pack, settings, t);
+  row.querySelector("[data-action]").title = t("buttons.configuration", { count: totalExceptions(panel._automaticMapDraft[pack.id]) });
 }
 
 function renderAutomaticPanel() {
@@ -10188,17 +10287,11 @@ function renderAutomaticConfigurationDrawer(context) {
   if (!sourceId) fields.sort((a, b) => Number(a.type === "boolean") - Number(b.type === "boolean"));
   const title = t(`packs.${pack.translation_key || pack.id}.name`);
   const levels = pack.id === "battery" ? batteryLevels(settings, settings) : undefined;
-  const summary = levels ? batterySummary(levels, t)
-    : pack.id === "flapping" && scope ? instabilitySummary(settings, scope, t, { sourceId }) : "";
+  const summary = automaticSummary(pack, settings, t, sourceId);
   const config = indexedPack(settings, sourceId);
-  const renderDefault = (field) => {
-    const control = renderSetting(field, scope[field.id], `auto-${pack.id}-${field.id}`, { "data-pack-default": pack.id, "data-setting-id": field.id }, t, Boolean(sourceId), false, levels);
-    if ((levels && field.id === "hysteresis") || (pack.id === "flapping" && field.id === "recovery")) {
-      return `${control}<div role="status" data-pack-summary>${esc(summary)}</div>`;
-    }
-    return control;
-  };
+  const renderDefault = (field) => renderSetting(field, scope[field.id], `auto-${pack.id}-${field.id}`, { "data-pack-default": pack.id, "data-setting-id": field.id }, t, Boolean(sourceId), false, levels);
   const content = `<div class="fields configuration-drawer-fields automatic-configuration-fields">
+    <div class="full" role="status" data-pack-summary>${esc(summary)}</div>
     ${sourceField(pack) ? `<div class="field full"><span class="field-label">${esc(t("automatic.source_context"))}</span><ha-selector id="auto-${pack.id}-source-context"></ha-selector></div>` : ""}
     ${sourceId ? `<div class="field full switch-field-row"><span class="field-label">${esc(t("automatic.source_enabled"))}</span><ha-switch id="auto-${pack.id}-source-enabled" aria-label="${esc(t("automatic.source_enabled"))}" ${scope && scope.enabled !== false ? "checked" : ""}></ha-switch></div>` : `<div class="field full"><span class="field-label">${esc(t("automatic.labels"))}</span><ha-selector id="auto-${pack.id}-labels"></ha-selector></div>`}
     ${scope ? `<div class="automatic-pack-settings">${fields.map(renderDefault).join("")}</div>`
@@ -10212,14 +10305,14 @@ function renderAutomaticConfigurationDrawer(context) {
       </ul>
     </section>` : ""}
   </div>`;
-  return renderConfigurationDrawer({ resizeLabel: t("rules.aria_resize"), title, ariaLabel: t("automatic.close_configuration_aria", { name: title }), headerAction: renderConfigurationYamlMenu(drawer, t), content: renderConfigurationYamlContent(drawer, content, t), saveAction: "save-automatic", saveLabel: t("buttons.save"), busy, bottomSheetTag });
+  return renderConfigurationDrawer({ resizeLabel: t("rules.aria_resize"), title, ariaLabel: t("automatic.close_configuration_aria", { name: title }), headerAction: renderConfigurationYamlMenu(drawer, t), content: renderConfigurationYamlContent(drawer, content, t), saveAction: "save-automatic", saveInHeader: true, saveLabel: t("buttons.save"), busy, bottomSheetTag });
 }
 
 function ensureAutomaticDraft() {
   if (this._automaticMapDraft || !this._config) return;
   this._automaticMapDraft = Object.fromEntries(this._packs.map((pack) => [pack.id, automaticPackToDraft(pack, this._config.automatic[pack.id])]));
 }
-function resetAutomaticDraft() { this._automaticDirty = false; this._automaticMapDraft = null; this._ensureAutomaticDraft(); }
+function resetAutomaticDraft() { this._automaticMapDraft = null; this._ensureAutomaticDraft(); }
 
 function captureBatteryLevel(input, row, pack, hass) {
   const kind = input.dataset.packField;
@@ -10270,17 +10363,18 @@ function captureAutomaticMapValues() {
   });
   // Read every trigger threshold before converting recovery levels back to margins.
   const id = this._configurationDrawer?.id ?? defaultRecovery?.dataset.packDefault;
-  if (id !== "battery" && id !== "flapping") return;
   const draft = this._automaticMapDraft[id];
+  if (!draft) return;
   if (defaultRecovery) captureBatteryLevel(defaultRecovery, draft, draft, this._hass);
-  const pack = indexedPack(draft, sourceId);
+  const pack = id === "battery" || id === "flapping" ? indexedPack(draft, sourceId) : null;
   for (const { input, row } of recoveryFields) captureBatteryLevel(input, row, pack, this._hass);
   const summary = this.shadowRoot.querySelector?.("[data-pack-summary]");
   if (!summary) return;
   const t = (key, vars) => this._t(key, vars);
-  const text = id === "battery" ? batterySummary(batteryLevels(draft, draft), t)
-    : instabilitySummary(draft, scopeFor(draft, sourceId), t, { sourceId });
+  const metadata = this._packs?.find((item) => item.id === id) ?? { id };
+  const text = automaticSummary(metadata, draft, t, sourceId);
   if (summary.textContent !== text) summary.textContent = text;
+  if (!pack) return;
   // Parent edits can also change the effective settings of collapsed exceptions.
   for (const expansion of this.shadowRoot.querySelectorAll("[data-pack-exception]")) {
     expansion._refreshSummary?.(pack);
@@ -10292,8 +10386,6 @@ function captureAutomaticConfigurationValues() {
   captureAutomaticMapValues.call(this);
   for (const pack of this._packs) {
     const draft = this._automaticMapDraft[pack.id];
-    const enabled = this.shadowRoot.querySelector(`#auto-${pack.id}-enabled`);
-    if (enabled) draft.enabled = enabled.checked;
     const scope = scopeFor(draft, this._configurationDrawer?.id === pack.id ? this._configurationDrawer.sourceId : "");
     for (const field of [{ id: "delay", type: "number" }, ...settingFields(pack)]) {
       if (!["number", "text"].includes(field.type)) continue;
@@ -10322,13 +10414,25 @@ async function saveAutomatic() {
   if (!await validateConfigurationYaml(this)) return false;
   const changes = collectAutomaticChanges.call(this);
   if (!changes) return false;
+  const drawer = this._configurationDrawer;
+  const pack = this._packs.find((item) => item.id === drawer?.id);
+  const original = pack && JSON.stringify(this._automaticMapDraft[pack.id]);
+  const yaml = drawer?.yaml;
   const config = await this._call({ type: "alert_manager/config/update", config: changes }, this._t("success.automatic_saved"));
-  if (!config) return false;
+  if (!config || this._readOnly) return false;
   this._config = config;
-  for (const pack of this._packs.filter((pack) => Object.hasOwn(changes.automatic, pack.id))) this._automaticMapDraft[pack.id] = automaticPackToDraft(pack, config.automatic[pack.id]);
-  this._configurationDrawer = null;
-  this._automaticDirty = this._packs.some((pack) => this._automaticMapDraft[pack.id].enabled !== config.automatic[pack.id].enabled);
-  this._render();
+  if (pack) {
+    // Keep the editor, focus and expanded exceptions intact. Edits made while
+    // the request was in flight must still count as unsaved.
+    drawer.original = original;
+    if (drawer.mode === "yaml") drawer.yamlOriginal = yaml;
+    refreshPackRow(this, pack);
+    this._refreshUiState();
+  } else {
+    this._resetAutomaticDraft();
+    this._render();
+  }
+  this._rememberPanelState();
   return true;
 }
 
@@ -10349,6 +10453,7 @@ function hydratePackChoice(panel, id, field, values, sparse) {
     panel._configureSelector(id, { select: { mode: "dropdown", multiple: true, options } }, current, (selected) => {
       captureAutomaticMapValues.call(panel);
       values[field.id] = [...new Set(panel._multipleSelectorValue(selected, values[field.id] ?? []))];
+      captureAutomaticMapValues.call(panel);
     });
     return;
   }
@@ -10381,13 +10486,6 @@ function hydrateAutomaticControls() {
   const drawer = this._configurationDrawer;
   for (const pack of this._packs) {
     const draft = this._automaticMapDraft[pack.id];
-    const control = this.shadowRoot.querySelector(`#auto-${pack.id}-enabled`);
-    if (control) control.onchange = () => {
-      captureAutomaticMapValues.call(this);
-      draft.enabled = control.checked;
-      this._markConfigurationDirty("automatic");
-      if (drawer?.kind === "automatic") refreshAutomaticConfigurationDrawer.call(this);
-    };
     if (drawer?.kind !== "automatic" || drawer.id !== pack.id || drawer.mode === "yaml") continue;
     const scope = scopeFor(draft, drawer.sourceId);
     this._configureSelector(`auto-${pack.id}-labels`, { label: { multiple: true } }, draft.label_ids, (value) => { draft.label_ids = this._multipleSelectorValue(value, draft.label_ids); });
@@ -10462,11 +10560,13 @@ function hydrateAutomaticControls() {
 async function handleAutomaticAction(action, button) {
   if (this._readOnly) return false;
   if (action === "save-automatic") {
+    if (this._configRecovery?.active) return true;
     const form = this.shadowRoot.querySelector("#automatic-form");
     if (form && this._reportFormValidity(form) && !this._busy) await this._saveAutomatic();
     return true;
   }
   if (action === "open-automatic-configuration") {
+    if (this._busy) return true;
     this._ensureAutomaticDraft(); captureAutomaticConfigurationValues.call(this);
     const id = button.dataset.packId;
     if (!this._packs.some((pack) => pack.id === id)) return true;
@@ -10486,11 +10586,10 @@ async function handleAutomaticAction(action, button) {
   }
   if (action === "close-configuration-drawer" && this._configurationDrawer?.kind === "automatic") {
     if (this._busy) return true;
-    const { id } = this._configurationDrawer;
+    const { id, original } = this._configurationDrawer;
     captureAutomaticConfigurationValues.call(this);
-    const restored = automaticDrawerOriginal(this, this._configurationDrawer);
-    if (!await confirmConfigurationDiscard(this, this._automaticMapDraft[id], JSON.stringify(restored))) return true;
-    this._automaticMapDraft[id] = restored;
+    if (!await confirmConfigurationDiscard(this, this._automaticMapDraft[id], original)) return true;
+    this._automaticMapDraft[id] = JSON.parse(original);
     this._configurationDrawer = null; this._render(); return true;
   }
   if (!["add-pack-map-row", "remove-pack-map-row"].includes(action)) return false;
@@ -10513,82 +10612,77 @@ async function handleAutomaticAction(action, button) {
 }
 
 // Source: frontend-src/views/settings.js
-const SETTINGS_SECTIONS = [
-  ["general", "settings.general", "mdi:tune"],
-  ["automatic", "tabs.automatic", "mdi:radar"],
-  ["coherence", "settings.coherence_settings", "mdi:check-decagram-outline"],
-  ["notifications", "notifications.title", "mdi:bell-outline"],
-  ["transfer", "settings.transfer_title", "mdi:file-swap-outline"],
-  ["diagnostics", "statistics.title", "mdi:speedometer"],
-];
+const SETTINGS_TITLES = {
+  general: "settings.preferences", coherence: "settings.coherence_settings",
+  notifications: "notifications.batch_delay", transfer: "settings.backups", diagnostics: "statistics.title",
+};
+
+function monitoringStatus(config, monitoring, recoveryActive) {
+  return {
+    monitoring: Boolean(monitoring), recoveryActive: Boolean(recoveryActive),
+    count: Object.values(config.automatic ?? {}).filter((pack) => pack.enabled).length,
+    rules: config.rules?.length ?? 0,
+  };
+}
+
+function settingsBanner({ count, rules, monitoring, recoveryActive }, t) {
+  const enabled = monitoring && !recoveryActive;
+  return `<div class="am-primary"><span class="am-symbol">${activityIcon(enabled ? "radar" : "pause-circle-outline")}</span>
+    <div><strong>${esc(t(recoveryActive ? "settings.recovery" : enabled ? "settings.monitoring_on" : "settings.monitoring_off"))}</strong>
+      <small>${esc(t(count === 1 ? "settings.pack_one" : "settings.packs", { count }))} · ${esc(t(rules === 1 ? "rules.count_one" : "rules.count_many", { count: rules }))}</small>
+    </div></div>${liveSignature(enabled)}`;
+}
+
+function maintenanceItems({ config, t }) {
+  const count = config.coherence_ignored_entity_references?.length ?? 0;
+  const schedule = t(`settings.coherence_schedules.${config.coherence_schedule ?? "none"}`);
+  const summary = count ? `${schedule} · ${t(count === 1 ? "settings.ignored_one" : "settings.ignored", { count })}` : schedule;
+  return [
+    ["coherence", "check-decagram-outline", summary],
+    ["transfer", "database-outline", t("settings.transfer_summary")],
+    ["diagnostics", "speedometer", t("settings.diagnostics_summary")],
+  ].map(([id, icon, description]) => `<div class="settings-item" role="button" tabindex="0" data-action="open-settings-configuration" data-configuration-id="${id}">
+    <span class="am-symbol">${activityIcon(icon)}</span>
+    <span class="am-identity"><strong>${esc(t(SETTINGS_TITLES[id]))}</strong><small>${esc(description)}</small></span>
+    ${activityIcon("chevron-right")}</div>`).join("");
+}
+
+const SETTINGS_GROUPS = { automatic: "settings.short_packs", notifications: "notifications.title", maintenance: "settings.maintenance" };
 
 function renderSettings(context) {
-    const {
-      config, settingsDraft, historyConfig, entityDelayDraft,
-      ignoredReferenceDraft, configurationDrawer, notificationProfileDraft,
-      notificationProfileValidationError, notificationEditorMode,
-      notificationUsage = {}, statistics = null, date = (value) => value,
-      busy, bottomSheetTag,
-      recoveryActive = false, configBackupsMarkup = "",
-      automaticMarkup = "",
-      configurationDirty = false,
-      renderNumberField, t,
-    } = context;
-    const ignoredReferences = settingsDraft.coherence_ignored_entity_references;
-    return `<div class="stack settings-page">
-      ${renderSettingsNavigation(t)}
-      <small id="settings-save-scope">${esc(t("settings.save_scope"))}</small>
-      <form id="settings-form" class="stack settings-form">
-      <ha-card id="settings-section-general" outlined class="panel settings-card settings-scroll-section"><h2>${esc(t("settings.general"))}</h2><div class="settings-grid">
-        ${renderNumberField("pending-display-delay", t("settings.pending_display_delay"), settingsDraft.pending_display_delay ?? config.pending_display_delay, t("units.seconds"), 0, MAX_DURATION_SECONDS, { help: t("settings.pending_display_delay_help") })}
-        <div class="history-settings">
-          <div class="history-settings-row">
-            <span class="field-label history-limit-label">${esc(t("settings.history_limit"))}</span>
-            <ha-input id="history-limit" type="number" min="0" max="1000" step="1" value="${esc(settingsDraft.history_limit ?? historyConfig.retention_limit)}" required aria-label="${esc(t("settings.history_limit"))}"><span slot="end">${esc(t("units.events"))}</span></ha-input>
+  const { config, settingsDraft, notificationUsage, labels, automaticMarkup = "", busy, t, section = "automatic" } = context;
+  const profiles = settingsDraft.notification_profiles ?? [];
+  const status = monitoringStatus(config, context.monitoring, context.recoveryActive);
+  const general = esc(t(SETTINGS_TITLES.general));
+  const batch = esc(t(SETTINGS_TITLES.notifications));
+  const count = (value) => `<span class="settings-count">${value}</span>`;
+  return `<div class="am-activity settings-page" data-section="${esc(section)}">
+    <ha-card outlined class="am-banner settings-banner">
+      <div data-settings-status="${esc(JSON.stringify(status))}">${settingsBanner(status, t)}</div>
+      <ha-button type="button" appearance="plain" data-action="open-settings-configuration" data-configuration-id="general" title="${general}" aria-label="${general}">${activityIcon("tune", "start")}<span>${general}</span></ha-button>
+    </ha-card>
+    <div class="settings-tabs" role="group" aria-label="${esc(t("tabs.settings"))}">
+      ${Object.entries(SETTINGS_GROUPS).map(([id, key]) => `<ha-button type="button" appearance="plain" data-action="settings-section" data-section-id="${id}" aria-pressed="${section === id}">${esc(t(key))}</ha-button>`).join("")}
+    </div>
+    <div class="settings-columns">
+      <section data-settings-section="automatic">
+        <div class="settings-heading"><h2>${esc(t("tabs.automatic"))}</h2>${count(Object.keys(config.automatic ?? {}).length)}</div>
+        ${automaticMarkup}
+      </section>
+      <div class="settings-secondary">
+        <section data-settings-section="notifications">
+          <div class="settings-heading"><h2>${esc(t("notifications.title"))}</h2>${count(profiles.length)}
+            <ha-icon-button data-action="open-settings-configuration" data-configuration-id="notifications" title="${batch}" aria-label="${batch}">${activityIcon("timer-outline")}</ha-icon-button>
           </div>
-          <small class="history-limit-help">${esc(t("settings.history_limit_help"))}</small>
-        </div>
-        <div class="field settings-wide"><ha-selector id="excluded-labels" label="${esc(t("settings.exclusions"))}" helper="${esc(t("settings.labels_help"))}"></ha-selector></div>
-      </div></ha-card>
-      ${automaticMarkup}
-      <ha-card id="settings-section-coherence" outlined class="panel settings-card settings-scroll-section"><h2>${esc(t("settings.coherence_settings"))}</h2><div class="settings-grid">
-        <div class="field"><ha-select id="coherence-schedule" label="${esc(t("settings.coherence_schedule"))}"></ha-select><small>${esc(t("settings.coherence_schedule_help"))}</small></div>
-        <div class="coherence-options">
-          <div class="switch-field-row"><div class="field"><span class="field-label">${esc(t("settings.coherence_scan_esphome"))}</span><small>${esc(t("settings.coherence_scan_esphome_help"))}</small></div><ha-switch id="coherence-scan-esphome" aria-label="${esc(t("settings.coherence_scan_esphome"))}" ${settingsDraft.coherence_scan_esphome ? "checked" : ""}></ha-switch></div>
-          <div class="switch-field-row"><div class="field"><span class="field-label">${esc(t("settings.coherence_report_disabled_entities"))}</span><small id="coherence-report-disabled-entities-help">${esc(t("settings.coherence_report_disabled_entities_help"))}</small></div><ha-switch id="coherence-report-disabled-entities" aria-label="${esc(t("settings.coherence_report_disabled_entities"))}" aria-describedby="coherence-report-disabled-entities-help" ${settingsDraft.coherence_report_disabled_entities ? "checked" : ""}></ha-switch></div>
-          <div class="switch-field-row"><div class="field"><span class="field-label">${esc(t("coherence.alert_enabled"))}</span><small id="coherence-alert-help">${esc(t("coherence.alert_help"))}</small></div><ha-switch id="coherence-alert-enabled" aria-label="${esc(t("coherence.alert_enabled"))}" aria-describedby="coherence-alert-help" ${settingsDraft.coherence_alert_enabled ? "checked" : ""}></ha-switch></div>
-        </div>
-        <div class="field settings-wide ignored-references-field"><span class="field-label">${esc(t("settings.coherence_ignored_entity_references"))}</span>
-          <div data-ignored-reference-list>${ignoredReferenceChips(ignoredReferences)}</div>
-          <div class="ignored-reference-add"><ha-input id="ignored-reference-input" type="text" aria-describedby="ignored-reference-error ignored-reference-help" value="${esc(ignoredReferenceDraft)}" placeholder="${esc(t("settings.coherence_ignored_entity_reference_placeholder"))}" aria-label="${esc(t("settings.coherence_ignored_entity_references"))}"></ha-input><ha-button type="button" appearance="plain" data-action="add-ignored-reference"><ha-svg-icon slot="start" path="${MDI_PLUS}"></ha-svg-icon>${esc(t("buttons.add"))}</ha-button></div>
-          <small id="ignored-reference-error" role="alert"></small>
-          <small id="ignored-reference-help">${esc(t("settings.coherence_ignored_entity_references_help"))}</small>
-        </div>
-      </div></ha-card>
-
-      ${renderNotificationProfiles({
-        profiles: settingsDraft.notification_profiles ?? [],
-        batchDelayField: renderNumberField("notification-batch-delay", t("notifications.batch_delay"), settingsDraft.notification_batch_delay ?? config.notification_batch_delay ?? 30, t("units.seconds"), 10, 300, { help: t("notifications.batch_delay_help") }),
-        usage: notificationUsage,
-        busy,
-        t,
-      })}
-
-      <ha-card id="settings-section-transfer" outlined class="panel configuration-transfer settings-scroll-section"><div><h2>${esc(t("settings.transfer_title"))}</h2><small>${esc(t("settings.transfer_help"))}</small></div>
-        <div class="actions transfer-actions"><ha-button type="button" appearance="plain" data-action="export-config" ${busy || recoveryActive ? "disabled" : ""}><ha-svg-icon slot="start" path="${MDI_DOWNLOAD}"></ha-svg-icon>${esc(t("settings.export"))}</ha-button><ha-button type="button" appearance="accent" variant="brand" data-action="choose-config-import" ${busy ? "disabled" : ""}><ha-svg-icon slot="start" path="${MDI_UPLOAD}"></ha-svg-icon>${esc(t("settings.import"))}</ha-button></div>
-        <input id="config-import-file" data-import-file type="file" accept=".yaml,.yml,text/yaml,application/x-yaml" hidden>
-        ${configBackupsMarkup}
-      </ha-card>
-      <ha-card id="settings-section-diagnostics" outlined class="panel settings-card settings-scroll-section">${renderRuntimeStatistics({ statistics, date, t })}</ha-card>
-      </form>
-      ${renderSettingsConfigurationDrawer({
-        settingsDraft, entityDelayDraft, configurationDrawer,
-        notificationProfileDraft, notificationProfileValidationError, notificationEditorMode,
-        labels: context.labels, notificationExpandedExceptions: context.notificationExpandedExceptions,
-        busy, bottomSheetTag, t,
-      })}
-      <div class="settings-fab-positioner"><ha-button type="button" slot="fab" size="l" class="${configurationDirty ? "dirty" : ""}" aria-describedby="settings-save-scope" appearance="accent" variant="brand" data-action="save-configuration" ${busy || recoveryActive ? "disabled" : ""}>${esc(t("settings.save"))}</ha-button></div>
-    </div>`;
+          ${renderNotificationProfiles({ profiles, usage: notificationUsage, labels, busy, t })}
+        </section>
+        <section data-settings-section="maintenance">
+          <div class="settings-heading"><h2>${esc(t("settings.maintenance"))}</h2></div>
+          <ha-card outlined class="settings-list maintenance-list">${maintenanceItems(context)}</ha-card>
+        </section>
+      </div>
+    </div>
+  </div>${renderSettingsConfigurationDrawer(context)}`;
 }
 
 function formatStatisticsTime(milliseconds) {
@@ -10630,10 +10724,6 @@ function renderRuntimeStatistics({ statistics, date, t }) {
       ${statistics.disk_usage.bytes != null ? `<small>${esc(t("statistics.disk_measured_at", { date: date(statistics.disk_usage.measured_at) }))}</small>` : ""}` : ""}`;
 }
 
-function renderSettingsNavigation(t) {
-  return `<ha-card outlined class="panel settings-navigation"><h2>${esc(t("settings.quick_access"))}</h2><div class="settings-navigation-actions">${SETTINGS_SECTIONS.map(([id, key, icon]) => `<ha-button type="button" appearance="outlined" data-action="scroll-settings-section" data-section-id="${id}"><ha-icon slot="start" icon="${icon}"></ha-icon>${esc(t(key))}</ha-button>`).join("")}</div></ha-card>`;
-}
-
 function renderSettingsConfigurationEntry(id, label, count, t) {
   return `<div class="configuration-entry settings-configuration-entry"><ha-button type="button" id="settings-${id}-configuration" appearance="plain" data-action="open-settings-configuration" data-configuration-id="${esc(id)}" data-configuration-label="${esc(label)}" aria-label="${esc(t("settings.configure_aria", { name: label }))}"><span data-action-label>${esc(t("buttons.configuration_named", { name: label, count }))}</span></ha-button></div>`;
 }
@@ -10660,9 +10750,52 @@ function renderSettingsConfigurationDrawer(context) {
   }
   if (configurationDrawer?.kind !== "settings") return "";
   const id = configurationDrawer.id;
-  let title;
+  const { config, monitoring, recoveryActive, historyConfig, ignoredReferenceDraft, renderNumberField } = context;
+  const section = Object.hasOwn(SETTINGS_TITLES, id);
+  const editable = !["transfer", "diagnostics"].includes(id);
+  let title = section ? t(SETTINGS_TITLES[id]) : "";
   let content;
-  if (id === "entity_delays") {
+  if (id === "general") {
+    content = `<div id="settings-section-general" class="settings-grid">
+        <div class="switch-field-row"><div class="field"><span class="field-label">${esc(t("settings.monitoring"))}</span><small>${esc(t("settings.monitoring_help"))}</small></div>
+          <ha-switch data-monitor-switch="" aria-label="${esc(t("settings.monitoring"))}" ${monitoring ? "checked" : ""} ${busy || recoveryActive ? "disabled" : ""}></ha-switch></div>
+        ${renderNumberField("pending-display-delay", t("settings.pending_display_delay"), settingsDraft.pending_display_delay ?? config.pending_display_delay, t("units.seconds"), 0, MAX_DURATION_SECONDS, { help: t("settings.pending_display_delay_help") })}
+        <div class="history-settings">
+          <div class="history-settings-row">
+            <span class="field-label history-limit-label">${esc(t("settings.history_limit"))}</span>
+            <ha-input id="history-limit" type="number" min="0" max="1000" step="1" value="${esc(settingsDraft.history_limit ?? historyConfig.retention_limit)}" required aria-label="${esc(t("settings.history_limit"))}"><span slot="end">${esc(t("units.events"))}</span></ha-input>
+          </div>
+          <small class="history-limit-help">${esc(t("settings.history_limit_help"))}</small>
+        </div>
+        <div class="field settings-wide"><ha-selector id="excluded-labels" label="${esc(t("settings.exclusions"))}" helper="${esc(t("settings.labels_help"))}"></ha-selector></div>
+      </div>`;
+  } else if (id === "coherence") {
+    const ignoredReferences = settingsDraft.coherence_ignored_entity_references;
+    content = `<div id="settings-section-coherence" class="settings-grid">
+        <div class="field"><ha-select id="coherence-schedule" label="${esc(t("settings.coherence_schedule"))}"></ha-select><small>${esc(t("settings.coherence_schedule_help"))}</small></div>
+        <div class="coherence-options">
+          <div class="switch-field-row"><div class="field"><span class="field-label">${esc(t("settings.coherence_scan_esphome"))}</span><small>${esc(t("settings.coherence_scan_esphome_help"))}</small></div><ha-switch id="coherence-scan-esphome" aria-label="${esc(t("settings.coherence_scan_esphome"))}" ${settingsDraft.coherence_scan_esphome ? "checked" : ""}></ha-switch></div>
+          <div class="switch-field-row"><div class="field"><span class="field-label">${esc(t("settings.coherence_report_disabled_entities"))}</span><small id="coherence-report-disabled-entities-help">${esc(t("settings.coherence_report_disabled_entities_help"))}</small></div><ha-switch id="coherence-report-disabled-entities" aria-label="${esc(t("settings.coherence_report_disabled_entities"))}" aria-describedby="coherence-report-disabled-entities-help" ${settingsDraft.coherence_report_disabled_entities ? "checked" : ""}></ha-switch></div>
+          <div class="switch-field-row"><div class="field"><span class="field-label">${esc(t("coherence.alert_enabled"))}</span><small id="coherence-alert-help">${esc(t("coherence.alert_help"))}</small></div><ha-switch id="coherence-alert-enabled" aria-label="${esc(t("coherence.alert_enabled"))}" aria-describedby="coherence-alert-help" ${settingsDraft.coherence_alert_enabled ? "checked" : ""}></ha-switch></div>
+        </div>
+        <div class="field settings-wide ignored-references-field"><span class="field-label">${esc(t("settings.coherence_ignored_entity_references"))}</span>
+          <div data-ignored-reference-list>${ignoredReferenceChips(ignoredReferences)}</div>
+          <div class="ignored-reference-add"><ha-input id="ignored-reference-input" type="text" aria-describedby="ignored-reference-error ignored-reference-help" value="${esc(ignoredReferenceDraft)}" placeholder="${esc(t("settings.coherence_ignored_entity_reference_placeholder"))}" aria-label="${esc(t("settings.coherence_ignored_entity_references"))}"></ha-input><ha-button type="button" appearance="plain" data-action="add-ignored-reference"><ha-svg-icon slot="start" path="${MDI_PLUS}"></ha-svg-icon>${esc(t("buttons.add"))}</ha-button></div>
+          <small id="ignored-reference-error" role="alert"></small>
+          <small id="ignored-reference-help">${esc(t("settings.coherence_ignored_entity_references_help"))}</small>
+        </div>
+      </div>`;
+  } else if (id === "notifications") {
+    content = renderNumberField("notification-batch-delay", t("notifications.batch_delay"), settingsDraft.notification_batch_delay ?? config.notification_batch_delay ?? 30, t("units.seconds"), 10, 300, { help: t("notifications.batch_delay_help") });
+  } else if (id === "transfer") {
+    content = `<div id="settings-section-transfer" class="stack configuration-transfer"><div><h2>${esc(t("settings.transfer_title"))}</h2><small>${esc(t("settings.transfer_help"))}</small></div>
+        <div class="actions transfer-actions"><ha-button type="button" appearance="plain" data-action="export-config" ${busy || recoveryActive ? "disabled" : ""}><ha-svg-icon slot="start" path="${MDI_DOWNLOAD}"></ha-svg-icon>${esc(t("settings.export"))}</ha-button><ha-button type="button" appearance="accent" variant="brand" data-action="choose-config-import" ${busy ? "disabled" : ""}><ha-svg-icon slot="start" path="${MDI_UPLOAD}"></ha-svg-icon>${esc(t("settings.import"))}</ha-button></div>
+        <input id="config-import-file" data-import-file type="file" accept=".yaml,.yml,text/yaml,application/x-yaml" hidden>
+        ${context.configBackupsMarkup ?? renderConfigBackups({ backups: context.backups ?? [], busy, recoveryActive, date: context.date, t })}
+      </div>`;
+  } else if (id === "diagnostics") {
+    content = `<div id="settings-section-diagnostics">${renderRuntimeStatistics(context)}</div>`;
+  } else if (id === "entity_delays") {
     title = t("settings.entity_delay");
     content = `<div class="configuration-section-heading">
         <small>${esc(t("settings.delay_help"))}</small>
@@ -10686,46 +10819,113 @@ function renderSettingsConfigurationDrawer(context) {
     resizeLabel: t("rules.aria_resize"),
     title,
     ariaLabel: t("settings.close_configuration_aria", { name: title }),
-    headerAction: renderConfigurationYamlMenu(configurationDrawer, t),
+    headerAction: section ? "" : renderConfigurationYamlMenu(configurationDrawer, t),
     content: renderConfigurationYamlContent(configurationDrawer, content, t),
-    saveAction: "save-settings",
+    saveAction: editable ? "save-settings" : "",
+    saveInHeader: section,
     saveLabel: t("buttons.save"),
     busy,
     bottomSheetTag,
   });
 }
 
+// Only the open section owns these fields. A switch must never submit a draft.
+function settingsContext(panel) {
+  return {
+    config: panel._config, settingsDraft: panel._settingsDraft, historyConfig: panel._historyConfig,
+    monitoring: panel._monitoringEnabled, recoveryActive: Boolean(panel._configRecovery?.active),
+    entityDelayDraft: panel._entityDelayDraft, ignoredReferenceDraft: panel._ignoredReferenceDraft,
+    configurationDrawer: panel._configurationDrawer, section: panel._settingsSection,
+    notificationProfileDraft: panel._notificationProfileDraft, labels: panel._labels,
+    notificationExpandedExceptions: panel._notificationExpandedExceptions,
+    notificationProfileValidationError: panel._notificationProfileValidationError,
+    notificationEditorMode: panel._notificationEditorMode,
+    notificationUsage: panel._notificationStats.last_24h, statistics: panel._notificationStats.diagnostics,
+    busy: panel._busy, bottomSheetTag: panel._nativeBottomSheetTag(),
+    backups: panel._configRecovery?.backups ?? [], date: (value) => panel._date(value),
+    renderNumberField: (...args) => panel._numberField(...args),
+    t: (key, vars) => panel._t(key, vars),
+  };
+}
+
 function renderSettingsPanel() {
-    this._ensureSettingsDraft();
-    return renderSettings({
-      config: this._config,
-      settingsDraft: this._settingsDraft,
-      historyConfig: this._historyConfig,
-      entityDelayDraft: this._entityDelayDraft,
-      ignoredReferenceDraft: this._ignoredReferenceDraft,
-      configurationDrawer: this._configurationDrawer,
-      notificationProfileDraft: this._notificationProfileDraft,
-      labels: this._labels,
-      notificationExpandedExceptions: this._notificationExpandedExceptions,
-      notificationProfileValidationError: this._notificationProfileValidationError,
-      notificationEditorMode: this._notificationEditorMode,
-      notificationUsage: this._notificationStats.last_24h,
-      statistics: this._notificationStats.diagnostics,
-      date: (value) => this._date(value),
-      busy: this._busy,
-      bottomSheetTag: this._nativeBottomSheetTag(),
-      recoveryActive: this._configRecovery?.active === true,
-      configurationDirty: this._automaticDirty || this._settingsDirty,
-      automaticMarkup: this._renderAutomatic(),
-      configBackupsMarkup: this._renderConfigBackups({
-        backups: this._configRecovery?.backups ?? [],
-        busy: this._busy,
-        date: (value) => this._date(value),
-        t: (key, replacements) => this._t(key, replacements),
-      }),
-      renderNumberField: (...args) => this._numberField(...args),
-      t: (key, replacements) => this._t(key, replacements),
-    });
+  this._ensureSettingsDraft();
+  return renderSettings({ ...settingsContext(this), automaticMarkup: this._renderAutomatic() });
+}
+
+function syncSettingsControls() {
+  if (this._activeTab !== "settings" || !this._config || this._readOnly) return;
+  const status = this.shadowRoot.querySelector("[data-settings-status]");
+  if (status) {
+    const current = monitoringStatus(this._config, this._monitoringEnabled, this._configRecovery?.active);
+    const key = JSON.stringify(current);
+    if (status.dataset.settingsStatus !== key) {
+      status.dataset.settingsStatus = key;
+      status.innerHTML = settingsBanner(current, (key, vars) => this._t(key, vars));
+    }
+  }
+  for (const control of this.shadowRoot.querySelectorAll("[data-monitor-switch]")) {
+    const id = control.dataset.monitorSwitch;
+    control.disabled = Boolean(this._busy || this._configRecovery?.active);
+    if (!this._busy) control.checked = id ? this._config.automatic[id].enabled : this._monitoringEnabled;
+  }
+}
+
+// Reuse the HA switch for global monitoring and a minimal config patch per pack.
+async function changeMonitoring(panel, id, enabled, offerUndo = true) {
+  if (!panel._config || panel._readOnly || panel._busy || panel._configRecovery?.active) return false;
+  const pack = id ? panel._packs.find((item) => item.id === id) : null;
+  const previous = id ? panel._config.automatic[id]?.enabled : panel._monitoringEnabled;
+  if ((id && !pack) || previous === enabled || typeof previous !== "boolean") return false;
+  panel._busy = true;
+  const notice = id ? "_pageNotice" : "_notice";
+  panel[notice] = null;
+  panel._refreshUiState();
+  try {
+    if (pack) {
+      const config = await panel._api.call({
+        type: "alert_manager/config/update", config: { automatic: { [id]: { enabled } } },
+      });
+      if (panel._readOnly) return false;
+      panel._config = config;
+      const drawer = panel._configurationDrawer ?? panel._suspendedConfigurationDrawer;
+      for (const item of panel._packs) {
+        const draft = panel._automaticMapDraft[item.id];
+        const state = config.automatic[item.id]?.enabled;
+        if (!draft || state === undefined || draft.enabled === state) continue;
+        draft.enabled = state;
+        if (drawer?.kind === "automatic" && drawer.id === item.id && drawer.original) {
+          drawer.original = JSON.stringify({ ...JSON.parse(drawer.original), enabled: state });
+        }
+        refreshPackRow(panel, item);
+      }
+    } else {
+      await panel._api.setMonitoring(panel._alerts, enabled);
+      if (panel._readOnly) return false;
+      panel._monitoringEnabled = enabled;
+      panel._config.monitoring_enabled = enabled;
+    }
+  } catch (error) {
+    panel[notice] = { kind: "error", text: panel._errorText(error) };
+    return false;
+  } finally {
+    panel._busy = false;
+    panel._refreshUiState();
+  }
+  panel._rememberPanelState?.();
+  const name = pack ? panel._t(`packs.${pack.translation_key || id}.name`) : panel._t("settings.monitoring");
+  const message = panel._t(enabled ? "settings.enabled_notice" : "settings.disabled_notice", { name });
+  const detail = { message, duration: 8000 };
+  const saved = panel._config;
+  if (offerUndo) detail.action = {
+    text: panel._t("settings.undo"),
+    action: () => {
+      if (!panel.isConnected || saved !== panel._config || (!id && panel._monitoringEnabled !== enabled)) return;
+      return changeMonitoring(panel, id, previous, false);
+    },
+  };
+  panel.dispatchEvent(new CustomEvent("hass-notification", { bubbles: true, composed: true, detail }));
+  return true;
 }
 
 function refreshNotificationProfileUsage() {
@@ -10740,55 +10940,6 @@ function refreshNotificationProfileUsage() {
     this._notificationStats.last_24h,
     (key, replacements) => this._t(key, replacements),
   );
-}
-
-function updateConfigurationSaveButton() {
-    const button = this.shadowRoot?.querySelector?.('[data-action="save-configuration"]');
-    if (!button) return;
-    button.classList.toggle("dirty", Boolean(this._automaticDirty || this._settingsDirty));
-    button.disabled = Boolean(this._busy || this._configRecovery?.active);
-}
-
-function markConfigurationDirty(kind) {
-    if (kind === "automatic") this._automaticDirty = true;
-    if (kind === "settings") this._settingsDirty = true;
-    this._updateConfigurationSaveButton();
-    keepSettingVisible(this, this.shadowRoot?.activeElement);
-}
-
-function markConfigurationControlDirty(control) {
-    // Drawer drafts have their own Save/discard lifecycle. Only page controls
-    // should reveal the general configuration Save button.
-    if (!control?.closest || control.closest(".configuration-drawer")) return;
-    if (control.closest("#automatic-form")) {
-      this._markConfigurationDirty("automatic");
-    } else if (control.closest("#settings-form")) {
-      this._markConfigurationDirty("settings");
-    }
-}
-
-async function saveConfiguration() {
-    if (this._busy || (!this._automaticDirty && !this._settingsDirty)) return false;
-    const settingsForm = this.shadowRoot.querySelector("#settings-form");
-    if (!settingsForm || !this._reportFormValidity(settingsForm, { includeDrawer: false })) return false;
-    // The page owns only pack activation. Defaults and exceptions belong to the
-    // drawer Save action, including when its YAML or target rows are incomplete.
-    const automatic = {};
-    if (this._automaticDirty) {
-      for (const { id } of this._packs) {
-        const enabled = this.shadowRoot.querySelector(`#auto-${id}-enabled`)?.checked;
-        if (typeof enabled === "boolean" && enabled !== this._config.automatic[id].enabled) {
-          automatic[id] = { enabled };
-        }
-      }
-    }
-    const changed = Object.keys(automatic).length > 0;
-    if (!changed && !this._settingsDirty) {
-      this._automaticDirty = false;
-      this._updateConfigurationSaveButton();
-      return true;
-    }
-    return this._saveSettings(changed ? { automatic } : {}, { preserveDrawer: true });
 }
 
 function ignoredReferenceChips(ignoredReferences) {
@@ -10845,7 +10996,6 @@ function commitIgnoredReferenceInput(noticeKey = "_notice") {
     this._ensureSettingsDraft();
     if (!this._settingsDraft.coherence_ignored_entity_references.includes(reference)) {
       this._settingsDraft.coherence_ignored_entity_references.push(reference);
-      this._markConfigurationDirty("settings");
       updateIgnoredReferenceChips(this);
     }
     this._ignoredReferenceDraft = "";
@@ -10860,7 +11010,6 @@ function removeIgnoredReference(reference) {
         (item) => item !== reference,
       );
     this._notice = null;
-    this._markConfigurationDirty("settings");
     updateIgnoredReferenceChips(this);
     this.shadowRoot.querySelector("#ignored-reference-input")?.focus?.();
     this._refreshUiState();
@@ -10915,89 +11064,56 @@ async function handleImportSelection(event) {
     if (result?.config) await this._applyCompleteConfiguration(result);
 }
 
-async function saveSettings(additionalChanges = {}, { preserveDrawer = false } = {}) {
-    if (!preserveDrawer && !await validateConfigurationYaml(this)) return false;
-    const noticeKey = preserveDrawer ? "_pageNotice" : "_notice";
-    this._ensureSettingsDraft();
-    const saveGeneral = !preserveDrawer || this._settingsDirty;
-    if (saveGeneral && !this._commitIgnoredReferenceInput(noticeKey)) {
-      this._refreshUiState();
-      return false;
-    }
-    if (!preserveDrawer) this._captureEntityDelayValues();
-    const historyLimit = Number(saveGeneral ? this.shadowRoot.querySelector("#history-limit").value : this._historyConfig.retention_limit);
-    if (!Number.isInteger(historyLimit) || historyLimit < 0 || historyLimit > 1000) {
-      this[noticeKey] = { kind: "error", text: this._t("settings.history_limit_validation") };
-      this._refreshUiState();
-      return false;
-    }
-    const changes = saveGeneral ? {
-      ...additionalChanges,
-      pending_display_delay: Number(durationFieldValue(this.shadowRoot.querySelector("#pending-display-delay"))),
-      notification_batch_delay: Number(this._settingsDraft.notification_batch_delay ?? 30),
-      coherence_schedule: this.shadowRoot.querySelector("#coherence-schedule").value,
-      coherence_alert_enabled: Boolean(this._settingsDraft.coherence_alert_enabled),
-      coherence_report_disabled_entities: Boolean(this._settingsDraft.coherence_report_disabled_entities),
-      coherence_scan_esphome: Boolean(
-        this.shadowRoot.querySelector("#coherence-scan-esphome").checked,
-      ),
-      coherence_ignored_entity_references: [
-        ...this._settingsDraft.coherence_ignored_entity_references,
-      ],
-      excluded_labels: [...this._settingsDraft.excluded_labels],
-    } : additionalChanges;
-    const historyChanged = historyLimit !== Number(this._historyConfig.retention_limit);
-    this._busy = true;
-    this[noticeKey] = null;
+async function saveSettings() {
+  const drawer = this._configurationDrawer;
+  if (this._busy || this._readOnly || this._configRecovery?.active || drawer?.kind !== "settings") return false;
+  if (!await validateConfigurationYaml(this)) return false;
+  if (drawer.id === "coherence" && !this._commitIgnoredReferenceInput()) {
     this._refreshUiState();
-    let saved = false;
-    try {
-      const config = await this._api.call({
-        type: "alert_manager/config/update",
-        config: changes,
-      });
-      this._config = config;
-      if (preserveDrawer) {
-        for (const [id, pack] of Object.entries(config.automatic ?? {})) {
-          const control = this.shadowRoot.querySelector(`#auto-${id}-enabled`);
-          if (control) control.checked = pack.enabled;
-          if (this._automaticMapDraft?.[id]) this._automaticMapDraft[id].enabled = pack.enabled;
-        }
-        this._automaticDirty = false;
-        if (this._configurationDrawer?.kind === "automatic" && this._configurationDrawer.original) {
-          const original = JSON.parse(this._configurationDrawer.original);
-          original.enabled = config.automatic[this._configurationDrawer.id].enabled;
-          this._configurationDrawer.original = JSON.stringify(original);
-        }
-      } else if (additionalChanges.automatic) this._resetAutomaticDraft();
-      if (historyChanged) {
-        this._historyConfig = await this._api.call({
-          type: "alert_manager/history/config/update",
-          retention_limit: historyLimit,
-        });
-        this._config = { ...this._config, history_limit: historyLimit };
-        if (this._historyLoaded) await this._refreshHistory();
-      }
-      if (preserveDrawer) {
-        this._settingsDirty = false;
-      } else {
-        this._resetSettingsDraft({ preserveNotification: true });
-        this._configurationDrawer = null;
-        replaceConfigurationDrawer(this.shadowRoot, "");
-      }
-      this[noticeKey] = { kind: "success", text: this._t("success.settings_saved") };
-      saved = true;
-    } catch (error) {
-      this[noticeKey] = { kind: "error", text: this._errorText(error) };
-    } finally {
-      this._busy = false;
-      this._refreshUiState();
+    return false;
+  }
+  const fields = settingsDrawerValue(this, drawer.id);
+  if (!Object.hasOwn(SETTINGS_TITLES, drawer.id) || !fields) return false;
+  const { history_limit: limit, pendingReference, ...values } = fields;
+  if (drawer.id === "general" && (!Number.isInteger(limit) || limit < 0 || limit > 1000)) {
+    this._notice = { kind: "error", text: this._t("settings.history_limit_validation") };
+    this._refreshUiState();
+    return false;
+  }
+  const original = JSON.parse(drawer.original);
+  const changes = Object.fromEntries(Object.entries(values)
+    .filter(([key, value]) => JSON.stringify(value) !== JSON.stringify(original[key])));
+  this._busy = true;
+  this._notice = null;
+  this._refreshUiState();
+  try {
+    if (Object.keys(changes).length) {
+      this._config = await this._api.call({ type: "alert_manager/config/update", config: changes });
+      drawer.original = JSON.stringify({ ...original, ...changes });
     }
-    return saved;
+    if (drawer.id === "general" && limit !== this._historyConfig.retention_limit) {
+      this._historyConfig = await this._api.call({
+        type: "alert_manager/history/config/update", retention_limit: limit,
+      });
+      this._config = { ...this._config, history_limit: limit };
+      if (this._historyLoaded) await this._refreshHistory();
+    }
+    drawer.original = JSON.stringify(fields);
+    drawer.notice = { kind: "success", text: this._t("success.settings_saved") };
+    this._rememberPanelState();
+    const list = this.shadowRoot.querySelector(".maintenance-list");
+    if (list && drawer.id === "coherence") list.innerHTML = maintenanceItems(settingsContext(this));
+    return true;
+  } catch (error) {
+    drawer.notice = { kind: "error", text: this._errorText(error) };
+    return false;
+  } finally {
+    this._busy = false;
+    this._refreshUiState();
+  }
 }
 
 function resetSettingsDraft({ preserveNotification = false } = {}) {
-    this._settingsDirty = false;
     this._settingsDraft = null;
     this._entityDelayDraft = null;
     this._ignoredReferenceDraft = "";
@@ -11048,8 +11164,7 @@ function handleSettingsInput(event) {
       this._ensureSettingsDraft();
       this._settingsDraft.coherence_report_disabled_entities = Boolean(event.target.checked);
     }
-    if (event.target?.closest?.("#automatic-form")
-      || (event.target?.closest?.(".configuration-drawer") && this._configurationDrawer?.kind === "automatic")) {
+    if (event.target?.closest?.(".configuration-drawer") && this._configurationDrawer?.kind === "automatic") {
       this._captureAutomaticConfigurationValues();
     }
     if (event.target?.dataset?.delayIndex !== undefined) this._captureEntityDelayValues();
@@ -11094,20 +11209,11 @@ function setEntityDelayEntity(index, value) {
     this._entityDelayDraft[index].entity_id = entityId;
 }
 
-function keepSettingVisible(panel, field) {
-  if (!field?.getBoundingClientRect || (!panel._settingsDirty && !panel._automaticDirty)) return;
-  const clearance = panel._narrow ? 156 : 88;
-  if (field.getBoundingClientRect().bottom > window.innerHeight - clearance) {
-    field.scrollIntoView({ block: "center" });
-  }
-}
-
 function hydrateSettingsControls() {
-  const form = this.shadowRoot.querySelector("#settings-form");
-  if (form && !this._configuredControls.has(form)) {
-    form.addEventListener("focusin", (event) => keepSettingVisible(this, event.target));
-    this._configuredControls.add(form);
+  for (const control of this.shadowRoot.querySelectorAll("[data-monitor-switch]")) {
+    control.onchange = () => changeMonitoring(this, control.dataset.monitorSwitch, control.checked);
   }
+  syncSettingsControls.call(this);
   hydrateConfigurationYaml(this);
   this._ensureSettingsDraft();
   this._configureSelect(
@@ -11169,25 +11275,12 @@ function hydrateSettingsControls() {
 }
 
 function refreshSettingsConfigurationDrawer(revealSelector) {
-  const form = this.shadowRoot?.querySelector?.("#settings-form");
-  if (!form) {
+  if (!this.shadowRoot?.querySelector?.(".settings-page")) {
     this._render();
     revealAddedRow(this.shadowRoot?.querySelector?.(".configuration-drawer"), revealSelector);
     return;
   }
-  replaceConfigurationDrawer(this.shadowRoot, renderSettingsConfigurationDrawer({
-    settingsDraft: this._settingsDraft,
-    entityDelayDraft: this._entityDelayDraft,
-    configurationDrawer: this._configurationDrawer,
-    notificationProfileDraft: this._notificationProfileDraft,
-    labels: this._labels,
-    notificationExpandedExceptions: this._notificationExpandedExceptions,
-    notificationProfileValidationError: this._notificationProfileValidationError,
-    notificationEditorMode: this._notificationEditorMode,
-    busy: this._busy,
-    bottomSheetTag: this._nativeBottomSheetTag(),
-    t: (key, replacements) => this._t(key, replacements),
-  }), revealSelector);
+  replaceConfigurationDrawer(this.shadowRoot, renderSettingsConfigurationDrawer(settingsContext(this)), revealSelector);
   this._hydrateSelectors();
   if (this._configurationDrawer?.kind === "settings") {
     updateSettingsConfigurationCount.call(this, this._configurationDrawer.id);
@@ -11209,49 +11302,42 @@ function updateSettingsConfigurationCount(id) {
 }
 
 async function handleSettingsAction(action, button) {
-  if (action === "scroll-settings-section") {
-    const sectionId = button.dataset.sectionId;
-    if (SETTINGS_SECTIONS.some(([id]) => id === sectionId)) {
-      this.shadowRoot.querySelector(`#settings-section-${sectionId}`)
-        ?.scrollIntoView?.({ behavior: "smooth", block: "start" });
-    }
+  if (action === "settings-section") {
+    const section = button.dataset.sectionId;
+    if (!Object.hasOwn(SETTINGS_GROUPS, section)) return true;
+    this._settingsSection = section;
+    const page = this.shadowRoot.querySelector(".settings-page");
+    page.dataset.section = section;
+    page.querySelectorAll("[data-section-id]").forEach((tab) => {
+      tab.setAttribute("aria-pressed", String(tab.dataset.sectionId === section));
+    });
     return true;
   }
   if (action === "save-settings") {
-    const form = this.shadowRoot.querySelector("#settings-form");
-    if (form && this._reportFormValidity(form) && !this._busy) await this._saveSettings();
-    return true;
-  }
-  if (action === "save-configuration") {
-    await this._saveConfiguration();
+    const drawer = this.shadowRoot.querySelector(".configuration-drawer");
+    if (drawer && !this._busy && this._reportFormValidity(drawer)) await this._saveSettings();
     return true;
   }
   if (action === "open-settings-configuration") {
+    if (this._busy || this._readOnly) return true;
     this._ensureSettingsDraft();
     this._captureEntityDelayValues();
-    this._configurationDrawer = {
-      kind: "settings",
-      id: button.dataset.configurationId,
-      original: JSON.stringify(button.dataset.configurationId === "entity_delays"
-        ? this._entityDelayDraft : this._settingsDraft[button.dataset.configurationId]),
-
-    };
+    const id = button.dataset.configurationId;
+    this._configurationDrawer = { kind: "settings", id, original: JSON.stringify(settingsDrawerValue(this, id)) };
     refreshSettingsConfigurationDrawer.call(this);
     return true;
   }
-  if (
-    action === "close-configuration-drawer"
-    && this._configurationDrawer?.kind === "settings"
-  ) {
+  if (action === "close-configuration-drawer" && this._configurationDrawer?.kind === "settings") {
     if (this._busy) return true;
     const { id, original } = this._configurationDrawer;
     this._captureEntityDelayValues();
-    const value = id === "entity_delays" ? this._entityDelayDraft : this._settingsDraft[id];
-    if (!await confirmConfigurationDiscard(this, value, original)) return true;
-    if (original !== undefined) {
+    if (!await confirmConfigurationDiscard(this, settingsDrawerValue(this, id), original)) return true;
+    if (Object.hasOwn(SETTINGS_TITLES, id)) {
+      this._resetSettingsDraft();
+      this._ensureSettingsDraft();
+    } else if (original !== undefined) {
       if (id === "entity_delays") this._entityDelayDraft = JSON.parse(original);
       else this._settingsDraft[id] = JSON.parse(original);
-      this._updateConfigurationSaveButton();
     }
     this._configurationDrawer = null;
     refreshSettingsConfigurationDrawer.call(this);
@@ -11934,62 +12020,99 @@ const settingsStyles = `
   .history-empty .empty ha-button {
     margin-top: 16px;
   }
-  .settings-page,
-  .settings-form,
-  .automatic-section {
-    width: 100%;
-    max-width: 1120px;
-    margin-inline: auto;
+  /* Configuration uses the same coral signature as the active alert view. */
+  .settings-page [data-settings-status] { display: contents; }
+  .settings-page .settings-banner ha-button::part(base),
+  .settings-page .settings-tabs ha-button[aria-pressed="true"]::part(base) {
+    background: color-mix(in srgb, var(--coral) 12%, transparent);
+    color: var(--coral);
   }
-  .settings-page {
-    --settings-save-clearance: calc(88px + var(--safe-area-inset-bottom, 0px));
-    padding-bottom: var(--settings-save-clearance);
+  .settings-page .settings-banner ha-button::part(base) { border-radius: 22px; }
+  @container (min-width: 741px) {
+    .settings-page .settings-banner ha-button::part(base) { padding-inline: 14px; gap: 6px; }
   }
-  .settings-form :is(ha-input, ha-select, ha-selector, ha-switch, ha-button) {
-    scroll-margin-bottom: var(--settings-save-clearance);
+  .settings-page .automatic-pack-row[data-enabled="true"] ha-switch::part(control) {
+    background-color: color-mix(in srgb, var(--coral) 20%, var(--card-background-color));
+    border-color: var(--coral);
   }
-  .settings-card {
+  .settings-page .automatic-pack-row[data-enabled="true"] ha-switch::part(thumb) {
+    background-color: var(--coral);
+    border-color: var(--coral);
+  }
+  .settings-page .notification-profiles-card > ha-button::part(base) { color: var(--coral); }
+  ha-card.side-drawer.configuration-drawer { border-color: var(--divider-color); }
+  .configuration-drawer ha-dialog-header { container: settings-header / inline-size; }
+  .configuration-drawer ha-button[slot="actionItems"] { margin-inline-end: 8px; }
+  .configuration-drawer ha-button[slot="actionItems"]::part(base) {
+    border-radius: 20px;
+    padding-inline: 12px;
+    gap: 6px;
+  }
+  .settings-page .am-primary > div { min-width: 0; overflow-wrap: anywhere; }
+  .settings-tabs { display: none; }
+  .settings-columns, .settings-secondary {
     display: grid;
-    gap: 18px;
+    gap: 20px;
+    align-items: start;
   }
-  .settings-navigation {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    min-width: 0;
-    gap: 12px;
+  .settings-columns {
+    margin-top: 16px;
+    grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
   }
-  .settings-navigation h2 {
-    margin: 0;
-  }
-  .settings-navigation-actions {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 15em), 1fr));
+  .settings-secondary { grid-template-columns: minmax(0, 1fr); }
+  .settings-heading, .settings-item, .automatic-pack-row {
+    display: flex;
+    align-items: center;
     gap: 10px;
   }
-  .settings-navigation-actions ha-button {
-    width: 100%;
+  .settings-heading { min-height: 42px; margin-inline: 3px; }
+  .settings-heading ha-icon-button { margin-inline-start: auto; color: var(--secondary-text-color); }
+  .settings-count {
+    color: var(--secondary-text-color);
+    font-size: var(--ha-font-size-s, 12px);
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--primary-text-color) 8%, transparent);
+    padding: 2px 7px;
+  }
+  .am-activity.settings-page .settings-list { padding: 0 14px; }
+  .settings-item {
     min-width: 0;
+    min-height: 68px;
+    padding: 10px 4px;
+    flex: 1;
+    gap: 12px;
   }
-  .settings-navigation-actions ha-button::part(base) {
-    height: 100%;
-    min-height: 40px;
-    padding-inline: 8px;
+  .settings-item strong { font-weight: var(--ha-font-weight-medium, 500); }
+  .am-activity.settings-page .settings-item { border-radius: 0; }
+  .settings-page .settings-item:focus-visible { outline: 2px solid var(--primary-color); outline-offset: -2px; }
+  .am-activity.settings-page .settings-item:hover { background: color-mix(in srgb, var(--coral) 7%, transparent); }
+  .settings-item > ha-icon, .settings-page [data-enabled="false"] { color: var(--secondary-text-color); }
+  .settings-page [data-enabled="false"], .settings-page .maintenance-list { --symbol: var(--secondary-text-color); }
+  .settings-page .am-symbol { width: 38px; height: 38px; }
+  .automatic-pack-row + .automatic-pack-row,
+  .settings-list > .settings-item + .settings-item,
+  .notification-profiles-card > ha-button { border-top: 1px solid var(--divider-color); }
+  .automatic-pack-row ha-switch { flex: none; }
+  .notification-profile-row .am-symbol { border-radius: 50%; font-weight: 600; }
+  .notification-profile-meta {
+    margin-top: 4px;
+    color: var(--secondary-text-color);
+    font-size: var(--ha-font-size-s, 13px);
+    line-height: 1.4;
   }
-  .settings-scroll-section {
-    scroll-margin-block-start: 16px;
+  .notification-profiles-card > ha-button { width: 100%; padding: 6px 0; }
+  .settings-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }
+  .configuration-transfer .actions { flex-wrap: wrap; justify-content: flex-start; }
+  .configuration-transfer .config-backup-row { grid-template-columns: minmax(0, 1fr); padding: 12px 0; }
+  #settings-section-diagnostics h2 { display: none; }
+  .automatic-configuration-fields [data-pack-summary] {
+    background: color-mix(in srgb, var(--error-color) 8%, transparent);
+    overflow-wrap: anywhere;
+    padding: 12px 14px;
+    border-radius: 12px;
+    line-height: 1.5;
   }
-  .settings-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 20px 24px;
-    max-width: 920px;
-  }
-  #settings-section-coherence .settings-grid {
-    max-width: none;
-  }
-  .settings-wide {
-    grid-column: 1/-1;
-  }
+  .automatic-configuration-fields [data-pack-summary]:empty { display: none; }
   .configuration-entry {
     display: flex;
     align-items: center;
@@ -12093,24 +12216,6 @@ const settingsStyles = `
     margin-top: 0;
     max-width: 620px;
   }
-  .settings-fab-positioner {
-    display: flex;
-    justify-content: flex-end;
-  }
-  .settings-fab-positioner ha-button[slot="fab"] {
-    position: fixed;
-    right: unset;
-    left: unset;
-    bottom: calc(-80px - var(--safe-area-inset-bottom, 0px));
-    z-index: 4;
-    transition: bottom 0.3s;
-    --ha-button-box-shadow: var(--ha-box-shadow-l);
-  }
-  .settings-fab-positioner ha-button[slot="fab"].dirty {
-    bottom: calc(16px + var(--safe-area-inset-bottom, 0px));
-  }
-  .notification-section-header,
-  .notification-profile-row,
   .notification-exception-heading,
   .notification-exceptions-header {
     display: flex;
@@ -12118,8 +12223,6 @@ const settingsStyles = `
     justify-content: space-between;
     gap: 16px;
   }
-  .notification-section-header > div,
-  .notification-profile-summary,
   .notification-exceptions-header > div {
     min-width: 0;
   }
@@ -12131,35 +12234,9 @@ const settingsStyles = `
   .notification-exception-reorder:active {
     cursor: grabbing;
   }
-  .notification-profile-list,
-  .notification-profile-summary,
   .notification-exception-list {
     display: grid;
     gap: 8px;
-  }
-  .notification-profile-row {
-    min-height: 64px;
-    padding: 10px 0;
-    border-top: 1px solid var(--divider-color, #ddd);
-  }
-  .notification-profile-name {
-    line-height: 1.4;
-  }
-  .notification-profile-meta {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 8px;
-    color: var(--secondary-text-color, #727272);
-    font-size: var(--ha-font-size-s, 12px);
-  }
-  .notification-profile-status,
-  .notification-profile-usage {
-    line-height: 1.4;
-  }
-  .notification-profile-actions {
-    flex: none;
-    flex-wrap: wrap;
   }
   .notification-profile-fields,
   .notification-exception-grid {
@@ -12185,6 +12262,7 @@ const settingsStyles = `
     white-space: nowrap;
   }
   .notification-profile-section {
+    container: notification-section / inline-size;
     margin-top: 20px;
   }
   .notification-profile-section > h3 {
@@ -12628,36 +12706,6 @@ const settingsStyles = `
     display: grid;
     gap: 16px;
   }
-  .automatic-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 0 24px;
-  }
-  .automatic-section-title {
-    margin: 0;
-  }
-  .category-card {
-    min-width: 0;
-    padding: 18px 0;
-    border-top: 1px solid var(--divider-color, #ddd);
-  }
-  .category-header {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto auto;
-    align-items: center;
-    gap: 8px;
-  }
-  .category-header h2 {
-    margin: 0;
-  }
-  .category-header ha-icon-button {
-    --mdc-icon-size: 20px;
-    color: var(--secondary-text-color);
-  }
-  .category-card p {
-    font-size: 13px;
-    margin-top: 4px;
-  }
   .fields {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -12854,7 +12902,6 @@ const settingsStyles = `
     border: 1px solid var(--divider-color, #ddd);
     border-radius: 12px;
   }
-  .automatic-pack-row { gap: 8px; }
   .fields.automatic-configuration-fields {
     gap: 16px;
   }
@@ -12887,13 +12934,12 @@ const settingsStyles = `
     grid-template-columns: repeat(2, minmax(0, 1fr));
     align-items: center;
   }
-  .automatic-pack-settings > [data-pack-summary],
-  .automatic-pack-settings:has(> [data-pack-summary]) > .pack-setting-field:first-child,
+  .automatic-pack-settings > .pack-setting-field:has([data-setting-id="delay"]),
   .automatic-pack-settings > .pack-setting-field:only-of-type,
   .automatic-pack-settings > ha-switch {
     grid-column: 1 / -1;
   }
-  .automatic-pack-settings:has(> [data-pack-summary]) > .pack-setting-field:first-child > .field-label {
+  .automatic-pack-settings > .pack-setting-field:has([data-setting-id="delay"]) > .field-label {
     min-height: 0;
   }
   .automatic-pack-settings > ha-switch::part(base) {
@@ -12904,6 +12950,7 @@ const settingsStyles = `
     gap: 16px;
   }
   .automatic-pack-settings > ha-switch::part(label) {
+    color: var(--primary-text-color);
     flex: 1;
     min-width: 0;
     margin: 0;
@@ -13023,17 +13070,6 @@ const ruleEditorStyles = `
   }
   /* Custom rules */
   .am-activity.am-rules { --symbol: var(--primary-color); }
-  .am-rules .rules-banner {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(90px, .75fr) minmax(max-content, 1fr);
-    gap: 12px;
-    align-items: center;
-    padding: 14px 20px;
-    background-image: radial-gradient(ellipse 75% 180% at 24% 26%, color-mix(in srgb, var(--symbol) 11%, transparent), transparent);
-  }
-  .rules-banner .am-primary { padding: 0; gap: 12px; }
-  .rules-banner .am-symbol { width: 46px; height: 46px; }
-  .rules-banner ha-button { justify-self: end; }
   .rule-organize, .rule-sort, .rule-group-heading > span, .rule-item, .rule-tags {
     display: flex;
     align-items: center;
@@ -13352,7 +13388,7 @@ const ruleEditorStyles = `
     align-items: flex-start;
     gap: 12px;
   }
-  .rule-preview, [data-pack-summary]:not(:empty), [data-instability-summary]:not(:empty) {
+  .rule-preview, [data-instability-summary]:not(:empty) {
     padding: 12px 14px;
     border-radius: var(--ha-border-radius-lg, 12px);
     background-color: var(--ha-color-fill-primary-quiet-resting, color-mix(in srgb, var(--primary-color) 10%, transparent));
@@ -13928,6 +13964,17 @@ const activityStyles = `
   }
   .am-signature { width: min(85%, 185px); margin-inline: auto; }
   .am-signature i { width: min(4px, 2.4%); }
+  .am-activity .am-banner {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(90px, .75fr) minmax(max-content, 1fr);
+    gap: 12px;
+    align-items: center;
+    padding: 14px 20px;
+    background-image: radial-gradient(ellipse 75% 180% at 24% 26%, color-mix(in srgb, var(--symbol) 11%, transparent), transparent);
+  }
+  .am-banner .am-primary { padding: 0; gap: 12px; }
+  .am-banner .am-symbol { width: 46px; height: 46px; }
+  .am-banner ha-button { justify-self: end; }
   .am-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
   .am-activity .am-card { display: flex; flex-direction: column; padding-bottom: 8px; }
   .am-card > [role="button"] { flex: 1; margin: -8px -8px 0; padding: 8px 8px 14px; }
@@ -14254,14 +14301,6 @@ const responsiveStyles = `
     padding-inline: 8px;
   }
 
-  /* Match hass-tabs-subpage's native FAB offset above mobile navigation. */
-  :host([narrow]) .settings-page {
-    --settings-save-clearance: calc(156px + var(--safe-area-inset-bottom, 0px));
-  }
-  :host([narrow]) .settings-fab-positioner ha-button[slot="fab"].dirty {
-    bottom: calc(84px + var(--safe-area-inset-bottom, 0px));
-  }
-
   /* The companion app already provides the panel toolbar. Its native tabs
    * subpage still reserves another one in narrow mode, so only cancel that
    * duplicate for admins. Readers need the native back button. */
@@ -14397,13 +14436,67 @@ const responsiveStyles = `
     }
   }
 
+  @container notification-section (max-width: 500px) {
+    .notification-exceptions-header {
+      align-items: stretch;
+      flex-direction: column;
+    }
+    .notification-policy-card {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .notification-policy-switches {
+      padding-inline-end: 0;
+      padding-block-end: 8px;
+      border-inline-end: 0;
+      border-block-end: 1px solid var(--divider-color, #ddd);
+    }
+  }
+
+  @container settings-header (max-width: 440px) {
+    .configuration-drawer ha-button[slot="actionItems"]::part(base) {
+      width: 40px;
+      height: 40px;
+      padding-inline: 0;
+      gap: 0;
+    }
+    .configuration-drawer ha-button[slot="actionItems"]::part(label) { display: none; }
+  }
+
   @container (max-width: 740px) {
-    .am-rules .rules-banner { grid-template-columns: minmax(0, 1fr) auto; gap: 4px; padding: 12px; }
-    .rules-banner .am-signature { grid-column: 1/-1; grid-row: 2; height: 22px; transform: scale(.8,.62); }
-    .rules-banner .am-primary { min-height: 52px; gap: 8px; }
-    .rules-banner ha-button { grid-column: 2; grid-row: 1; }
-    .rules-banner ha-button::part(base) { width: 42px; height: 42px; padding: 0; gap: 0; }
-    .rules-banner ha-button::part(label) { display: none; }
+    .settings-columns, .settings-secondary { display: block; margin-top: 10px; }
+    .settings-page[data-section="automatic"] .settings-secondary,
+    .settings-page:not([data-section="automatic"]) [data-settings-section="automatic"],
+    .settings-page:not([data-section="notifications"]) [data-settings-section="notifications"],
+    .settings-page:not([data-section="maintenance"]) [data-settings-section="maintenance"],
+    .settings-page .settings-heading:not(:has(ha-icon-button)) { display: none; }
+    .settings-tabs {
+      display: grid;
+      grid-template-columns: .8fr 1.2fr 1.1fr;
+      background: var(--card-background-color);
+      margin-top: 12px;
+      padding: 3px;
+      border-radius: 16px;
+    }
+    .settings-tabs ha-button { min-width: 0; }
+    .settings-tabs ha-button::part(base) {
+      border-radius: 13px;
+      padding-inline: 2px;
+      min-height: 42px;
+      color: var(--secondary-text-color);
+      font-size: var(--ha-font-size-s, 12px);
+      white-space: normal;
+    }
+    .am-activity.settings-page .settings-list { padding-inline: 9px; }
+    .settings-page .am-symbol { width: 32px; height: 32px; }
+    .settings-page .am-primary strong { font-size: var(--ha-font-size-l, 16px); }
+    .settings-item, .automatic-pack-row { gap: 7px; }
+    .settings-page .settings-item { padding-inline: 1px; }
+    .am-activity .am-banner { grid-template-columns: minmax(0, 1fr) auto; gap: 4px; padding: 12px; }
+    .am-banner .am-signature { grid-column: 1/-1; grid-row: 2; height: 22px; transform: scale(.8,.62); }
+    .am-banner .am-primary { min-height: 52px; gap: 8px; }
+    .am-banner ha-button { grid-column: 2; grid-row: 1; }
+    .am-banner ha-button::part(base) { width: 42px; height: 42px; padding: 0; gap: 0; }
+    .am-banner ha-button::part(label) { display: none; }
     .am-rules .rule-main { grid-template-columns: auto minmax(0, 1fr); gap: 4px 10px; padding: 12px; }
     .rule-main .am-symbol { align-self: start; }
     .rule-comparison, .rule-delay { grid-column: 2; font-size: var(--ha-font-size-s, 13px); }
@@ -14489,9 +14582,6 @@ const responsiveStyles = `
     .rule-test-result:has(.analysis-summary, .test-summary) { padding: 12px; }
     main {
       padding: 12px;
-    }
-    .automatic-grid {
-      grid-template-columns: 1fr;
     }
     .summary ha-card {
       padding: 12px;
@@ -14675,30 +14765,6 @@ const responsiveStyles = `
     .configuration-section-heading {
       align-items: center;
     }
-    .notification-section-header,
-    .notification-exceptions-header {
-      align-items: stretch;
-      flex-direction: column;
-    }
-    .notification-profile-actions {
-      justify-content: flex-start;
-    }
-    .notification-profile-actions ha-button {
-      width: auto;
-    }
-    .notification-policy-card {
-      grid-template-columns: 1fr;
-    }
-    .fields.configuration-drawer-fields.notification-profile-fields {
-      grid-template-columns: 1fr;
-    }
-    .notification-policy-switches {
-      padding-inline-end: 0;
-      padding-block-end: 8px;
-      border-inline-end: 0;
-      border-block-end: 1px solid var(--divider-color, #ddd);
-    }
-
     .rule-value-row {
       grid-template-columns: minmax(0, 1fr) auto;
     }
@@ -14833,9 +14899,8 @@ class AlertManagerPanel extends HTMLElement {
   _removeIgnoredReference = removeIgnoredReference;
   _exportConfiguration = exportConfiguration;
   _handleImportSelection = handleImportSelection;
-  _saveSettings = saveSettings; _saveConfiguration = saveConfiguration;
-  _resetSettingsDraft = resetSettingsDraft; _markConfigurationDirty = markConfigurationDirty;
-  _markConfigurationControlDirty = markConfigurationControlDirty; _updateConfigurationSaveButton = updateConfigurationSaveButton;
+  _saveSettings = saveSettings;
+  _resetSettingsDraft = resetSettingsDraft;
   _ensureSettingsDraft = ensureSettingsDraft;
   _captureEntityDelayValues = captureEntityDelayValues; _refreshNotificationProfileUsage = refreshNotificationProfileUsage;
   _captureNotificationProfileDraft() { captureNotificationProfileDraft(this); }
@@ -14975,7 +15040,7 @@ class AlertManagerPanel extends HTMLElement {
     this._ruleTestResult = null;
     this._ruleTestLoading = false;
     this._ruleTestSequence = 0;
-    this._ruleDirty = false; this._automaticDirty = false;
+    this._ruleDirty = false;
     this._loading = true;
     this._cachedStateNeedsRefresh = false;
     this._busy = false;
@@ -15151,7 +15216,7 @@ class AlertManagerPanel extends HTMLElement {
       "bulk-unacknowledge",
       "save-automatic",
       "save-rule", "toggle-rule", "new-rule",
-      "save-settings", "save-configuration",
+      "save-settings", "save-notification-profile", "create-config-backup",
       "export-config",
       "choose-config-import",
       "download-config-backup",
@@ -15162,10 +15227,10 @@ class AlertManagerPanel extends HTMLElement {
       if (button.dataset.action === "clear-history") {
         button.disabled = this._busy || !this._history?.events?.length;
       } else if (busyActions.has(button.dataset.action)) {
-        button.disabled = this._busy;
+        button.disabled = this._busy || Boolean(this._configRecovery?.active && ["save-settings", "save-automatic", "save-notification-profile", "create-config-backup", "export-config"].includes(button.dataset.action));
       }
     }
-    this._updateConfigurationSaveButton();
+    syncSettingsControls.call(this);
     this._decorateActionIcons();
   }
 
@@ -15204,7 +15269,6 @@ class AlertManagerPanel extends HTMLElement {
         if (id.startsWith("rule-")) this._clearRuleEditorError();
         if (id.startsWith("rule-")) this._clearRuleTestResult();
         onChange(eventValue);
-        this._markConfigurationControlDirty(element);
         if (id === "rule-entity-ids") this._refreshRuleAttributeSelector();
       }
     });
@@ -15237,7 +15301,6 @@ class AlertManagerPanel extends HTMLElement {
       if (id.startsWith("rule-")) this._clearRuleEditorError();
       if (id.startsWith("rule-")) this._clearRuleTestResult();
       onChange?.(selected);
-      this._markConfigurationControlDirty(element);
       if (id === "rule-source") this._refreshRuleAttributeSelector();
     });
     this._configuredControls.add(element);
@@ -15336,8 +15399,7 @@ class AlertManagerPanel extends HTMLElement {
     const action = button.dataset.action;
     if (!canUsePanelAction(this._readOnly, action, button.dataset.tab) || !prepareDrawerClick.call(this, button)) return;
     if (SIDE_DRAWER_OPEN_ACTIONS.has(action)
-      && ["settings", "automatic"].includes(this._configurationDrawer?.kind)
-      && this._configurationDrawer.mode === "yaml") {
+      && ["settings", "automatic", "notification"].includes(this._configurationDrawer?.kind)) {
       for (const handler of ACTION_HANDLERS) {
         if (await handler.call(this, "close-configuration-drawer", button, event)) break;
       }
@@ -15361,13 +15423,11 @@ class AlertManagerPanel extends HTMLElement {
   }
   _handleInput(event) {
     handleSettingsInput.call(this, event);
-    this._markConfigurationControlDirty(event.target);
     this._handleRuleInput(event);
   }
 
   _handleChange(event) {
     handleSettingsInput.call(this, event);
-    this._markConfigurationControlDirty(event.target);
     this._handleRuleInput(event);
     if (event.target?.id === "coherence-scan-esphome") {
       this._ensureSettingsDraft();

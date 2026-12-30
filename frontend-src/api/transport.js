@@ -1,3 +1,5 @@
+import { integrationEntityId } from "../utils/integration-entities.js";
+
 export class AlertManagerApi {
   constructor(getHass) {
     this._getHass = getHass;
@@ -5,6 +7,12 @@ export class AlertManagerApi {
 
   call(message) {
     return this._getHass().callWS(message);
+  }
+
+  setMonitoring(alerts, enabled) {
+    return this._getHass().callService("switch", enabled ? "turn_on" : "turn_off", {
+      entity_id: integrationEntityId(alerts, "switch.alert_manager_main_monitoring"),
+    });
   }
 
   acknowledgeFor(alertId, duration) {

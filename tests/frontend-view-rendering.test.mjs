@@ -389,12 +389,13 @@ test("automatic rendering is pure and places defaults with sparse exceptions", (
   assert.deepEqual(context.draft, before);
   assert.match(markup, /^<ha-card id="settings-section-automatic" outlined/);
   assert.match(markup, /auto-battery-enabled[^>]*checked/);
-  assert.match(markup, /<ha-icon-button data-action="open-automatic-configuration" data-pack-id="battery" aria-label="settings.configure_aria" title="buttons.configuration"><ha-icon icon="mdi:cog"><\/ha-icon><\/ha-icon-button><ha-switch id="auto-battery-enabled"/);
+  assert.match(markup, /data-action="open-automatic-configuration" data-pack-id="battery" role="button" tabindex="0" aria-label="settings.configure_aria" aria-describedby="summary-battery" title="buttons.configuration"/);
+  assert.match(markup, /icon="mdi:cog"><\/ha-icon>\s*<\/div><ha-switch id="auto-battery-enabled" data-monitor-switch="battery"/);
   assert.doesNotMatch(markup, /<ha-button[^>]*data-action="open-automatic-configuration"/);
   assert.match(markup, /auto-battery-delay/);
   assert.match(markup, /auto-battery-threshold/);
   assert.match(markup, /auto-battery-device_overrides-target-0/);
-  assert.match(markup, /<\/section><\/div><div class="side-drawer-backdrop/);
+  assert.match(markup, /<\/section><\/div><\/ha-card><div class="side-drawer-backdrop/);
   assert.match(markup, /data-action="remove-pack-map-row"/);
   assert.doesNotMatch(markup, /data-action="inherit-pack-row"/);
   assert.doesNotMatch(markup, /automatic.inherited_value/);
@@ -436,7 +437,7 @@ test("flapping source contexts share one drawer without an ordinary delay", () =
 
 test("settings rendering consumes prepared drafts without initializing them", () => {
   const automaticMarkup = "<section id=\"settings-section-automatic\">automatic</section>";
-  const markup = renderSettings({
+  const context = {
     config: { global_delay: 900, pending_display_delay: 10 },
     settingsDraft: {
       coherence_scan_esphome: true,
@@ -452,72 +453,63 @@ test("settings rendering consumes prepared drafts without initializing them", ()
     entityDelayDraft: [{ entity_id: "sensor.test", delay: 60 }],
     ignoredReferenceDraft: "sensor.new",
     configurationDrawer: { kind: "settings", id: "entity_delays" },
-    configurationDirty: true,
     busy: false,
     automaticMarkup,
     renderNumberField: (id, label, value) => `<number id="${id}">${label}:${value}</number>`,
     t,
-  });
-
-  assert.doesNotMatch(markup, /id="global-delay"/);
-  assert.match(markup, /class="panel settings-navigation"/);
-  assert.equal(markup.match(/data-action="scroll-settings-section"/g)?.length, 6);
-  assert.equal(markup.match(/appearance="outlined" data-action="scroll-settings-section"/g)?.length, 6);
-  assert.equal(markup.match(/<ha-icon slot="start" icon="mdi:/g)?.length, 6);
-  assert.match(markup, /data-section-id="general"/);
-  assert.doesNotMatch(markup, /data-section-id="(?:alert-display|history|miscellaneous|exclusions)"/);
-  const generalCard = markup.match(/<ha-card id="settings-section-general"[\s\S]*?<\/ha-card>/)[0];
+  };
+  const markup = renderSettings(context);
+  const drawer = (id) => renderSettings({ ...context, configurationDrawer: { kind: "settings", id } });
+  assert.doesNotMatch(markup, /id="global-delay"|id="history-limit"|settings-navigation|save-configuration/);
+  assert.match(markup, /class="am-banner settings-banner"/);
+  assert.equal(markup.match(/data-action="settings-section"/g).length, 3);
+  assert.match(markup, /data-section-id="automatic" aria-pressed="true"/);
+  assert.match(markup, /data-section-id="notifications" aria-pressed="false"/);
+  assert.match(markup, /data-section-id="maintenance" aria-pressed="false"/);
+  const generalCard = drawer("general");
   assert.match(generalCard, /class="settings-grid"/);
   assert.match(generalCard, /id="pending-display-delay"/);
   assert.match(generalCard, /id="history-limit"/);
-  assert.match(markup, /data-section-id="automatic"><ha-icon slot="start" icon="mdi:radar"/);
-  assert.match(markup, /data-section-id="transfer"><ha-icon slot="start" icon="mdi:file-swap-outline"/);
+  assert.match(generalCard, /data-monitor-switch=""/);
+  assert.match(markup, /data-configuration-id="transfer"/);
   assert.ok(markup.includes(automaticMarkup));
-  assert.ok(markup.indexOf("settings-section-general") < markup.indexOf(automaticMarkup));
-  assert.ok(markup.indexOf('data-section-id="general"') < markup.indexOf('data-section-id="automatic"'));
+  assert.ok(markup.indexOf('data-configuration-id="general"') < markup.indexOf(automaticMarkup));
   assert.match(generalCard, /id="excluded-labels"/);
-  assert.equal((markup.match(/id="excluded-labels"/g) ?? []).length, 1);
+  assert.equal(generalCard.match(/id="excluded-labels"/g).length, 1);
   assert.doesNotMatch(markup, /settings-section-(?:exclusions|miscellaneous)/);
-  assert.match(markup, /id="settings-section-notifications"/);
-  assert.match(markup, /coherence-scan-esphome[^>]*checked/);
-  const coherenceCard = markup.match(/<ha-card id="settings-section-coherence"[\s\S]*?<\/ha-card>/)[0];
+  assert.match(markup, /data-settings-section="notifications"/);
+  const coherenceCard = drawer("coherence");
+  assert.match(coherenceCard, /coherence-scan-esphome[^>]*checked/);
+  assert.doesNotMatch(generalCard, /id="coherence-schedule"/);
+  assert.doesNotMatch(coherenceCard, /id="history-limit"/);
   assert.match(coherenceCard, /class="coherence-options"/);
   assert.match(coherenceCard, /id="coherence-alert-enabled"[^>]*checked/);
   assert.match(coherenceCard, /aria-describedby="coherence-alert-help"/);
   assert.match(coherenceCard, /id="coherence-report-disabled-entities"[^>]*checked/);
   assert.match(coherenceCard, /aria-describedby="coherence-report-disabled-entities-help"/);
-  assert.match(markup, /data-ignored-reference="sensor.old"/);
-  assert.match(markup, /value="sensor.new"/);
+  assert.match(coherenceCard, /data-ignored-reference="sensor.old"/);
+  assert.match(coherenceCard, /value="sensor.new"/);
   assert.doesNotMatch(markup, /settings-entity_delays-configuration/);
   assert.match(markup, /class="side-drawer configuration-drawer"/);
   assert.match(markup, new RegExp(`ha-icon-button[^>]*path="${MDI_CLOSE}"`));
   assert.match(markup, /configuration-section-heading[\s\S]*data-action="add-entity-delay"[\s\S]*class="delay-list"/);
   assert.match(markup, /data-duration-value="60"[^>]*data-delay-index="0"/);
-  assert.ok(markup.indexOf("</form>") < markup.indexOf('class="side-drawer configuration-drawer"'));
-  assert.match(markup, /slot="fab" size="l" class="dirty"[^>]*data-action="save-configuration"/);
+  assert.match(generalCard, /slot="actionItems"[^>]*data-action="save-settings"/);
+  assert.doesNotMatch(drawer("diagnostics"), /data-action="save-settings"/);
 });
 
-test("settings quick access scrolls smoothly to automatic monitoring", async () => {
-  let scrollOptions;
-  const section = {
-    scrollIntoView: (options) => { scrollOptions = options; },
-  };
-  const panel = {
-    shadowRoot: {
-      querySelector: (selector) => (
-        selector === "#settings-section-automatic" ? section : null
-      ),
-    },
-  };
-
-  const handled = await handleSettingsAction.call(
-    panel,
-    "scroll-settings-section",
-    { dataset: { sectionId: "automatic" } },
-  );
-
-  assert.equal(handled, true);
-  assert.deepEqual(scrollOptions, { behavior: "smooth", block: "start" });
+test("mobile section changes update accessibility without replacing the controls", async () => {
+  const tabs = ["automatic", "notifications", "maintenance"].map((sectionId) => ({
+    dataset: { sectionId }, setAttribute(key, value) { this[key] = value; },
+  }));
+  const page = { dataset: {}, querySelectorAll: () => tabs };
+  const panel = { shadowRoot: { querySelector: () => page } };
+  await handleSettingsAction.call(panel, "settings-section", tabs[1]);
+  assert.equal(panel._settingsSection, "notifications");
+  assert.equal(page.dataset.section, "notifications");
+  assert.deepEqual(tabs.map((tab) => tab["aria-pressed"]), ["false", "true", "false"]);
+  await handleSettingsAction.call(panel, "settings-section", { dataset: { sectionId: "unknown" } });
+  assert.equal(page.dataset.section, "notifications");
 });
 
 test("automatic backups stay in settings without a recovery banner", () => {
@@ -545,6 +537,7 @@ test("automatic backups stay in settings without a recovery banner", () => {
     entityDelayDraft: [],
     ignoredReferenceDraft: "",
     busy: false,
+    configurationDrawer: { kind: "settings", id: "transfer" },
     configBackupsMarkup: backupsMarkup,
     renderNumberField: () => "",
     t,
@@ -553,6 +546,8 @@ test("automatic backups stay in settings without a recovery banner", () => {
   assert.equal((backupsMarkup.match(/data-backup-id=/g) ?? []).length, 9);
   assert.match(backupsMarkup, /download-config-backup/);
   assert.match(backupsMarkup, /restore-config-backup/);
+  assert.match(settings, /data-action="create-config-backup"/);
+  assert.doesNotMatch(settings, /data-action="save-settings"/);
   assert.ok(settings.includes(backupsMarkup));
   assert.doesNotMatch(overview, /data-config-recovery|download-failed-config/);
 });
@@ -985,7 +980,8 @@ test("system health shows a switch, a separate app delay and filtered app exclus
   assert.match(markup, /automatic\.fields\.excluded_apps\.help/);
   const help = markup.indexOf("automatic.system_health_help.title");
   assert.ok(help > markup.indexOf("automatic.fields.excluded_apps.help"));
-  assert.ok(help < markup.indexOf('data-action="save-automatic"'));
+  assert.match(markup, /slot="actionItems"[^>]*data-action="save-automatic"/);
+  assert.ok(help > markup.indexOf('data-action="save-automatic"'));
   for (const topic of ["storage", "system", "apps"]) {
     assert.ok(markup.includes(`<li>automatic.system_health_help.${topic}</li>`));
   }

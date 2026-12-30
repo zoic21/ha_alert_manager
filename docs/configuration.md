@@ -4,7 +4,9 @@
 
 **Configuration** brings together automatic monitoring, notification profiles, alert display/history settings, coherence scheduling, YAML and backups. Configuration changes require an administrator.
 
-<img src="assets/screenshots/configuration.png" alt="Configuration with quick access, general settings and automatic monitoring packs">
+The banner shows whether monitoring is running, the number of enabled packs and the total number of custom rules. Open **General settings** there to pause monitoring or adjust pending alerts, history and exclusions. On a phone, use **Packs**, **Notifications** and **Maintenance** to switch sections.
+
+<img src="assets/screenshots/configuration.png" alt="Configuration showing pack switches, notification profiles and maintenance tools">
 
 ## Automatic monitoring
 
@@ -102,7 +104,7 @@ Each pack has a **Configure** drawer for defaults, labels and supported exceptio
 
 A disabled pack or device blocks its entity exceptions. No exception bypasses the global monitoring switch, an exclusion label or the pack's eligibility checks. Battery thresholds and consecutive failed-cycle counts use the same exception hierarchy. Automation/script errors have no delay by default; consecutive failed cycles are different from a time delay.
 
-In **Configuration → General**, global exclusions use Home Assistant labels on entities or devices and affect automatic monitoring only. Custom rules remain independent. An excluded label on a parent device also covers the entities of its child devices. Device exceptions cover newly added eligible entities and child devices. A child device can override inherited thresholds and delays. Disabling monitoring for the parent also disables it for its children.
+In **Configuration → General settings**, global exclusions use Home Assistant labels on entities or devices and affect automatic monitoring only. Custom rules remain independent. An excluded label on a parent device also covers the entities of its child devices. Device exceptions cover newly added eligible entities and child devices. A child device can override inherited thresholds and delays. Disabling monitoring for the parent also disables it for its children.
 
 Trigger delays belong to individual packs. The pending-alert display delay controls only when a pending alert is shown, not when it becomes active. Pack labels update current alerts when changed; history keeps the labels recorded at resolution.
 
@@ -110,7 +112,7 @@ The available-updates pack supports entity exclusions only. Remove an exclusion 
 
 ### Configure a pack or target
 
-Exceptions collapse to summaries with monitoring and delete controls. Disabling an exception hides its parameters without clearing their values. The main Save button saves page settings and pack activation; each drawer has its own Save button. An unfinished drawer does not block saving the page, and editing it does not reveal the general Save button.
+Exceptions collapse to summaries with monitoring and delete controls. Disabling an exception hides its parameters without clearing their values. The switch beside each pack takes effect immediately, as does the main monitoring switch in **General settings**. Use **Undo** in the notification to reverse a change. Open a pack by selecting its row or gear. **Save** applies the changes in that drawer only. The drawer stays open so you can continue editing.
 
 The **Rule** shortcut in an automatic alert's details opens its monitoring settings with the target and instability source as an unsaved draft. Missing or no-longer-applicable targets remain available for correction or removal.
 
@@ -126,7 +128,7 @@ An instability alert is separate from its source alert. Its details retain the c
 
 ## Notification profiles
 
-In **Configuration → Notifications**, create a named profile with one or more **`notify` entities**. Choose whether to send new-alert and recovery notifications and whether to repeat reminders. The minimum reminder interval is one minute. Each profile has an enable switch.
+In **Configuration → Notifications**, create a named profile with one or more **`notify` entities**. Choose whether to send new-alert and recovery notifications and whether to repeat reminders. The minimum reminder interval is one minute. Each profile has an enable switch. Select a profile to edit its recipients and policies. The timer button next to **Notifications** controls the batching delay shared by all profiles.
 
 Profiles are optional: lifecycle events remain available for your own notification automations. Profiles accept notification entities, not arbitrary actions or scripts; channels exposed only as actions can still be used through an automation.
 
@@ -202,7 +204,7 @@ Profile usage counters cover the current hour and previous 23 hours since startu
 
 Adjust pending-alert visibility separately from trigger delays. The history limit controls how many resolved occurrences are retained; deleted or discarded occurrences are no longer available to history statistics. See [Dashboard and history](dashboard-and-history.md) for acknowledgement, filtering and recurrence reports.
 
-Coherence settings control scheduling, ESPHome scanning, optional reporting of references to disabled entities (off by default), reference exclusions and the optional persistent coherence alert. See the [Coherence guide](coherence.md) for supported references and incomplete-scan behavior.
+**Maintenance → Coherence analysis** controls scheduling, ESPHome scanning, optional reporting of references to disabled entities (off by default), reference exclusions and the optional persistent coherence alert. See the [Coherence guide](coherence.md) for supported references and incomplete-scan behavior.
 
 ## YAML editing
 
@@ -212,7 +214,7 @@ Switching preserves unsaved values and list order; closing a modified editor ask
 
 ## Configuration backups and recovery
 
-The full configuration can be exported/imported as YAML. Alert Manager retains the **three latest valid daily configuration backups**, downloadable and restorable from Configuration.
+Open **Configuration → Maintenance → Backups** to export or import YAML, create a backup of the saved settings, download one or restore it. Alert Manager keeps the **three latest valid backups** across manual and automatic saves. Creating a backup starts a new 24-hour interval before the next automatic backup. Unsaved edits, alerts and history are excluded.
 
 At startup, unknown stored configuration fields are removed after supported migrations.
 Valid notification profiles, rules and pack settings are preserved, and the cleaned
@@ -253,7 +255,7 @@ windows; existing pending deadlines remain unchanged. Known lifecycle and sequen
 timers can be restored. Sequence progress is discarded if its last observed state
 no longer matches, because a missed exit cannot prove a completed hold.
 
-**Periodic check recoveries** in Configuration → Runtime diagnostics counts
+**Periodic check recoveries** in Configuration → Maintenance → Runtime diagnostics counts
 entities whose alert lifecycle or sequence progress was corrected (once per entity
 per pass). Message/metadata refreshes and timer restoration alone do not increment
 it. Like the other diagnostics, it uses the current UTC hour and previous 23 hourly

@@ -53,7 +53,9 @@ Nécessite **Home Assistant 2026.8 ou ultérieur**.
 
 Le panneau apparaît dans la barre latérale. Ouvrez **Configuration → Surveillance
 automatique** pour vérifier les packs activés et leurs délais, puis ajoutez des
-règles ou des profils de notification selon vos besoins.
+règles ou des profils de notification selon vos besoins. Les interrupteurs des
+packs s’appliquent immédiatement. Ouvrez un pack pour modifier ses seuils et
+exceptions, puis enregistrez les changements dans son volet.
 
 **Après une mise à jour dans HACS**, redémarrez Home Assistant et actualisez
 votre navigateur ou rouvrez l’application Companion. Pour actualiser le rapport

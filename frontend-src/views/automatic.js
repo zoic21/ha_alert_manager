@@ -1,10 +1,10 @@
 import { automaticPackToDraft, automaticDraftToPack, hydrateConfigurationYaml, renderConfigurationYamlMenu, renderConfigurationYamlContent, validateConfigurationYaml } from "../components/configuration-yaml.js";
 import { durationFieldValue, renderDurationControl } from "../components/duration-field.js";
-import { MAX_DURATION_SECONDS, MDI_PLUS } from "../utils/constants.js";
+import { alertAppearance, MAX_DURATION_SECONDS, MDI_PLUS } from "../utils/constants.js";
 import { esc } from "../utils/escaping.js";
 import { inheritedPackSetting, instabilitySummary } from "../utils/pack-settings.js";
-import { entityDisplayName } from "../utils/formatting.js";
-import { automaticDrawerOriginal, confirmConfigurationDiscard, renderConfigurationDrawer, renderConfigurationRemove, replaceConfigurationDrawer, revealAddedRow } from "../components/configuration-drawer.js";
+import { durationText, entityDisplayName } from "../utils/formatting.js";
+import { confirmConfigurationDiscard, renderConfigurationDrawer, renderConfigurationRemove, replaceConfigurationDrawer, revealAddedRow } from "../components/configuration-drawer.js";
 
 const EXCEPTION_FIELDS = ["device_overrides", "entity_overrides"];
 const exclusionField = (field) => field.id === "entity_overrides" && field.fields?.length === 1
@@ -29,7 +29,7 @@ function exceptionFields(pack, packs, sourceId = "") {
 function automaticContext(panel) {
   return {
     availablePacks: panel._packs, config: panel._config, draft: panel._automaticMapDraft,
-    configurationDrawer: panel._configurationDrawer, busy: panel._busy,
+    configurationDrawer: panel._configurationDrawer, busy: panel._busy, recoveryActive: panel._configRecovery?.active,
     bottomSheetTag: panel._nativeBottomSheetTag(), hass: panel._hass,
     t: (key, replacements) => panel._t(key, replacements),
   };
@@ -75,18 +75,68 @@ function packSummary(id, pack, row, fields, t, { kind, sourceId, hass } = {}) {
   return result.join(" · ");
 }
 
+function automaticSummary(pack, settings, t, sourceId = "") {
+  const duration = (value) => durationText.call({ _t: t }, value);
+  const scope = scopeFor(settings, sourceId);
+  if (!scope) return "";
+  if (pack.id === "flapping") return instabilitySummary(settings, scope, t, { sourceId });
+  const parts = [];
+  if (pack.id === "battery") parts.push(batterySummary(batteryLevels(settings, settings), t));
+  if (pack.id === "unavailable") parts.push(settings.device_threshold
+    ? t("automatic.device_minimum", { percent: settings.device_threshold }) : t("automatic.per_entity"));
+  if (pack.id === "execution_errors") parts.push(t(settings.failure_threshold === 1
+    ? "automatic.first_failure" : "automatic.failures", { count: settings.failure_threshold }));
+  if (pack.uses_delay !== false && Number.isFinite(settings.delay)) {
+    if (settings.delay || !parts.length) parts.unshift(settings.delay
+      ? t("automatic.after", { duration: duration(settings.delay) }) : t("automatic.immediate"));
+  }
+  if (pack.id === "integration_errors") parts.push(t("automatic.excluded_count", { count: settings.excluded_entries?.length ?? 0 }));
+  if (pack.id === "backups") parts.push(settings.max_age
+    ? t("automatic.backup_age", { duration: duration(settings.max_age) }) : t("automatic.auto_age"));
+  if (pack.id === "system_health") parts.push(t("automatic.restart_after", { duration: duration(settings.restart_delay) }));
+  return parts.filter(Boolean).join(" · ") || packSummary(pack.id, settings, settings, settingFields(pack), t);
+}
+
+function automaticRowText(pack, settings, t) {
+  if (pack.available === false) return t("automatic.unavailable_pack");
+  if (!settings.enabled) return t("automatic.monitoring_disabled");
+  if (pack.id === "battery") {
+    const levels = batteryLevels(settings, settings);
+    return t(levels.threshold === levels.recovery ? "automatic.short_above" : "automatic.short_levels", levels);
+  }
+  if (pack.id === "flapping") return t("automatic.short_instability", {
+    count: settings.occurrences, window: durationText.call({ _t: t }, settings.window),
+  });
+  return automaticSummary(pack, settings, t);
+}
+
 export function renderAutomatic(context) {
-  const { availablePacks, draft, t } = context;
-  return `<ha-card id="settings-section-automatic" outlined class="panel settings-card automatic-section settings-scroll-section">
-    <h2>${esc(t("tabs.automatic"))}</h2><div id="automatic-form" class="automatic-grid">
+  const { availablePacks, draft, t, config, busy, recoveryActive } = context;
+  return `<ha-card id="settings-section-automatic" outlined class="settings-list">
+    <div id="automatic-form" class="automatic-grid">
     ${availablePacks.map((pack) => {
-      const settings = draft[pack.id];
+      const settings = config?.automatic?.[pack.id] ?? draft[pack.id];
       const name = t(`packs.${pack.translation_key || pack.id}.name`);
-      const delay = pack.uses_delay === false ? "" : `${t("automatic.pack_delay")}: ${formatSetting(settings.delay, { unit: "s" }, t)}`;
-      const summary = [delay, packSummary(pack.id, settings, settings, settingFields(pack), t)].filter(Boolean).join(" · ");
-      return `<section class="category-card automatic-pack-row"><div class="category-header"><h2>${esc(name)}</h2><ha-icon-button data-action="open-automatic-configuration" data-pack-id="${esc(pack.id)}" aria-label="${esc(t("settings.configure_aria", { name }))}" title="${esc(t("buttons.configuration", { count: totalExceptions(settings) }))}"><ha-icon icon="mdi:cog"></ha-icon></ha-icon-button><ha-switch id="auto-${pack.id}-enabled" aria-label="${esc(t("automatic.aria_enable", { name }))}" ${settings.enabled ? "checked" : ""}></ha-switch></div>
-        <small>${esc(summary)}</small>${pack.available === false ? `<small>${esc(t("automatic.unavailable_pack"))}</small>` : ""}</section>`;
-    }).join("")}</div>${renderAutomaticConfigurationDrawer(context)}</ha-card>`;
+      const id = esc(pack.id);
+      return `<section class="automatic-pack-row" data-pack-row="${id}" data-enabled="${Boolean(settings.enabled)}">
+        <div class="settings-item" data-action="open-automatic-configuration" data-pack-id="${id}" role="button" tabindex="0" aria-label="${esc(t("settings.configure_aria", { name }))}" aria-describedby="summary-${id}" title="${esc(t("buttons.configuration", { count: totalExceptions(draft[pack.id]) }))}">
+          <span class="am-symbol"><ha-icon aria-hidden="true" icon="${esc(alertAppearance(pack.id).icon)}"></ha-icon></span>
+          <span class="am-identity"><strong>${esc(name)}</strong><small id="summary-${id}">${esc(automaticRowText(pack, settings, t))}</small></span>
+          <ha-icon aria-hidden="true" icon="mdi:cog"></ha-icon>
+        </div><ha-switch id="auto-${id}-enabled" data-monitor-switch="${id}" aria-label="${esc(t("automatic.aria_enable", { name }))}" ${settings.enabled ? "checked" : ""} ${busy || recoveryActive ? "disabled" : ""}></ha-switch>
+      </section>`;
+    }).join("")}</div></ha-card>${renderAutomaticConfigurationDrawer(context)}`;
+}
+
+export function refreshPackRow(panel, pack) {
+  const row = panel.shadowRoot.querySelector(`[data-pack-row="${pack.id}"]`);
+  if (!row) return;
+  const settings = panel._config.automatic[pack.id];
+  const t = (key, vars) => panel._t(key, vars);
+  row.dataset.enabled = String(settings.enabled);
+  row.querySelector("ha-switch").checked = settings.enabled;
+  row.querySelector("small").textContent = automaticRowText(pack, settings, t);
+  row.querySelector("[data-action]").title = t("buttons.configuration", { count: totalExceptions(panel._automaticMapDraft[pack.id]) });
 }
 
 export function renderAutomaticPanel() {
@@ -224,17 +274,11 @@ export function renderAutomaticConfigurationDrawer(context) {
   if (!sourceId) fields.sort((a, b) => Number(a.type === "boolean") - Number(b.type === "boolean"));
   const title = t(`packs.${pack.translation_key || pack.id}.name`);
   const levels = pack.id === "battery" ? batteryLevels(settings, settings) : undefined;
-  const summary = levels ? batterySummary(levels, t)
-    : pack.id === "flapping" && scope ? instabilitySummary(settings, scope, t, { sourceId }) : "";
+  const summary = automaticSummary(pack, settings, t, sourceId);
   const config = indexedPack(settings, sourceId);
-  const renderDefault = (field) => {
-    const control = renderSetting(field, scope[field.id], `auto-${pack.id}-${field.id}`, { "data-pack-default": pack.id, "data-setting-id": field.id }, t, Boolean(sourceId), false, levels);
-    if ((levels && field.id === "hysteresis") || (pack.id === "flapping" && field.id === "recovery")) {
-      return `${control}<div role="status" data-pack-summary>${esc(summary)}</div>`;
-    }
-    return control;
-  };
+  const renderDefault = (field) => renderSetting(field, scope[field.id], `auto-${pack.id}-${field.id}`, { "data-pack-default": pack.id, "data-setting-id": field.id }, t, Boolean(sourceId), false, levels);
   const content = `<div class="fields configuration-drawer-fields automatic-configuration-fields">
+    <div class="full" role="status" data-pack-summary>${esc(summary)}</div>
     ${sourceField(pack) ? `<div class="field full"><span class="field-label">${esc(t("automatic.source_context"))}</span><ha-selector id="auto-${pack.id}-source-context"></ha-selector></div>` : ""}
     ${sourceId ? `<div class="field full switch-field-row"><span class="field-label">${esc(t("automatic.source_enabled"))}</span><ha-switch id="auto-${pack.id}-source-enabled" aria-label="${esc(t("automatic.source_enabled"))}" ${scope && scope.enabled !== false ? "checked" : ""}></ha-switch></div>` : `<div class="field full"><span class="field-label">${esc(t("automatic.labels"))}</span><ha-selector id="auto-${pack.id}-labels"></ha-selector></div>`}
     ${scope ? `<div class="automatic-pack-settings">${fields.map(renderDefault).join("")}</div>`
@@ -248,14 +292,14 @@ export function renderAutomaticConfigurationDrawer(context) {
       </ul>
     </section>` : ""}
   </div>`;
-  return renderConfigurationDrawer({ resizeLabel: t("rules.aria_resize"), title, ariaLabel: t("automatic.close_configuration_aria", { name: title }), headerAction: renderConfigurationYamlMenu(drawer, t), content: renderConfigurationYamlContent(drawer, content, t), saveAction: "save-automatic", saveLabel: t("buttons.save"), busy, bottomSheetTag });
+  return renderConfigurationDrawer({ resizeLabel: t("rules.aria_resize"), title, ariaLabel: t("automatic.close_configuration_aria", { name: title }), headerAction: renderConfigurationYamlMenu(drawer, t), content: renderConfigurationYamlContent(drawer, content, t), saveAction: "save-automatic", saveInHeader: true, saveLabel: t("buttons.save"), busy, bottomSheetTag });
 }
 
 export function ensureAutomaticDraft() {
   if (this._automaticMapDraft || !this._config) return;
   this._automaticMapDraft = Object.fromEntries(this._packs.map((pack) => [pack.id, automaticPackToDraft(pack, this._config.automatic[pack.id])]));
 }
-export function resetAutomaticDraft() { this._automaticDirty = false; this._automaticMapDraft = null; this._ensureAutomaticDraft(); }
+export function resetAutomaticDraft() { this._automaticMapDraft = null; this._ensureAutomaticDraft(); }
 
 function captureBatteryLevel(input, row, pack, hass) {
   const kind = input.dataset.packField;
@@ -306,17 +350,18 @@ export function captureAutomaticMapValues() {
   });
   // Read every trigger threshold before converting recovery levels back to margins.
   const id = this._configurationDrawer?.id ?? defaultRecovery?.dataset.packDefault;
-  if (id !== "battery" && id !== "flapping") return;
   const draft = this._automaticMapDraft[id];
+  if (!draft) return;
   if (defaultRecovery) captureBatteryLevel(defaultRecovery, draft, draft, this._hass);
-  const pack = indexedPack(draft, sourceId);
+  const pack = id === "battery" || id === "flapping" ? indexedPack(draft, sourceId) : null;
   for (const { input, row } of recoveryFields) captureBatteryLevel(input, row, pack, this._hass);
   const summary = this.shadowRoot.querySelector?.("[data-pack-summary]");
   if (!summary) return;
   const t = (key, vars) => this._t(key, vars);
-  const text = id === "battery" ? batterySummary(batteryLevels(draft, draft), t)
-    : instabilitySummary(draft, scopeFor(draft, sourceId), t, { sourceId });
+  const metadata = this._packs?.find((item) => item.id === id) ?? { id };
+  const text = automaticSummary(metadata, draft, t, sourceId);
   if (summary.textContent !== text) summary.textContent = text;
+  if (!pack) return;
   // Parent edits can also change the effective settings of collapsed exceptions.
   for (const expansion of this.shadowRoot.querySelectorAll("[data-pack-exception]")) {
     expansion._refreshSummary?.(pack);
@@ -328,8 +373,6 @@ export function captureAutomaticConfigurationValues() {
   captureAutomaticMapValues.call(this);
   for (const pack of this._packs) {
     const draft = this._automaticMapDraft[pack.id];
-    const enabled = this.shadowRoot.querySelector(`#auto-${pack.id}-enabled`);
-    if (enabled) draft.enabled = enabled.checked;
     const scope = scopeFor(draft, this._configurationDrawer?.id === pack.id ? this._configurationDrawer.sourceId : "");
     for (const field of [{ id: "delay", type: "number" }, ...settingFields(pack)]) {
       if (!["number", "text"].includes(field.type)) continue;
@@ -358,13 +401,25 @@ export async function saveAutomatic() {
   if (!await validateConfigurationYaml(this)) return false;
   const changes = collectAutomaticChanges.call(this);
   if (!changes) return false;
+  const drawer = this._configurationDrawer;
+  const pack = this._packs.find((item) => item.id === drawer?.id);
+  const original = pack && JSON.stringify(this._automaticMapDraft[pack.id]);
+  const yaml = drawer?.yaml;
   const config = await this._call({ type: "alert_manager/config/update", config: changes }, this._t("success.automatic_saved"));
-  if (!config) return false;
+  if (!config || this._readOnly) return false;
   this._config = config;
-  for (const pack of this._packs.filter((pack) => Object.hasOwn(changes.automatic, pack.id))) this._automaticMapDraft[pack.id] = automaticPackToDraft(pack, config.automatic[pack.id]);
-  this._configurationDrawer = null;
-  this._automaticDirty = this._packs.some((pack) => this._automaticMapDraft[pack.id].enabled !== config.automatic[pack.id].enabled);
-  this._render();
+  if (pack) {
+    // Keep the editor, focus and expanded exceptions intact. Edits made while
+    // the request was in flight must still count as unsaved.
+    drawer.original = original;
+    if (drawer.mode === "yaml") drawer.yamlOriginal = yaml;
+    refreshPackRow(this, pack);
+    this._refreshUiState();
+  } else {
+    this._resetAutomaticDraft();
+    this._render();
+  }
+  this._rememberPanelState();
   return true;
 }
 
@@ -385,6 +440,7 @@ function hydratePackChoice(panel, id, field, values, sparse) {
     panel._configureSelector(id, { select: { mode: "dropdown", multiple: true, options } }, current, (selected) => {
       captureAutomaticMapValues.call(panel);
       values[field.id] = [...new Set(panel._multipleSelectorValue(selected, values[field.id] ?? []))];
+      captureAutomaticMapValues.call(panel);
     });
     return;
   }
@@ -417,13 +473,6 @@ export function hydrateAutomaticControls() {
   const drawer = this._configurationDrawer;
   for (const pack of this._packs) {
     const draft = this._automaticMapDraft[pack.id];
-    const control = this.shadowRoot.querySelector(`#auto-${pack.id}-enabled`);
-    if (control) control.onchange = () => {
-      captureAutomaticMapValues.call(this);
-      draft.enabled = control.checked;
-      this._markConfigurationDirty("automatic");
-      if (drawer?.kind === "automatic") refreshAutomaticConfigurationDrawer.call(this);
-    };
     if (drawer?.kind !== "automatic" || drawer.id !== pack.id || drawer.mode === "yaml") continue;
     const scope = scopeFor(draft, drawer.sourceId);
     this._configureSelector(`auto-${pack.id}-labels`, { label: { multiple: true } }, draft.label_ids, (value) => { draft.label_ids = this._multipleSelectorValue(value, draft.label_ids); });
@@ -498,11 +547,13 @@ export function hydrateAutomaticControls() {
 export async function handleAutomaticAction(action, button) {
   if (this._readOnly) return false;
   if (action === "save-automatic") {
+    if (this._configRecovery?.active) return true;
     const form = this.shadowRoot.querySelector("#automatic-form");
     if (form && this._reportFormValidity(form) && !this._busy) await this._saveAutomatic();
     return true;
   }
   if (action === "open-automatic-configuration") {
+    if (this._busy) return true;
     this._ensureAutomaticDraft(); captureAutomaticConfigurationValues.call(this);
     const id = button.dataset.packId;
     if (!this._packs.some((pack) => pack.id === id)) return true;
@@ -522,11 +573,10 @@ export async function handleAutomaticAction(action, button) {
   }
   if (action === "close-configuration-drawer" && this._configurationDrawer?.kind === "automatic") {
     if (this._busy) return true;
-    const { id } = this._configurationDrawer;
+    const { id, original } = this._configurationDrawer;
     captureAutomaticConfigurationValues.call(this);
-    const restored = automaticDrawerOriginal(this, this._configurationDrawer);
-    if (!await confirmConfigurationDiscard(this, this._automaticMapDraft[id], JSON.stringify(restored))) return true;
-    this._automaticMapDraft[id] = restored;
+    if (!await confirmConfigurationDiscard(this, this._automaticMapDraft[id], original)) return true;
+    this._automaticMapDraft[id] = JSON.parse(original);
     this._configurationDrawer = null; this._render(); return true;
   }
   if (!["add-pack-map-row", "remove-pack-map-row"].includes(action)) return false;

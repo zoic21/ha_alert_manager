@@ -112,7 +112,7 @@ Templates, blueprint inputs and malformed IEEE values are skipped; blueprints ar
 
 ## Scheduling and exclusions
 
-Scans are manual by default. In **Configuration → Coherence analysis**, you can
+Scans are manual by default. In **Configuration → Maintenance → Coherence analysis**, you can
 schedule a scan at **03:05 local time** every day, every Monday or on the first
 day of each month. ESPHome scanning can be disabled independently.
 
@@ -127,14 +127,14 @@ the report. To undo an exclusion, open **Ignored references** from the scan
 menu and confirm **Include again**. Both actions trigger a fresh scan. The exclusion survives restarts. If you ignore the entity
 `script.evening`, the scan still checks calls to the action `script.evening`.
 
-In **Configuration → Coherence analysis**, **References ignored by the coherence
+In **Configuration → Maintenance → Coherence analysis**, **References ignored by the coherence
 scan** accepts exact entity IDs and ZHA IEEE addresses. To include a reference
 again, remove it from the list, save and run a new scan. These exclusions are
 independent of automatic monitoring.
 
 ## Keep an alert while findings remain
 
-Enable **Create an alert for coherence issues** in **Configuration → Coherence analysis** to maintain one immediate alert while findings remain. The option is off by default and is available as `coherence_alert_enabled` in configuration YAML.
+Enable **Create an alert for coherence issues** in **Configuration → Maintenance → Coherence analysis** to maintain one immediate alert while findings remain. The option is off by default and is available as `coherence_alert_enabled` in configuration YAML.
 
 The alert uses the ordinary acknowledgement, history and notification profiles. Continuing findings update the same alert instead of creating one alert per missing reference.
 

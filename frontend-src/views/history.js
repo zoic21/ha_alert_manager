@@ -1,4 +1,5 @@
 import { refreshActivity, renderActivityPanel } from "./alert-activity.js";
+import { handleSettingsAction } from "./settings.js";
 import { compactDurationText } from "../utils/formatting.js";
 import { esc } from "../utils/escaping.js";
 
@@ -138,7 +139,9 @@ export async function handleHistoryAction(action, button) {
     this._activeTab = "settings";
     this._notice = null;
     window.history?.pushState?.(null, "", "/alert-manager/settings");
+    if (this._narrow) await this._loadNativeBottomSheet();
     this._render();
+    await handleSettingsAction.call(this, "open-settings-configuration", { dataset: { configurationId: "general" } });
     return true;
   }
   return false;

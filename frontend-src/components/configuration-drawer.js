@@ -21,10 +21,23 @@ export function notificationProfileHasChanges(panel) {
   ));
 }
 
-export function automaticDrawerOriginal(panel, drawer) {
-  const original = JSON.parse(drawer.original);
-  original.enabled = panel.shadowRoot.querySelector(`#auto-${drawer.id}-enabled`)?.checked ?? original.enabled;
-  return original;
+export function settingsDrawerValue(panel, id) {
+  const draft = panel._settingsDraft;
+  if (id === "general") return {
+    history_limit: draft.history_limit === "" ? null : Number(draft.history_limit),
+    pending_display_delay: Number(draft.pending_display_delay),
+    excluded_labels: [...draft.excluded_labels],
+  };
+  if (id === "coherence") return {
+    coherence_schedule: draft.coherence_schedule,
+    coherence_alert_enabled: draft.coherence_alert_enabled,
+    coherence_scan_esphome: draft.coherence_scan_esphome,
+    coherence_report_disabled_entities: draft.coherence_report_disabled_entities,
+    coherence_ignored_entity_references: [...draft.coherence_ignored_entity_references],
+    pendingReference: panel._ignoredReferenceDraft,
+  };
+  if (id === "notifications") return { notification_batch_delay: Number(draft.notification_batch_delay) };
+  return id === "entity_delays" ? panel._entityDelayDraft : draft[id];
 }
 
 function guardDrawerDismissal(panel) {
@@ -37,12 +50,11 @@ function guardDrawerDismissal(panel) {
   }
   if (drawer?.kind === "automatic") {
     panel._captureAutomaticConfigurationValues();
-    return configurationHasChanges(panel, panel._automaticMapDraft[drawer.id],
-      JSON.stringify(automaticDrawerOriginal(panel, drawer)));
+    return configurationHasChanges(panel, panel._automaticMapDraft[drawer.id], drawer.original);
   }
   if (drawer?.kind !== "settings") return false;
   panel._captureEntityDelayValues();
-  const value = drawer.id === "entity_delays" ? panel._entityDelayDraft : panel._settingsDraft[drawer.id];
+  const value = settingsDrawerValue(panel, drawer.id);
   return configurationHasChanges(panel, value, drawer.original);
 }
 
@@ -248,21 +260,23 @@ export function renderConfigurationDrawer({
   content,
   saveAction,
   saveLabel,
+  saveInHeader = false,
   busy,
   bottomSheetTag,
 }) {
+  const save = saveAction ? `<ha-button ${saveInHeader ? `slot="actionItems" title="${esc(saveLabel)}" aria-label="${esc(saveLabel)}"` : ""} type="button" appearance="accent" variant="brand" data-action="${esc(saveAction)}" ${busy ? "disabled" : ""}>${esc(saveLabel)}</ha-button>` : "";
   const drawer = `<ha-card outlined class="side-drawer configuration-drawer" role="dialog" aria-modal="false" aria-label="${esc(title)}">
       ${renderDrawerResizeHandle(resizeLabel)}
       <ha-dialog-header show-border>
         <ha-icon-button slot="navigationIcon" path="${MDI_CLOSE}" data-action="close-configuration-drawer" aria-label="${esc(ariaLabel)}"></ha-icon-button>
         <span slot="title">${esc(title)}</span>
-        ${headerAction}
+        ${headerAction}${saveInHeader ? save : ""}
       </ha-dialog-header>
       ${banner ? `<div class="configuration-drawer-banner">${banner}</div>` : ""}
       <div class="side-drawer-form">
         <section class="side-drawer-section"><div data-active-notice></div>${content}</section>
       </div>
-      <div class="actions side-drawer-actions"><span class="action-spacer"></span><ha-button type="button" appearance="accent" variant="brand" data-action="${esc(saveAction)}" ${busy ? "disabled" : ""}>${esc(saveLabel)}</ha-button></div>
+      ${save && !saveInHeader ? `<div class="actions side-drawer-actions"><span class="action-spacer"></span>${save}</div>` : ""}
     </ha-card>`;
   return renderSideDrawer({
     drawer,

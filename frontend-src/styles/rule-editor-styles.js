@@ -54,17 +54,6 @@ export const ruleEditorStyles = `
   }
   /* Custom rules */
   .am-activity.am-rules { --symbol: var(--primary-color); }
-  .am-rules .rules-banner {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(90px, .75fr) minmax(max-content, 1fr);
-    gap: 12px;
-    align-items: center;
-    padding: 14px 20px;
-    background-image: radial-gradient(ellipse 75% 180% at 24% 26%, color-mix(in srgb, var(--symbol) 11%, transparent), transparent);
-  }
-  .rules-banner .am-primary { padding: 0; gap: 12px; }
-  .rules-banner .am-symbol { width: 46px; height: 46px; }
-  .rules-banner ha-button { justify-self: end; }
   .rule-organize, .rule-sort, .rule-group-heading > span, .rule-item, .rule-tags {
     display: flex;
     align-items: center;
@@ -383,7 +372,7 @@ export const ruleEditorStyles = `
     align-items: flex-start;
     gap: 12px;
   }
-  .rule-preview, [data-pack-summary]:not(:empty), [data-instability-summary]:not(:empty) {
+  .rule-preview, [data-instability-summary]:not(:empty) {
     padding: 12px 14px;
     border-radius: var(--ha-border-radius-lg, 12px);
     background-color: var(--ha-color-fill-primary-quiet-resting, color-mix(in srgb, var(--primary-color) 10%, transparent));

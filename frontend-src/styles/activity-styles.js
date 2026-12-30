@@ -83,6 +83,17 @@ export const activityStyles = `
   }
   .am-signature { width: min(85%, 185px); margin-inline: auto; }
   .am-signature i { width: min(4px, 2.4%); }
+  .am-activity .am-banner {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(90px, .75fr) minmax(max-content, 1fr);
+    gap: 12px;
+    align-items: center;
+    padding: 14px 20px;
+    background-image: radial-gradient(ellipse 75% 180% at 24% 26%, color-mix(in srgb, var(--symbol) 11%, transparent), transparent);
+  }
+  .am-banner .am-primary { padding: 0; gap: 12px; }
+  .am-banner .am-symbol { width: 46px; height: 46px; }
+  .am-banner ha-button { justify-self: end; }
   .am-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
   .am-activity .am-card { display: flex; flex-direction: column; padding-bottom: 8px; }
   .am-card > [role="button"] { flex: 1; margin: -8px -8px 0; padding: 8px 8px 14px; }

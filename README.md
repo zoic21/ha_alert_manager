@@ -51,7 +51,8 @@ Requires **Home Assistant 2026.8 or newer**.
 
 The panel appears in the sidebar. Open **Configuration → Automatic monitoring**
 to review the enabled packs and their delays, then add custom rules or notification
-profiles as needed.
+profiles as needed. Pack switches take effect immediately. Open a pack to
+edit its thresholds and exceptions, then save the changes in its drawer.
 
 **After updating in HACS**, restart Home Assistant and refresh your browser or
 reopen the Companion App. Select **Coherence → Run scan** to refresh the report

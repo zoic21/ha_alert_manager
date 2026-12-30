@@ -5,6 +5,7 @@ export function renderConfigBackups(context) {
   const { backups, busy, date, t } = context;
   return `<section class="config-backups" data-config-backups>
     <div><h3>${esc(t("recovery.backups_title"))}</h3><small>${esc(t("recovery.backups_help"))}</small></div>
+    <ha-button type="button" appearance="plain" data-action="create-config-backup" ${busy || context.recoveryActive ? "disabled" : ""}>${esc(t("recovery.create"))}</ha-button>
     <div class="config-backup-list">${backups.length ? backups.map((backup) => `
       <div class="config-backup-row" data-backup-id="${esc(backup.id)}">
         <div class="config-backup-details"><strong>${esc(date(backup.created_at))}</strong><span>${esc(t("recovery.rule_count", { count: backup.rules }))}</span></div>
@@ -59,6 +60,7 @@ export function downloadTextPayload(payload) {
 export async function applyCompleteConfiguration(result) {
   if (!result?.config) return false;
   this._config = result.config;
+  this._historyConfig = { retention_limit: result.config.history_limit, enabled: result.config.history_limit > 0 };
   this._monitoringEnabled = this._config.monitoring_enabled !== false;
   this._resetSettingsDraft();
   this._resetAutomaticDraft();
@@ -94,6 +96,17 @@ export function hydrateConfigBackups() {
 }
 
 export async function handleConfigBackupAction(action, button) {
+  if (action === "create-config-backup") {
+    if (this._busy || this._readOnly || this._configRecovery?.active) return true;
+    const recovery = await this._call(
+      { type: "alert_manager/config/backups/create" }, this._t("recovery.created"),
+    );
+    if (recovery) {
+      this._configRecovery = recovery;
+      if (this._configurationDrawer?.id === "transfer") this._refreshSettingsConfigurationDrawer();
+    }
+    return true;
+  }
   if (action === "download-config-backup") {
     const payload = await this._call(
       {

@@ -273,7 +273,7 @@ function rulePage(context) {
   const icons = { name: "sort-alphabetical-ascending", family: "folder-outline", area: "floor-plan", label: "tag-outline", condition: "function-variant" };
   const options = RULE_GROUPINGS.map((value) => ({ value, icon: icons[value], label: t(`rules.by_${value}`) }));
   const add = esc(t("rules.new"));
-  return `<ha-card outlined class="rules-banner">
+  return `<ha-card outlined class="am-banner">
     <div class="am-primary"><span class="am-symbol">${activityIcon("format-list-checks")}</span>
       <div><strong>${esc(t(count === 1 ? "rules.count_one" : "rules.count_many", { count }))}</strong>
       <small>${esc(t(active === 1 ? "rules.enabled_one" : "rules.enabled_many", { count: active }))} · ${esc(t(inactive === 1 ? "rules.disabled_one" : "rules.disabled_many", { count: inactive }))}</small></div>

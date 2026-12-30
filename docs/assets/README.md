@@ -33,5 +33,5 @@ update every reference and this inventory together.
 | [regle personalisée.png](screenshots/regle%20personalis%C3%A9e.png) | Custom rules table and rule editor. | [Custom rules](../custom-rules.md#find-and-organize-rules) |
 | [sequence.png](screenshots/sequence.png) | Sequence steps, timeout and resolution settings. | [Ordered sequences](../custom-rules.md#ordered-sequences) |
 | [notification.png](screenshots/notification.png) | Notification profile with standard and informational exceptions. | [Informational notifications](../configuration.md#informational-neutral-notifications) |
-| [configuration.png](screenshots/configuration.png) | Configuration quick access, general settings and packs. | [Configuration](../configuration.md) |
+| [configuration.png](screenshots/configuration.png) | Monitoring status, pack switches, notification profiles and maintenance tools. | [Configuration](../configuration.md) |
 | [coherence.png](screenshots/coherence.png) | Coherence page and deleted-entity list. | [Deleted entities](../coherence.md#deleted-entities) |

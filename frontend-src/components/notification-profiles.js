@@ -49,30 +49,22 @@ export function cloneNotificationProfile(profile) {
   };
 }
 
-export function renderNotificationProfiles({ profiles, usage = {}, busy, t, batchDelayField = "" }) {
-  return `<ha-card id="settings-section-notifications" outlined class="panel settings-card notification-profiles-card settings-scroll-section">
-    <div class="notification-section-header">
-      <div><h2>${esc(t("notifications.title"))}</h2><small>${esc(t("notifications.help"))}</small></div>
-      <ha-button type="button" appearance="plain" data-action="new-notification-profile" ${busy ? "disabled" : ""}><ha-svg-icon slot="start" path="${MDI_PLUS}"></ha-svg-icon>${esc(t("notifications.add"))}</ha-button>
-    </div>
-    <div class="settings-grid">${batchDelayField}</div>
-    <div class="notification-profile-list">
-      ${profiles.length ? profiles.map((profile) => renderProfileRow(profile, usage, busy, t)).join("") : `<div class="empty compact">${esc(t("notifications.empty"))}</div>`}
-    </div>
-    ${profiles.length ? `<small>${esc(t("notifications.usage_period"))}</small>` : ""}
+export function renderNotificationProfiles({ profiles, usage = {}, busy, t, labels = [] }) {
+  const registry = new Map(labels.map((label) => [label.label_id, label]));
+  return `<ha-card id="settings-section-notifications" outlined class="settings-list notification-profiles-card">
+    ${profiles.length ? profiles.map((profile) => {
+      const names = labelMetadata(profile.label_ids ?? [], registry).map((label) => label.name);
+      const scope = profile.enabled ? names.join(", ") || t("notifications.all_alerts") : t("notifications.disabled");
+      return `<div class="settings-item notification-profile-row" data-enabled="${Boolean(profile.enabled)}" role="button" tabindex="0" data-action="edit-notification-profile" data-profile-id="${esc(profile.id)}">
+        <span class="am-symbol" aria-hidden="true">${esc(Array.from(profile.name.trim())[0]?.toLocaleUpperCase() ?? "")}</span>
+        <div class="am-identity">
+          <div class="notification-profile-name"><strong>${esc(profile.name)}</strong></div>
+          <div class="notification-profile-meta"><span>${esc(scope)}</span> · <span title="${esc(t("notifications.usage_period"))}" data-notification-profile-usage="${esc(profile.id)}">${esc(notificationUsageText(usage[profile.id] ?? 0, t))}</span></div>
+        </div><ha-icon icon="mdi:chevron-right" aria-hidden="true"></ha-icon>
+      </div>`;
+    }).join("") : `<div class="empty compact">${esc(t("notifications.empty"))}</div>`}
+    <ha-button type="button" appearance="plain" data-action="new-notification-profile" ${busy ? "disabled" : ""}><ha-svg-icon slot="start" path="${MDI_PLUS}"></ha-svg-icon>${esc(t("notifications.add"))}</ha-button>
   </ha-card>`;
-}
-
-function renderProfileRow(profile, usage, busy, t) {
-  return `<div class="notification-profile-row">
-    <div class="notification-profile-summary">
-      <div class="notification-profile-name"><strong>${esc(profile.name)}</strong></div>
-      <div class="notification-profile-meta"><span class="notification-profile-status">${esc(t(profile.enabled ? "notifications.enabled" : "notifications.disabled"))}</span><span aria-hidden="true">·</span><span class="notification-profile-usage" data-notification-profile-usage="${esc(profile.id)}">${esc(notificationUsageText(usage[profile.id] ?? 0, t))}</span></div>
-    </div>
-    <div class="actions notification-profile-actions">
-      <ha-button type="button" appearance="plain" data-action="edit-notification-profile" data-profile-id="${esc(profile.id)}" ${busy ? "disabled" : ""}>${esc(t("rules.modify"))}</ha-button>
-    </div>
-  </div>`;
 }
 
 function notificationUsageText(value, t) {
@@ -130,6 +122,7 @@ export function renderNotificationProfileDrawer({
       : "",
     content,
     saveAction: "save-notification-profile",
+    saveInHeader: true,
     saveLabel: t("buttons.save"),
     busy,
     bottomSheetTag,
@@ -387,7 +380,7 @@ async function sendNotificationTest(panel, profileId) {
 }
 
 function offerNotificationTest(panel, profile) {
-  // Closing a drawer restores focus deep in the list. A native toast stays visible.
+  // The explicit test remains available even when the editor is scrolled.
   let sent = false;
   const test = async () => {
     if (sent || panel._busy || panel._readOnly || !panel.isConnected || !profile.enabled
@@ -422,10 +415,12 @@ async function saveNotificationProfiles(panel, candidateProfiles, savedId = null
     panel._settingsDraft.notification_profiles = (
       panel._config.notification_profiles ?? []
     ).map(cloneNotificationProfile);
-    panel._notificationProfileDraft = null;
-    panel._notificationProfileId = null;
-    panel._notificationProfileOriginal = null;
-    panel._configurationDrawer = null;
+    const profile = panel._settingsDraft.notification_profiles.find((item) => item.id === savedId);
+    panel._notificationProfileId = profile?.id ?? null;
+    panel._notificationProfileDraft = profile ? cloneNotificationProfile(profile) : null;
+    panel._notificationProfileOriginal = profile ? JSON.stringify(panel._notificationProfileDraft) : null;
+    if (!profile) panel._configurationDrawer = null;
+    else if (panel._notificationEditorMode === "yaml") panel._notificationYamlOriginal = panel._notificationYaml;
     panel._notice = { kind: "success", text: panel._t("success.settings_saved") };
     saved = true;
   } catch (error) {
@@ -434,8 +429,18 @@ async function saveNotificationProfiles(panel, candidateProfiles, savedId = null
   } finally {
     panel._busy = false;
     if (saved) {
-      panel._render();
-      const profile = panel._settingsDraft.notification_profiles.find((item) => item.id === savedId);
+      panel._rememberPanelState?.();
+      const profiles = panel._settingsDraft.notification_profiles;
+      const section = panel.shadowRoot?.querySelector?.('[data-settings-section="notifications"]');
+      if (section) {
+        section.querySelector(".settings-count").textContent = String(profiles.length);
+        section.querySelector("#settings-section-notifications").outerHTML = renderNotificationProfiles({
+          profiles, labels: panel._labels, usage: panel._notificationStats.last_24h,
+          t: (key, vars) => panel._t(key, vars),
+        });
+        panel._refreshSettingsConfigurationDrawer();
+      } else panel._render();
+      const profile = profiles.find((item) => item.id === savedId);
       if (profile?.enabled) offerNotificationTest(panel, profile);
     } else panel._refreshSettingsConfigurationDrawer();
   }
@@ -496,6 +501,7 @@ function confirmNotificationDiscard(panel) {
 }
 
 export async function handleNotificationProfileAction(action, button) {
+  if (this._busy && ["new-notification-profile", "edit-notification-profile"].includes(action)) return true;
   if (action === "new-notification-profile") {
     this._ensureSettingsDraft();
     await openNotificationProfile(this);
@@ -526,7 +532,7 @@ export async function handleNotificationProfileAction(action, button) {
     return true;
   }
   if (action === "save-notification-profile") {
-    if (this._busy) return true;
+    if (this._busy || this._configRecovery?.active) return true;
     if (this._notificationEditorMode === "yaml" && !await validateNotificationYaml(this)) {
       this._refreshSettingsConfigurationDrawer();
       return true;

@@ -241,6 +241,12 @@ class AlertManager(
         """Restore through the same transaction as a complete YAML import."""
         return await self._recovery.async_restore(backup_id, self.async_import_config)
 
+    async def async_create_config_backup(self) -> dict[str, Any]:
+        """Rotate the shared backup list only while live configuration is valid."""
+        if await self._recovery.async_create_if_due(manual=True) is None:
+            raise ValueError("Configuration backup unavailable")
+        return await self.async_get_recovery_status()
+
     async def async_create_config_backup_if_due(self) -> dict[str, Any] | None:
         """Create a validated backup if a daily export is due."""
         return await self._recovery.async_create_if_due()

@@ -143,14 +143,6 @@ export const responsiveStyles = `
     padding-inline: 8px;
   }
 
-  /* Match hass-tabs-subpage's native FAB offset above mobile navigation. */
-  :host([narrow]) .settings-page {
-    --settings-save-clearance: calc(156px + var(--safe-area-inset-bottom, 0px));
-  }
-  :host([narrow]) .settings-fab-positioner ha-button[slot="fab"].dirty {
-    bottom: calc(84px + var(--safe-area-inset-bottom, 0px));
-  }
-
   /* The companion app already provides the panel toolbar. Its native tabs
    * subpage still reserves another one in narrow mode, so only cancel that
    * duplicate for admins. Readers need the native back button. */
@@ -286,13 +278,67 @@ export const responsiveStyles = `
     }
   }
 
+  @container notification-section (max-width: 500px) {
+    .notification-exceptions-header {
+      align-items: stretch;
+      flex-direction: column;
+    }
+    .notification-policy-card {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .notification-policy-switches {
+      padding-inline-end: 0;
+      padding-block-end: 8px;
+      border-inline-end: 0;
+      border-block-end: 1px solid var(--divider-color, #ddd);
+    }
+  }
+
+  @container settings-header (max-width: 440px) {
+    .configuration-drawer ha-button[slot="actionItems"]::part(base) {
+      width: 40px;
+      height: 40px;
+      padding-inline: 0;
+      gap: 0;
+    }
+    .configuration-drawer ha-button[slot="actionItems"]::part(label) { display: none; }
+  }
+
   @container (max-width: 740px) {
-    .am-rules .rules-banner { grid-template-columns: minmax(0, 1fr) auto; gap: 4px; padding: 12px; }
-    .rules-banner .am-signature { grid-column: 1/-1; grid-row: 2; height: 22px; transform: scale(.8,.62); }
-    .rules-banner .am-primary { min-height: 52px; gap: 8px; }
-    .rules-banner ha-button { grid-column: 2; grid-row: 1; }
-    .rules-banner ha-button::part(base) { width: 42px; height: 42px; padding: 0; gap: 0; }
-    .rules-banner ha-button::part(label) { display: none; }
+    .settings-columns, .settings-secondary { display: block; margin-top: 10px; }
+    .settings-page[data-section="automatic"] .settings-secondary,
+    .settings-page:not([data-section="automatic"]) [data-settings-section="automatic"],
+    .settings-page:not([data-section="notifications"]) [data-settings-section="notifications"],
+    .settings-page:not([data-section="maintenance"]) [data-settings-section="maintenance"],
+    .settings-page .settings-heading:not(:has(ha-icon-button)) { display: none; }
+    .settings-tabs {
+      display: grid;
+      grid-template-columns: .8fr 1.2fr 1.1fr;
+      background: var(--card-background-color);
+      margin-top: 12px;
+      padding: 3px;
+      border-radius: 16px;
+    }
+    .settings-tabs ha-button { min-width: 0; }
+    .settings-tabs ha-button::part(base) {
+      border-radius: 13px;
+      padding-inline: 2px;
+      min-height: 42px;
+      color: var(--secondary-text-color);
+      font-size: var(--ha-font-size-s, 12px);
+      white-space: normal;
+    }
+    .am-activity.settings-page .settings-list { padding-inline: 9px; }
+    .settings-page .am-symbol { width: 32px; height: 32px; }
+    .settings-page .am-primary strong { font-size: var(--ha-font-size-l, 16px); }
+    .settings-item, .automatic-pack-row { gap: 7px; }
+    .settings-page .settings-item { padding-inline: 1px; }
+    .am-activity .am-banner { grid-template-columns: minmax(0, 1fr) auto; gap: 4px; padding: 12px; }
+    .am-banner .am-signature { grid-column: 1/-1; grid-row: 2; height: 22px; transform: scale(.8,.62); }
+    .am-banner .am-primary { min-height: 52px; gap: 8px; }
+    .am-banner ha-button { grid-column: 2; grid-row: 1; }
+    .am-banner ha-button::part(base) { width: 42px; height: 42px; padding: 0; gap: 0; }
+    .am-banner ha-button::part(label) { display: none; }
     .am-rules .rule-main { grid-template-columns: auto minmax(0, 1fr); gap: 4px 10px; padding: 12px; }
     .rule-main .am-symbol { align-self: start; }
     .rule-comparison, .rule-delay { grid-column: 2; font-size: var(--ha-font-size-s, 13px); }
@@ -378,9 +424,6 @@ export const responsiveStyles = `
     .rule-test-result:has(.analysis-summary, .test-summary) { padding: 12px; }
     main {
       padding: 12px;
-    }
-    .automatic-grid {
-      grid-template-columns: 1fr;
     }
     .summary ha-card {
       padding: 12px;
@@ -564,30 +607,6 @@ export const responsiveStyles = `
     .configuration-section-heading {
       align-items: center;
     }
-    .notification-section-header,
-    .notification-exceptions-header {
-      align-items: stretch;
-      flex-direction: column;
-    }
-    .notification-profile-actions {
-      justify-content: flex-start;
-    }
-    .notification-profile-actions ha-button {
-      width: auto;
-    }
-    .notification-policy-card {
-      grid-template-columns: 1fr;
-    }
-    .fields.configuration-drawer-fields.notification-profile-fields {
-      grid-template-columns: 1fr;
-    }
-    .notification-policy-switches {
-      padding-inline-end: 0;
-      padding-block-end: 8px;
-      border-inline-end: 0;
-      border-block-end: 1px solid var(--divider-color, #ddd);
-    }
-
     .rule-value-row {
       grid-template-columns: minmax(0, 1fr) auto;
     }

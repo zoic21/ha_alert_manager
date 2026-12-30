@@ -270,7 +270,7 @@ test("saving without an entity refreshes the fixed drawer error", async () => {
   assert.equal(refreshes, 1);
 });
 
-test("a valid notification profile is serialized once and closes the drawer", async () => {
+test("a saved notification profile stays open as an independent editable copy", async () => {
   const draft = newNotificationProfileDraft();
   Object.assign(draft, {
     name: "Owner",
@@ -317,10 +317,16 @@ test("a valid notification profile is serialized once and closes the drawer", as
   assert.deepEqual(requests[0].config.notification_profiles[0].targets, [
     "notify.ha_failover",
   ]);
-  assert.equal(panel._notificationProfileDraft, null);
-  assert.equal(panel._configurationDrawer, null);
+  assert.deepEqual(panel._notificationProfileDraft, draft);
+  assert.notEqual(panel._notificationProfileDraft, panel._settingsDraft.notification_profiles[0]);
+  assert.equal(panel._notificationProfileId, draft.id);
+  assert.equal(panel._configurationDrawer.kind, "notification");
   assert.equal(panel._notificationProfileValidationError, null);
   assert.equal(renders, 1);
+  controls["#notification-profile-name"].value = "Owner 2";
+  await handleNotificationProfileAction.call(panel, "save-notification-profile", {});
+  assert.equal(requests[1].config.notification_profiles.length, 1);
+  assert.equal(panel._settingsDraft.notification_profiles[0].name, "Owner 2");
 });
 
 test("backend profile errors stay visible at the top of the drawer", async () => {
@@ -704,8 +710,10 @@ test("saving YAML validates before using the existing configuration save path", 
   panel._render = () => {};
   await handleNotificationProfileAction.call(panel, "save-notification-profile", {});
   assert.deepEqual(calls, ["alert_manager/notifications/yaml/validate", "alert_manager/config/update"]);
-  assert.equal(panel._notificationProfileDraft, null);
-  assert.equal(panel._configurationDrawer, null);
+  assert.deepEqual(panel._notificationProfileDraft, updated);
+  assert.equal(panel._configurationDrawer.kind, "notification");
+  assert.equal(panel._notificationYamlOriginal, panel._notificationYaml);
+  assert.equal(panel._notificationEditorMode, "yaml");
 });
 
 const { handleNotificationProfileMenuSelection } =

@@ -94,6 +94,7 @@ export function setHass(value) {
       this._backupRestoreCandidate = null;
       this._coherenceLoaded = false;
       this._configurationDrawer = null;
+      this._suspendedConfigurationDrawer = null;
       this._editingRule = null;
       this._selectedAlertIds?.clear();
       this._selectedHistoryIds?.clear();
@@ -104,7 +105,9 @@ export function setHass(value) {
     if (this._readOnly && !["overview", "history"].includes(this._activeTab)) this._activeTab = "overview";
     this._language = language;
     if (!this._config) this._restorePanelState();
+    const monitoring = this._monitoringEnabled;
     const alertsChanged = this._syncSensor();
+    if (this.isConnected && this._activeTab === "settings" && monitoring !== this._monitoringEnabled) this._refreshUiState();
     const refreshAlerts = identitiesChanged || (usesLiveAlerts(this) && alertsChanged);
     // The journal needs current incidents, while the archive and rankings only
     // need history. Catch up once when returning from a non-live view.

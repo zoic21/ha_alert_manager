@@ -120,14 +120,16 @@ class ConfigRecovery:
         backup = await self._async_get(backup_id)
         return await import_config(backup["yaml"])
 
-    async def async_create_if_due(self) -> dict[str, Any] | None:
-        """Create one daily export only from the fully validated live config."""
+    async def async_create_if_due(
+        self, *, manual: bool = False
+    ) -> dict[str, Any] | None:
+        """Create a validated export on schedule or at an admin's request."""
         if self.active or self._stopping():
             return None
         async with self._mutation_lock:
             if self.active or self._stopping():
                 return None
-            backups = await self._storage.async_list()
+            backups = [] if manual else await self._storage.async_list()
             now = dt_util.now().astimezone(UTC)
             if (
                 backups
@@ -135,7 +137,11 @@ class ConfigRecovery:
             ):
                 return None
             raw_yaml = await self._export_backup()
-            return await self._storage.async_create(raw_yaml, created_at=now)
+            backup = await self._storage.async_create(raw_yaml, created_at=now)
+            if manual:
+                # The newest snapshot anchors the daily deadline, also on restart.
+                self._schedule(CONFIG_BACKUP_INTERVAL_SECONDS)
+            return backup
 
     async def async_initialize(self) -> None:
         """Catch up after downtime and schedule the next daily deadline."""
