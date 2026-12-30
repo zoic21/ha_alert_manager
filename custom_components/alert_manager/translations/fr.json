@@ -46,6 +46,12 @@
       "limited": "La limite de conservation est atteinte. Certaines alertes résolues peuvent manquer."
     },
     "alert_details": {
+      "after_detection": "{duration} après la détection",
+      "after_activation": "{duration} après l’activation",
+      "version": "Version disponible",
+      "reference": "Médiane · {value}",
+      "period_value": "Mesure sur la période",
+      "copy_entity_id": "Copier l’ID de l’entité",
       "history_occurrences": "Historique",
       "alert_id": "ID de l’alerte",
       "aria_menu": "Actions de l’alerte",

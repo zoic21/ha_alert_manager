@@ -912,7 +912,8 @@ test("overview refresh updates details while the same alert remains", () => {
   panel._refreshOverviewData();
 
   assert.equal(panel._alertDetailsDialog, dialog);
-  assert.equal(dialog.headerTitle, "Température rack");
+  assert.equal(dialog.headerTitle, "Température baie");
+  assert.match(dialog.innerHTML, /Température rack/);
   assert.match(dialog.innerHTML, /Valeur mise à jour/);
   assert.equal(hydratedDialog, dialog);
 });
@@ -1904,7 +1905,8 @@ test("alert details expose translated fields and contextual links", () => {
   const html = panel._renderAlertDetails("overview", row);
 
   assert.match(html, /alert-details-summary alert-details-status-active/);
-  assert.match(html, /alert-details-status-label">Alerte active/);
+  assert.match(html, /data-detail-status[^>]*aria-label="Alerte active"/);
+  assert.match(html, /alert-details-status-label">Active/);
   assert.doesNotMatch(html, /alert-details-entity/);
   assert.doesNotMatch(html, /alert-details-highlight/);
   assert.match(html, /data-detail-key="message"[\s\S]*Message[\s\S]*Refroidir la baie/);
@@ -1917,7 +1919,7 @@ test("alert details expose translated fields and contextual links", () => {
   assert.match(html, /data-event-type="detected"[\s\S]*data-action="toggle-alert-timestamp"/);
   assert.match(html, /data-event-type="activated"[\s\S]*data-timestamp-mode="absolute"/);
   assert.match(html, /ID de l’alerte/);
-  assert.match(html, /<ha-card outlined class="alert-details-card">/);
+  assert.match(html, /<ha-card outlined class="alert-details-card"[^>]*data-alert-timeline>/);
   assert.match(html, /slot="actionItems"[\s\S]*data-alert-id="rule:temperature:sensor\.rack"/);
   assert.match(html, /ha-dropdown-item value="acknowledge"[\s\S]*Acquitter/);
   assert.doesNotMatch(html, /mdi:chevron-right/);
@@ -1929,7 +1931,9 @@ test("pending alert details keep their remaining time live", () => {
   const row = panel._tableRows("overview").find((item) => item.status === "pending");
   const html = panel._renderAlertDetails("overview", row);
 
-  assert.match(html, /class="alert-details-timeline-heading">Chronologie · <span data-due="2099-08-26T12:15:00Z"/);
+  assert.match(html, /alert-details-summary[\s\S]*<strong data-due="2099-08-26T12:15:00Z" data-start=/);
+  assert.equal((html.match(/data-due=/g) || []).length, 1);
+  assert.match(html, /am-meter am-delay/);
   assert.doesNotMatch(html, /data-detail-key="remaining"/);
   panel._monitoringEnabled = false;
   const paused = panel._renderAlertDetails("overview", row);
@@ -2016,7 +2020,7 @@ test("an alert message identical to its condition is not displayed twice", () =>
   assert.match(html, /data-detail-key="condition"/);
 });
 
-test("alert details header uses the entity name and reverses its acknowledgement action", () => {
+test("alert details header uses the rule name and reverses its acknowledgement action", () => {
   const panel = tablePanel();
   const content = { scrollTop: 140 };
   const overlay = fakeDomElement("div");
@@ -2034,13 +2038,14 @@ test("alert details header uses the entity name and reverses its acknowledgement
   assert.equal(panel._alertDetailsDialog, overlay);
   assert.match(overlay.innerHTML, /class="side-drawer alert-details-drawer"/);
   assert.match(overlay.innerHTML, /slot="navigationIcon"[^>]*data-action="close-alert-details"/);
-  assert.match(overlay.innerHTML, /slot="title">Température rack/);
+  assert.match(overlay.innerHTML, /slot="title">Température baie/);
+  assert.match(content.innerHTML, /Température rack/);
   assert.match(overlay.innerHTML, /class="rule-editor-resize"/);
   assert.match(content.innerHTML, /data-alert-details-menu/);
   assert.equal(content.scrollTop, 140);
   assert.equal(panel._alertDetailsDialog.alertKind, "overview");
   assert.equal(panel._alertDetailsDialog.alertId, activeRow.id);
-  assert.equal(panel._alertDetailsDialog.headerTitle, "Température rack");
+  assert.equal(panel._alertDetailsDialog.headerTitle, "Température baie");
 
   const acknowledgedRow = panel._tableRows("overview")
     .find((row) => row.status === "acknowledged");
@@ -4593,6 +4598,116 @@ const historyEvent = (changes = {}) => ({
   ...changes,
 });
 
+test("live and archived drawers link directly to the entity, device and correct monitoring pack", () => {
+  const panel = tablePanel();
+  panel._hass.devices = { "device-rack": {} };
+  const battery = {
+    id: "battery:sensor.rack", type: "battery", entity_id: "sensor.rack", device_id: "device-rack",
+    rule_name: "battery", condition_key: "automatic.battery", condition_params: { threshold: "15" },
+    unit: "%", value: 9, trigger_value: 9,
+  };
+  panel._alerts.alerts = [currentAlert({ ...battery, rule_id: null })];
+  const [live] = panel._tableRows("overview");
+  const [archived] = panel._tableRows("history", [historyEvent({ ...battery, rule_id: "battery" })]);
+  for (const [kind, row] of [["overview", live], ["history", archived]]) {
+    const html = panel._renderAlertDetails(kind, row);
+    const summary = html.match(/<section class="alert-details-summary[\s\S]*?<\/section>/)[0];
+    assert.match(summary, /am-bars am-signature/);
+    assert.match(summary, /alert-details-shortcuts[\s\S]*data-action="more-info" data-entity-id="sensor.rack"/);
+    assert.match(summary, /data-action="open-alert-device" data-device-id="device-rack"/);
+    assert.match(summary, /data-action="configure-alert-monitoring" data-pack-id="battery"[^>]*data-entity-id="sensor.rack"[\s\S]*Règle/);
+    assert.doesNotMatch(html, /open-alert-rule|data-detail-key="condition"/);
+    assert.match(summary, kind === "overview" ? /--filled:35%;--threshold:15%/ : /--filled:9%;--threshold:15%/);
+    if (kind === "history") {
+      assert.match(summary, /Valeur de déclenchement/);
+      assert.doesNotMatch(html, /Valeur actuelle|35 %/);
+    }
+    assert.match(html, /data-action="copy-alert-id" data-alert-id="sensor.rack"/);
+    assert.match(html, /data-event-type="detected"[\s\S]*9 %/);
+    panel._hass.user.is_admin = false;
+    assert.doesNotMatch(panel._renderAlertDetails(kind, row), /alert-details-shortcuts|data-alert-details-menu/);
+    panel._hass.user.is_admin = true;
+  }
+  panel._hass.states = {};
+  panel._hass.entities = {};
+  panel._hass.devices = {};
+  const missing = panel._renderAlertDetails("history", archived);
+  assert.doesNotMatch(missing, /alert-details-shortcuts|data-action="more-info"|open-alert-device|configure-alert-monitoring/);
+  assert.match(missing, /--filled:9%;--threshold:15%/);
+});
+
+test("rule shortcuts follow the origin of instability and disappear for deleted rules", () => {
+  const panel = tablePanel();
+  panel._packs = automaticPacks();
+  panel._config.rules = [{ id: "temperature" }];
+  for (const kind of ["overview", "history"]) {
+    const source = { type: "flapping", source: "rule:temperature:sensor.rack", rule_id: "temperature", entity_id: "sensor.rack" };
+    panel._alerts.alerts = [currentAlert(source)];
+    const [row] = panel._tableRows(kind, [historyEvent(source)]);
+    const html = panel._renderAlertDetails(kind, row);
+    assert.match(html, /data-action="open-alert-rule" data-rule-id="temperature"/);
+    assert.doesNotMatch(html, /configure-alert-monitoring/);
+    panel._config.rules = [];
+    assert.doesNotMatch(panel._renderAlertDetails(kind, row), /open-alert-rule|configure-alert-monitoring/);
+    panel._config.rules = [{ id: "temperature" }];
+    row.source = { ...row.source, source: "battery:sensor.rack", rule_id: kind === "history" ? "flapping" : null };
+    assert.match(panel._renderAlertDetails(kind, row), /data-pack-id="flapping" data-source-id="battery"/);
+  }
+});
+
+test("drawer readings use the relevant measure and never substitute a current reading in history", () => {
+  const panel = tablePanel();
+  const base = panel._tableRows("overview")[0];
+  const summary = (kind, alertType, source) => panel._renderAlertDetails(kind, {
+    ...base, alertType, source: { ...base.source, ...source }, duration: 180, rawValue: 0,
+  }).match(/<section class="alert-details-summary[\s\S]*?<\/section>/)[0];
+  for (const kind of ["overview", "history"]) {
+    const update = summary(kind, "update_available", {
+      condition_key: "automatic.update_available_version_installed",
+      condition_params: { installed_version: "1.1", latest_version: "1.2<test>" },
+    });
+    assert.match(update, /1.1 → 1.2&lt;test&gt;/);
+    assert.doesNotMatch(update, /data-detail-key="condition"|<test>/);
+    assert.match(summary(kind, "rule", { source: "anomaly", condition_params: { value: 0, reference: 10, unit: "W" } }),
+      /<strong>0 W<\/strong><small>Médiane · 10 W/);
+    assert.match(summary(kind, "rule", { source: "period", condition_params: { value: 12, unit: "kWh" } }),
+      /<strong>12 kWh<\/strong><small>Mesure sur la période/);
+    for (const type of ["unavailable", "connectivity", "unifi"]) {
+      const reading = summary(kind, type, {});
+      assert.match(reading, kind === "history" ? /<strong>3 min<\/strong>/ : /data-timestamp-mode="relative"/);
+    }
+    assert.doesNotMatch(summary(kind, "battery", { condition_key: "automatic.battery_low" }), /am-battery|am-value/);
+  }
+  assert.match(summary("overview", "rule", {}), /<strong>35 °C<\/strong><small>Valeur actuelle/);
+  assert.match(summary("history", "rule", {}), /<strong>34.5 °C<\/strong><small>Valeur de déclenchement/);
+  assert.match(panel._renderAlertDetails("overview", base), /30 s après la détection/);
+});
+
+test("only relevant entity updates refresh an open drawer while history retains its reading", () => {
+  const panel = tablePanel();
+  const row = panel._tableRows("overview")[0];
+  const dialog = panel._alertDetailsDialog = { alertKind: "overview", alertRow: row };
+  let refreshes = 0;
+  panel._updateAlertDrawer = (target, item) => {
+    assert.equal(target, dialog);
+    assert.equal(item, row);
+    refreshes++;
+  };
+  const update = (id, value) => {
+    panel.hass = { ...panel._hass, locale: { language: "fr" }, states: { ...panel._hass.states, [id]: value } };
+  };
+  update("sensor.other", { state: "12" });
+  update("sensor.rack", { state: "35", attributes: { icon: "mdi:thermometer" } });
+  assert.equal(refreshes, 0);
+  update("sensor.rack", { state: "36" });
+  assert.equal(refreshes, 1);
+  dialog.alertKind = "history";
+  update("sensor.rack", { state: "37" });
+  assert.equal(refreshes, 1);
+  update("sensor.rack", undefined);
+  assert.equal(refreshes, 2);
+});
+
 test("history empty and disabled states are explicit and translated", () => {
   const Panel = customElements.get("alert-manager-panel");
   const panel = new Panel();
@@ -6078,21 +6193,21 @@ test("alert details group timeline and delivery facts without hiding data in any
     assert.match(markup, /class="alert-details-timeline-heading">Chronologie/);
     assert.match(markup, /alert-details-identifier" data-detail-key="alert-id"/);
     assert.match(markup, /data-action="copy-alert-id"/);
-    const cards = [...markup.matchAll(/<ha-card[^>]*>([\s\S]*?)<\/ha-card>/g)].map((match) => match[1]);
+    const timeline = markup.match(/<ha-card[^>]*data-alert-timeline>([\s\S]*?)<\/ha-card>/)[1];
+    const technical = markup.match(/<ha-expansion-panel class="alert-details-technical"[^>]*>([\s\S]*?)<\/ha-expansion-panel>/)[1];
     assert.match(markup, /alert-details-introduction[\s\S]*data-detail-key="condition"[\s\S]*<ha-card/);
-    assert.ok(!cards[0].includes('data-detail-key="condition"'));
-    assert.ok(cards[0].includes('class="alert-details-grid"'));
-    assert.ok(cards[0].includes('data-detail-key="entity-id"'));
-    assert.ok(!cards[0].includes('data-event-type="detected"'));
-    assert.ok(cards[1].includes('data-event-type="detected"'));
-    assert.ok(cards.every((card) => !card.includes('data-detail-key="alert-id"')));
-    assert.equal(cards.length, 2);
+    assert.ok(markup.indexOf("</ha-card>") < markup.indexOf("<ha-expansion-panel"));
+    assert.doesNotMatch(technical, /data-detail-key="condition"|data-event-type="detected"/);
+    assert.match(technical, /class="alert-details-grid"[\s\S]*data-detail-key="entity-id"/);
+    assert.match(technical, /data-detail-key="alert-id"/);
+    assert.match(timeline, /data-event-type="detected"/);
+    assert.doesNotMatch(timeline, /data-detail-key="(entity-id|alert-id)"/);
     assert.equal((markup.match(/data-alert-timeline/g) || []).length, 1);
     assert.doesNotMatch(markup, /alert-details-notification/);
     if (kind === "history") {
-      assert.match(cards[1], /Activation/);
-      assert.match(cards[1], /Notification de résolution/);
-      assert.match(cards[1], /Loïc/);
+      assert.match(timeline, /Activation/);
+      assert.match(timeline, /Notification de résolution/);
+      assert.match(timeline, /Loïc/);
     }
 
   }
@@ -6124,9 +6239,7 @@ test("alert identifier toggles in place and history belongs to entity details", 
   panel._alertDetailsDialog = { alertId: row.id, historyOccurrenceCount: 4 };
   const markup = panel._renderAlertDetails("overview", row);
   assert.match(markup, /data-action="toggle-alert-id" role="button" tabindex="0" aria-expanded="false"/);
-  const cards = [...markup.matchAll(/<ha-card[^>]*>([\s\S]*?)<\/ha-card>/g)].map((match) => match[1]);
-  assert.ok(!cards[1].includes('data-detail-key="history-occurrences"'));
-  assert.match(cards[0], /data-detail-key="history-occurrences"[\s\S]*data-action="open-alert-history"/);
+  assert.match(markup, /alert-details-technical[\s\S]*data-detail-key="history-occurrences"[\s\S]*data-action="open-alert-history"/);
   assert.equal(canUsePanelAction(true, "toggle-alert-id", "overview"), true);
   let expanded = "false";
   const control = { getAttribute: () => expanded, setAttribute: (name, value) => { assert.equal(name, "aria-expanded"); expanded = value; } };
@@ -6199,7 +6312,8 @@ test("flapping evidence shares the always-visible timeline and is retained on re
     assert.equal(item.groups[0].timestamps[0].value, "23:58:32");
     const markup = panel._renderAlertDetails(kind, row);
     assert.match(markup, /Occurrence d’instabilité/);
-    assert.doesNotMatch(markup, /ha-expansion-panel/);
+    assert.match(markup, /data-alert-timeline[\s\S]*<\/ha-card>\s*<ha-expansion-panel class="alert-details-technical"/);
+    assert.equal((markup.match(/<ha-expansion-panel/g) || []).length, 1);
     assert.equal((markup.match(/data-event-type="flapping"/g) || []).length, dates.length);
     assert.ok(markup.indexOf("data-alert-timeline") < markup.indexOf('class="alert-details-timeline-heading">Chronologie'));
   }
@@ -6258,7 +6372,7 @@ test("native table rows and the details header show the same type and status ico
     assert.ok(cell.style.cssText.includes(`color:var(--${color}-color`));
     const details = panel._renderAlertDetails(kind, row);
     assert.ok(details.includes(`--alert-icon-color:var(--${color}-color`));
-    assert.ok(details.includes(`class="alert-details-status-icon" aria-hidden="true"><ha-icon icon="mdi:${icon}"`));
+    assert.match(details, new RegExp(`data-detail-status[^>]*>\\s*<ha-icon icon="mdi:${icon}"`));
   };
   for (const [type, icon, color] of [
     ["update_available", "update", "blue"], ["battery", "battery-low", "amber"],
@@ -6351,7 +6465,8 @@ test("sequence details show recorded values and timestamps in an always-visible 
   for (const kind of ["overview", "history"]) {
     const markup = panel._renderAlertDetails(kind, row);
     assert.match(markup, /class="alert-details-timeline-heading">Chronologie/);
-    assert.doesNotMatch(markup, /ha-expansion-panel/);
+    assert.match(markup, /data-alert-timeline[\s\S]*<\/ha-card>\s*<ha-expansion-panel class="alert-details-technical"/);
+    assert.equal((markup.match(/<ha-expansion-panel/g) || []).length, 1);
     for (const evidence of row.source.condition_params.evidence) {
       assert.ok(markup.includes(`data-timestamp="${evidence.started_at}"`));
       assert.ok(markup.includes(`class="alert-details-sequence-caption"><span>Valeur : ${evidence.started_value}</span>`));
@@ -6432,11 +6547,11 @@ test("sequence timeline shows steps before activation without redundant detectio
   panel._alertDetailsDialog = { alertId: row.id, historyOccurrenceCount: 2 };
   for (const kind of ["overview", "history"]) {
     const html = panel._renderAlertDetails(kind, row);
-    const cards = [...html.matchAll(/<ha-card[^>]*>([\s\S]*?)<\/ha-card>/g)].map(match => match[1]);
-    assert.match(cards[0], /data-detail-key="history-occurrences"[\s\S]*data-action="open-alert-history"/);
-    assert.doesNotMatch(cards[0], /trigger-value|Valeur de déclenchement/);
-    assert.doesNotMatch(cards[1], /Dernière transition|history-occurrences/);
-    const events = [...cards[1].matchAll(/<li class="alert-details-sequence-step"[\s\S]*?<\/li>/g)].map(match => match[0]);
+    const [visible, technical] = html.split('<ha-expansion-panel class="alert-details-technical"');
+    assert.match(technical, /data-detail-key="history-occurrences"[\s\S]*data-action="open-alert-history"/);
+    assert.doesNotMatch(technical, /trigger-value|Valeur de déclenchement/);
+    assert.doesNotMatch(visible, /Dernière transition|history-occurrences/);
+    const events = [...visible.matchAll(/<li class="alert-details-sequence-step"[\s\S]*?<\/li>/g)].map(match => match[0]);
     assert.match(events[0], /data-event-type="step"/);
     assert.match(events[0], /alert-details-sequence-value">Étape 1 terminée · égal à 3 · 0 s/);
     assert.match(events[0], /alert-details-sequence-caption"><span>Valeur : 0<\/span>/);
@@ -6490,7 +6605,7 @@ test("timeline values retain recorded units for transitions and sequence steps",
     }
   }
   const styles = panel._styles().replace(/\s+/g, "");
-  assert.match(styles, /\.alert-details-timeline-heading\{margin:0;padding:16px16px0/);
+  assert.match(styles, /\.alert-details-timeline-heading\{margin:0;padding:4px08px/);
   const timelineStyle = styles.match(/\.alert-details-sequence-timeline\{([^}]+)\}/)[1];
   assert.doesNotMatch(timelineStyle, /max-height|overflow-y:auto|overflow:auto/);
 });
@@ -6912,7 +7027,7 @@ test("detail timelines keep their order and action permissions for live and hist
   for (const kind of ["overview", "history"]) {
     let keys;
     for (const admin of [true, false]) {
-      panel._hass = { user: { is_admin: admin } };
+      panel._hass = { user: { is_admin: admin }, states: { "sensor.probe": { state: "0" } } };
       const items = panel._alertDetailsItems(kind, row);
       const current = items.map((item) => item.key);
       if (keys) assert.deepEqual(current, keys);

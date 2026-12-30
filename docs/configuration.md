@@ -112,7 +112,7 @@ The available-updates pack supports entity exclusions only. Remove an exclusion 
 
 Exceptions collapse to summaries with monitoring and delete controls. Disabling an exception hides its parameters without clearing their values. The main Save button saves page settings and pack activation; each drawer has its own Save button. An unfinished drawer does not block saving the page, and editing it does not reveal the general Save button.
 
-**Configure this monitoring** in an automatic alert's details opens its target and instability source as an unsaved draft. Missing or no-longer-applicable targets remain available for correction or removal.
+The **Rule** shortcut in an automatic alert's details opens its monitoring settings with the target and instability source as an unsaved draft. Missing or no-longer-applicable targets remain available for correction or removal.
 
 Disabling a target cancels its timers, queued notifications and reminders without a recovery notification; retained history indicates that monitoring was disabled. Changing a pending delay retains the original observation time. Compatible active and acknowledged alerts keep their identity.
 

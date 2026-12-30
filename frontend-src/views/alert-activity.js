@@ -1,3 +1,4 @@
+import { liveSignature, renderAlertMeter } from "../components/alert-measure.js";
 import { hydrateAlertFilters } from "../components/alert-table.js";
 import { esc } from "../utils/escaping.js";
 import { alertAppearance, alertThemeColor } from "../utils/constants.js";
@@ -20,12 +21,6 @@ function activitySymbol(row) {
 function activityIdentity(row) {
   return `${activitySymbol(row)}<span class="am-identity"><strong>${esc(row.rule)}</strong>
     <small>${esc([...new Set([row.area, row.entityName, row.integrationLabel].filter(Boolean))].join(" · "))}</small></span>`;
-}
-
-function liveSignature(active) {
-  const heights = [4,5,7,9,13,17,21,20,18,16,15,17,21,26,31,34,32,28,21,16,12,10,9,10,8,6,4];
-  return `<span class="am-bars am-signature" aria-hidden="true">${heights.map((height, i) =>
-    `<i style="height:${active ? height : 4}px;transform:translateY(${active ? Math.sin(i / 2.7) * 3 : 0}px)"></i>`).join("")}</span>`;
 }
 
 function liveSummary({ alerts, status, t, number, monitoring }) {
@@ -52,21 +47,9 @@ function liveSummary({ alerts, status, t, number, monitoring }) {
   </ha-card>`;
 }
 
-function liveMeasure(row, { t, number, monitoring, remaining, duration }) {
-  const start = Date.parse(row.detected);
-  const end = Date.parse(row.due);
-  if (row.status === "pending" && end > start) {
-    return `<div class="am-value"><strong data-due="${esc(row.due)}" data-start="${start}">${esc(monitoring ? remaining(row.due) : t("activity.paused"))}</strong>
-      <small>${esc(t("activity.delay", { duration: duration((end - start) / 1000) }))}</small></div>
-      <div aria-hidden="true" class="am-meter am-delay"></div>`;
-  }
-  const threshold = Number(row.source.condition_params?.threshold);
-  const level = Number(row.rawValue);
-  if (row.alertType === "battery" && row.source.condition_key === "automatic.battery"
-      && row.rawValue != null && level >= 0 && level <= 100 && threshold >= 0 && threshold <= 100) {
-    return `<div class="am-value"><strong>${esc(number(level))}<small> %</small></strong><small>${esc(t("activity.threshold", { value: number(threshold) }))}</small></div>
-      <div class="am-meter am-battery" aria-hidden="true" style="--filled:${level}%;--threshold:${threshold}%"></div>`;
-  }
+function liveMeasure(row, context) {
+  const meter = renderAlertMeter(row, context);
+  if (meter) return meter;
   const description = row.message || row.condition;
   const value = row.sequenceProgress || (row.value !== "—" ? row.value : "");
   return `<div class="am-value am-text">${value ? `<strong>${esc(value)}</strong>` : ""}

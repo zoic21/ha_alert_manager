@@ -882,7 +882,7 @@ function updateCountdowns() {
       if (node.dataset.start) {
         const start = Number(node.dataset.start);
         const elapsed = (Date.now() - start) / (Date.parse(node.dataset.due) - start);
-        node.closest(".am-card")?.querySelector(".am-delay")?.style.setProperty("--filled", `${100 * Math.max(0, Math.min(1, elapsed))}%`);
+        node.closest(".am-card, .alert-details-summary")?.querySelector(".am-delay")?.style.setProperty("--filled", `${100 * Math.max(0, Math.min(1, elapsed))}%`);
       }
     });
 }
@@ -1254,6 +1254,23 @@ function restorePanelState() {
     return true;
 }
 
+// An entity can change without changing the alert revision. Archived entries
+// only need a refresh when their available navigation targets change.
+function drawerTargetChanged(drawer, before, after) {
+    const row = drawer?.alertRow;
+    if (!row || drawer.reevaluating) return false;
+    const previous = before?.states?.[row.entityId];
+    const current = after?.states?.[row.entityId];
+    if (Boolean(previous) !== Boolean(current)
+      || before?.entities?.[row.entityId] !== after?.entities?.[row.entityId]
+      || before?.devices?.[row.deviceId] !== after?.devices?.[row.deviceId]
+      || previous?.attributes?.device_class !== current?.attributes?.device_class) return true;
+    return drawer.alertKind === "overview" && previous !== current && (
+      previous?.state !== current?.state || Boolean(row.source?.attribute)
+      || previous?.attributes?.unit_of_measurement !== current?.attributes?.unit_of_measurement
+    );
+}
+
 function setHass(value) {
     const language = value?.locale?.language || "en";
     const languageChanged = language !== this._language;
@@ -1269,6 +1286,8 @@ function setHass(value) {
     const ruleRegistriesChanged = ["entities", "devices", "areas"].some(
       (key) => value?.[key] !== this._hass?.[key],
     );
+    const drawer = this._alertDetailsDialog;
+    const targetChanged = drawerTargetChanged(drawer, this._hass, value);
     const wasReadOnly = this._readOnly;
     this._hass = value;
     if (wasReadOnly !== this._readOnly) {
@@ -1299,6 +1318,10 @@ function setHass(value) {
     const historyChanged = historyRevision !== this._historyRevision;
     this._historyRevision = historyRevision;
     this._updateHassReferences();
+    if (this.isConnected && this._config && targetChanged
+      && !(refreshAlerts && this._activeTab === "overview" && drawer.alertKind === "overview")) {
+      this._updateAlertDrawer(drawer, drawer.alertRow);
+    }
     if (this.isConnected && this._config && this._activeTab === "rules" && ruleRegistriesChanged) {
       this._refreshRulesData();
     }
@@ -1742,6 +1765,76 @@ function reportFormValidity(form, { includeDrawer = true } = {}) {
     if (drawer) valid = this._reportFormValidity(drawer) && valid;
   }
   return valid;
+}
+
+// Source: frontend-src/components/alert-measure.js
+function liveSignature(active) {
+  const heights = [4,5,7,9,13,17,21,20,18,16,15,17,21,26,31,34,32,28,21,16,12,10,9,10,8,6,4];
+  return `<span class="am-bars am-signature" aria-hidden="true">${heights.map((height, i) =>
+    `<i style="height:${active ? height : 4}px;transform:translateY(${active ? Math.sin(i / 2.7) * 3 : 0}px)"></i>`).join("")}</span>`;
+}
+
+function renderAlertMeter(row, { t, number, monitoring, remaining, duration, archived }, value = row.rawValue) {
+  const start = Date.parse(row.detected);
+  const end = Date.parse(row.due);
+  if (!archived && row.status === "pending" && !row.sequenceProgress && Number.isFinite(end)) {
+    const timed = end > start;
+    const clock = monitoring ? ` data-due="${esc(row.due)}"${timed ? ` data-start="${start}"` : ""}` : "";
+    const label = timed ? t("activity.delay", { duration: duration((end - start) / 1000) }) : t("overview.remaining");
+    return `<div class="am-value"><strong${clock}>${esc(monitoring ? remaining(row.due) : t("activity.paused"))}</strong>
+      <small>${esc(label)}</small></div>
+      ${timed ? '<div aria-hidden="true" class="am-meter am-delay"></div>' : ""}`;
+  }
+  if (row.alertType !== "battery" || row.source?.condition_key !== "automatic.battery") return "";
+  const threshold = Number(String(row.source.condition_params?.threshold ?? "").trim() || NaN);
+  const level = Number(String(value ?? "").trim() || NaN);
+  if (level >= 0 && level <= 100 && threshold >= 0 && threshold <= 100) {
+    return `${archived ? `<small class="alert-details-recorded">${esc(t("alert_details.trigger_value"))}</small>` : ""}<div class="am-value"><strong>${esc(number(level))}<small> %</small></strong><small>${esc(t("activity.threshold", { value: number(threshold) }))}</small></div>
+      <div class="am-meter am-battery" aria-hidden="true" style="--filled:${level}%;--threshold:${threshold}%"></div>`;
+  }
+  return "";
+}
+
+// A resolved entry must never borrow today's reading, threshold or version.
+function detailMeasure(row, items, context) {
+  const { archived, t, state, number } = context;
+  const item = (key) => items.find((entry) => entry.key === key);
+  const trigger = item("trigger-value");
+  const current = item("current-value");
+  const params = row.source?.condition_params ?? {};
+  const measured = (value, label) => value == null || value === "" || value === "—" ? {}
+    : { markup: `<div class="am-value"><strong>${esc(value)}</strong>${label ? `<small>${esc(label)}</small>` : ""}</div>` };
+  if (!archived && row.sequenceProgress) return measured(row.sequenceProgress, "");
+  const remaining = !archived && item("remaining");
+  if (remaining && !remaining.due) return measured(remaining.value, remaining.label);
+  const reading = archived || !state ? row.rawValue : state.state;
+  const meter = renderAlertMeter(row, context, reading);
+  if (meter) return { markup: meter, replacesCondition: !remaining };
+  if (row.alertType === "update_available") {
+    const latest = params.latest_version;
+    const installed = params.installed_version;
+    if (!latest) return {};
+    return {
+      ...measured(installed ? `${installed} → ${latest}` : latest, t("alert_details.version")),
+      replacesCondition: row.source?.condition_key?.startsWith("automatic.update_available_version"),
+    };
+  }
+  if (["unavailable", "connectivity", "unifi"].includes(row.alertType)) {
+    if (archived) return { ...measured(item("duration")?.value, t("table.columns.duration")), replacesDuration: true };
+    if (Number.isFinite(Date.parse(row.detected))) {
+      return { markup: `<div class="am-value"><strong data-timestamp="${esc(row.detected)}" data-timestamp-mode="relative"></strong><small>${esc(t("alert_details.detection"))}</small></div>` };
+    }
+  }
+  if (row.alertType === "flapping") return measured(trigger?.value, trigger?.label);
+  if (["period", "anomaly"].includes(row.source?.source) && Number.isFinite(params.value)) {
+    const format = (n) => [number(n), params.unit].filter(Boolean).join(" ");
+    return measured(format(params.value), Number.isFinite(params.reference)
+      ? t("alert_details.reference", { value: format(params.reference) }) : t("alert_details.period_value"));
+  }
+  if (["execution_errors", "integration_errors", "system_health", "backups"].includes(row.alertType)
+    || row.source?.condition_key === "automatic.battery_low") return {};
+  const main = archived || !current || current.value === "—" ? trigger : current;
+  return measured(main?.value, main?.label);
 }
 
 // Source: frontend-src/components/alert-table.js
@@ -2812,8 +2905,11 @@ function alertDetailsItems(kind, row) {
     const params = flapping ? row.source.condition_params ?? {} : {};
     const integrationError = row.source?.type === "integration_errors";
     const stoppedApp = row.source?.condition_key === "automatic.system_app_stopped";
-    const monitoringPack = !row.source?.rule_id && (this._packs ?? []).find((pack) => pack.id === row.source?.type);
+    // History uses the pack id as rule_id when there is no custom rule.
+    const automatic = !row.source?.rule_id || (kind === "history" && row.source.rule_id === row.source.type);
+    const monitoringPack = automatic && (this._packs ?? []).find((pack) => pack.id === row.source?.type);
     const monitoringSource = flapping ? (row.source?.source ?? row.source?.id?.replace(/^flapping:/, "") ?? "").split(":")[0] : "";
+    const customRule = row.customRule || (flapping && monitoringSource === "rule");
     const targetPack = flapping ? (this._packs ?? []).find((pack) => pack.id === monitoringSource) : monitoringPack;
     const targetState = this._hass?.states?.[row.entityId];
     const targetEntry = this._hass?.entities?.[row.entityId];
@@ -2821,7 +2917,8 @@ function alertDetailsItems(kind, row) {
     const targetExists = Boolean(targetState || targetEntry);
     const targetMatches = (!targetFilter.domain || [].concat(targetFilter.domain).includes(row.entityId?.split(".")[0]))
       && (!targetFilter.device_class || !targetState?.attributes?.device_class || [].concat(targetFilter.device_class).includes(targetState.attributes.device_class));
-    const canConfigureMonitoring = targetExists && targetMatches && !this._readOnly && monitoringPack && monitoringPack.available !== false && (!flapping || (this._packs ?? []).some((pack) => pack.id === monitoringSource && pack.available !== false));
+    const canConfigureMonitoring = targetExists && targetMatches && !this._readOnly
+      && monitoringPack && monitoringPack.available !== false && targetPack && targetPack.available !== false;
     const items = [
       ...(!this._readOnly && Object.hasOwn(healthPage, row.source?.type)
         ? [linked("health", this._t("table.columns.rule"), this._t(stoppedApp ? "alert_details.open_apps" : row.source.type === "backups" ? "alert_details.open_backup" : "alert_details.open_repairs"), "open-alert-health", { packId: row.source.type, ...(stoppedApp ? { apps: "true" } : {}) })] : []),
@@ -2832,16 +2929,16 @@ function alertDetailsItems(kind, row) {
       ...(kind !== "history" && row.status !== "pending" && row.expiresAt ? [{ key: "expires", label: this._t("alert_details.resolution_scheduled", { date: this._date(row.expiresAt) }), value: row.expiresAt }] : []),
       ...(row.automaticResolution ? [{ key: "resolution_reason", label: this._t("rules.resolution_reason"), value: this._t("rules.automatic_resolution") }] : []),
       { key: "condition", label: this._t("table.columns.condition"), value: row.condition },
-      this._readOnly ? { key: "entity-id", label: this._t("table.columns.entity_id"), value: row.entityId } : linked("entity-id", this._t("table.columns.entity_id"), row.entityId, "more-info", {
+      this._readOnly || !targetState ? { key: "entity-id", label: this._t("table.columns.entity_id"), value: row.entityId } : linked("entity-id", this._t("table.columns.entity_id"), row.entityId, "more-info", {
         entityId: row.entityId,
       }),
-      !this._readOnly && row.deviceId
+      !this._readOnly && row.deviceId && (!this._hass?.devices || this._hass.devices[row.deviceId])
         ? linked("device", this._t("table.columns.device"), row.device || row.deviceId, "open-alert-device", {
           deviceId: row.deviceId,
         })
         : { key: "device", label: this._t("table.columns.device"), value: row.device },
       { key: "area", label: this._t("table.columns.area"), value: row.area },
-      !this._readOnly && row.customRule && row.ruleId && (this._config?.rules ?? []).some(
+      !this._readOnly && customRule && row.ruleId && (this._config?.rules ?? []).some(
         (rule) => String(rule.id) === String(row.ruleId),
       )
         ? linked("rule", this._t("table.columns.rule"), row.rule, "open-alert-rule", {
@@ -2951,10 +3048,8 @@ function renderAlertDetails(context) {
     )).join("");
     const renderItems = (entries) => `${entries.map((item) => `<div class="alert-details-item${item.key === "entity-id" || String(item.value).length > 48 ? " alert-details-item-wide" : ""}" data-detail-key="${esc(item.key)}">
           <dt>${esc(item.label)}</dt>
-          <dd>${item.datetime
-            ? `<span class="alert-details-timestamp" data-action="toggle-alert-timestamp" data-timestamp="${esc(item.datetime)}" data-timestamp-mode="${item.relative ? "relative" : "absolute"}" role="button" tabindex="0">${esc(item.value)}</span>${item.suffix ? ` ${esc(item.suffix)}` : ""}`
-            : item.due
-            ? `<span data-due="${esc(item.due)}">${esc(item.value)}</span>`
+          <dd>${item.key === "entity-id"
+            ? `<div class="alert-details-copy"><span>${esc(item.value)}</span><ha-icon-button data-action="copy-alert-id" data-alert-id="${esc(item.value)}" aria-label="${esc(summary.copyEntityLabel)}" title="${esc(summary.copyEntityLabel)}"><ha-icon icon="mdi:content-copy"></ha-icon></ha-icon-button><span role="status"></span></div>`
             : item.action
             ? `<a class="alert-details-action table-cell-link" href="#" data-action="${esc(item.action)}"${attributes(item.data)}${item.ariaLabel ? ` aria-label="${esc(item.ariaLabel)}"` : ""}>${esc(item.value)}</a>`
             : esc(item.value)}</dd>
@@ -2963,14 +3058,14 @@ function renderAlertDetails(context) {
     const notifications = items.filter((item) => /^(notifications-|notification-)/.test(item.key));
     const identifier = items.find((item) => item.key === "alert-id");
     const timeline = items.filter((item) => timelineKeys.has(item.key));
-    const introduction = items.filter((item) => ["message", "condition"].includes(item.key));
+    const introduction = items.filter((item) => item.key === "message"
+      || (item.key === "condition" && !summary.measure.replacesCondition));
     const occurrences = items.find((item) => item.key === "flapping-occurrences");
     const sequence = items.find((item) => item.key === "sequence-steps");
     const triggerValue = items.find((item) => item.key === "trigger-value");
     const valueCaption = (value) => value === undefined || value === null || value === "" ? "" : `${summary.valueLabel} ${value}`;
     const resolutionReason = timeline.find((item) => item.key === "resolution_reason");
     const duration = timeline.find((item) => item.key === "duration");
-    const remaining = timeline.find((item) => item.key === "remaining");
     const eventKeys = new Set(["detected", "activated", "resolved", "acknowledged", "unacknowledged"]);
     const events = timeline.filter((item) => eventKeys.has(item.key) && !(sequence && item.key === "detected"))
       .map((item) => ({ ...item, date: item.value, value: item.label, label: item.key === "detected" ? valueCaption(triggerValue?.value) : item.key === "resolved" ? resolutionReason?.value || "" : item.suffix || "", type: item.key }));
@@ -3012,8 +3107,35 @@ function renderAlertDetails(context) {
       || (eventOrder[left.type] ?? 6) - (eventOrder[right.type] ?? 6));
     events.push(...reminders);
     const detailOrder = ["entity-id", "device", "rule", "integration", "area", "current-value", "history-occurrences"];
-    const details = items.filter((item) => !timelineKeys.has(item.key) && !notifications.includes(item) && !introduction.includes(item) && item !== identifier && item !== occurrences && item !== sequence && item !== triggerValue)
-      .sort((left, right) => detailOrder.indexOf(left.key) - detailOrder.indexOf(right.key));
+    const shortcuts = ["entity-id", "device", "rule", "monitoring", "coherence", "health", "integration"]
+      .map((key) => items.find((item) => item.key === key && item.action))
+      .filter(Boolean).map((item) => {
+        const [icon, label] = {
+          "entity-id": ["information-outline", summary.entityLabel],
+          device: ["devices", item.label],
+          rule: ["format-list-checks", item.label],
+          monitoring: ["format-list-checks", summary.ruleLabel],
+          coherence: ["check-network-outline", item.value],
+          health: ["open-in-new", item.value],
+          integration: ["puzzle-outline", item.label],
+        }[item.key];
+        const description = `${label} · ${item.value}`;
+        return `<a href="#" class="table-cell-link" data-action="${esc(item.action)}"${attributes(item.data)} aria-label="${esc(description)}" title="${esc(description)}"><ha-icon icon="mdi:${icon}" aria-hidden="true"></ha-icon>${esc(label)}</a>`;
+      }).join("");
+    const details = detailOrder.map((key) => items.find((item) => item.key === key)).filter(Boolean)
+      .map((item) => item.key === "history-occurrences" ? item : { ...item, action: null });
+    const eventIcons = {
+      detected: summary.typeIcon, activated: "mdi:bell-ring-outline", resolved: "mdi:check-circle-outline",
+      acknowledged: "mdi:check-all", unacknowledged: "mdi:undo-variant", flapping: "mdi:pulse",
+      step: "mdi:check", "step-pending": "mdi:timer-sand", reminder: "mdi:bell-outline",
+    };
+    const detected = timeline.find((item) => item.key === "detected")?.datetime;
+    const activated = timeline.find((item) => item.key === "activated")?.datetime;
+    for (const event of events) {
+      const start = event.type === "activated" ? detected : event.type === "notification-alert" ? activated : null;
+      const elapsed = (Date.parse(event.datetime) - Date.parse(start)) / 1000;
+      if (elapsed >= 1 && !sequence) event.delay = summary.elapsed(elapsed, event.type);
+    }
     return `${summary.menuAction || summary.reevaluateLabel ? `<ha-dropdown slot="actionItems" data-alert-details-menu data-alert-id="${esc(summary.alertId)}" size="m" placement="bottom-end">
       <ha-icon-button slot="trigger" aria-label="${esc(summary.menuAriaLabel)}" title="${esc(summary.menuAriaLabel)}"><ha-svg-icon path="${MDI_DOTS_VERTICAL}"></ha-svg-icon></ha-icon-button>
       ${summary.menuAction ? `<ha-dropdown-item value="${esc(summary.menuAction)}"${summary.menuAction === "delete-history-detail" ? ' variant="danger"' : ""}><ha-icon slot="icon" icon="${esc(summary.menuIcon)}"></ha-icon>${esc(summary.menuLabel)}</ha-dropdown-item>` : ""}
@@ -3021,26 +3143,38 @@ function renderAlertDetails(context) {
       ${summary.reevaluateLabel ? `<ha-dropdown-item value="reevaluate"><ha-icon slot="icon" icon="mdi:refresh"></ha-icon>${esc(summary.reevaluateLabel)}</ha-dropdown-item>` : ""}
     </ha-dropdown>` : ""}
     ${renderAlertDetailsNotice(notice)}
-    <section class="alert-details-summary alert-details-status-${esc(summary.status)}" style="--alert-icon-color:${esc(summary.iconColor)}">
-      <span class="alert-details-status-icon" aria-hidden="true"><ha-icon icon="${esc(summary.icon)}"></ha-icon></span>
-      <span class="alert-details-status-label">${esc(summary.statusLabel)}</span>
+    <span class="am-badge ${esc(summary.status)}" data-detail-status style="--alert-icon-color:${esc(summary.iconColor)}" title="${esc(summary.statusLabel)}" aria-label="${esc(summary.statusLabel)}">
+      <ha-icon icon="${esc(summary.icon)}" aria-hidden="true"></ha-icon><span class="alert-details-status-label">${esc(summary.shortStatus)}</span>
+    </span>
+    <section class="alert-details-summary alert-details-status-${esc(summary.status)}" style="--symbol:${esc(summary.typeColor)}">
+      <div class="am-row">
+        <span class="am-symbol" aria-hidden="true"><ha-icon icon="${esc(summary.typeIcon)}"></ha-icon></span>
+        <span class="am-identity"><strong>${esc(summary.name)}</strong>${summary.subtitle ? `<small>${esc(summary.subtitle)}</small>` : ""}</span>
+        ${liveSignature(true)}
+      </div>
+      ${summary.measure.markup || ""}
+      ${introduction.length ? `<dl class="alert-details-introduction">${renderItems(introduction)}</dl>` : ""}
+      ${shortcuts ? `<div class="alert-details-shortcuts">${shortcuts}</div>` : ""}
     </section>
     ${summary.labels?.length ? `<div class="alert-details-labels">${summary.labels.map((label) => `<ha-label dense${label.color ? ` color="${esc(label.color)}"` : ""} title="${esc(label.description || label.name)}">${esc(label.name)}${label.icon ? `<ha-icon slot="icon" icon="${esc(label.icon)}"></ha-icon>` : ""}</ha-label>`).join("")}</div>` : ""}
-    ${introduction.length ? `<dl class="alert-details-introduction">${renderItems(introduction)}</dl>` : ""}
-    ${details.length ? `<ha-card outlined class="alert-details-card"><dl class="alert-details-grid">${renderItems(details)}</dl></ha-card>` : ""}
-    <ha-card outlined class="alert-details-card" data-alert-timeline>
-      <h3 class="alert-details-timeline-heading">${esc(summary.timelineLabel)}${duration ? ` · ${esc(duration.value)}` : remaining ? ` · <span${remaining.due ? ` data-due="${esc(remaining.due)}"` : ""}>${esc(remaining.value)}</span>` : ""}</h3>
+    <ha-card outlined class="alert-details-card" style="--alert-type-color:${esc(summary.typeColor)}" data-alert-timeline>
+      <h3 class="alert-details-timeline-heading">${esc(summary.timelineLabel)}${duration && !summary.measure.replacesDuration ? ` · ${esc(duration.value)}` : ""}</h3>
       <ol class="alert-details-sequence-timeline">${events.map((event) => `<li class="alert-details-sequence-step" data-event-type="${esc(event.type)}">
+        <span class="alert-details-event-icon" aria-hidden="true"><ha-icon icon="${esc(eventIcons[event.type] || "mdi:send-outline")}"></ha-icon></span>
         <div class="alert-details-sequence-entry"><span class="alert-details-sequence-value">${esc(event.value)}</span>
           ${event.datetime || event.actorIcon ? `<span class="alert-details-event-meta">${renderTimelineActor(event)}${event.datetime ? `<span class="alert-details-timestamp" data-action="toggle-alert-timestamp" data-timestamp="${esc(event.datetime)}" data-timestamp-mode="absolute" role="button" tabindex="0">${esc(event.date)}</span>` : ""}</span>` : ""}
         </div>
-        ${(event.label !== "" && event.label !== undefined && event.label !== null) || event.condition ? `<div class="alert-details-sequence-caption"><span>${esc(event.label)}</span>${event.condition ? `<span> · ${esc(event.condition)}</span>` : ""}${event.countdown ? ` · <span data-sequence-countdown data-started-at="${esc(event.countdown.startedAt)}" data-mode="${esc(event.countdown.mode)}" data-minimum="${esc(event.countdown.minimum)}" data-maximum="${esc(event.countdown.maximum)}">${esc(event.countdown.text)}</span>` : ""}</div>` : ""}
+        ${(event.label !== "" && event.label !== undefined && event.label !== null) || event.condition || event.delay ? `<div class="alert-details-sequence-caption"><span>${esc([event.label, event.delay].filter(Boolean).join(" · "))}</span>${event.condition ? `<span> · ${esc(event.condition)}</span>` : ""}${event.countdown ? ` · <span data-sequence-countdown data-started-at="${esc(event.countdown.startedAt)}" data-mode="${esc(event.countdown.mode)}" data-minimum="${esc(event.countdown.minimum)}" data-maximum="${esc(event.countdown.maximum)}">${esc(event.countdown.text)}</span>` : ""}</div>` : ""}
         ${event.deadline ? `<div class="alert-details-sequence-caption">${esc(event.deadline)}</div>` : ""}
       </li>`).join("")}</ol>
       ${sequence && !sequence.steps.length ? `<p class="alert-details-occurrence-unavailable">${esc(sequence.unavailable)}</p>` : ""}
       ${occurrences && !occurrences.groups.length ? `<p class="alert-details-occurrence-unavailable">${esc(occurrences.value)}</p>` : ""}
     </ha-card>
-    ${identifier ? `<div class="alert-details-identifier" data-detail-key="alert-id"><span>${esc(identifier.label)}</span><span class="alert-details-identifier-value" data-action="toggle-alert-id" role="button" tabindex="0" aria-expanded="false" aria-label="${esc(summary.expandIdLabel)}" title="${esc(identifier.value)}">${esc(identifier.value)}</span><ha-icon-button data-action="copy-alert-id" data-alert-id="${esc(identifier.value)}" aria-label="${esc(summary.copyLabel)}" title="${esc(summary.copyLabel)}"><ha-icon icon="mdi:content-copy"></ha-icon></ha-icon-button><span class="alert-details-copy-status" role="status"></span></div>` : ""}`;
+    <ha-expansion-panel class="alert-details-technical" header="${esc(summary.technicalLabel)}">
+      <ha-icon slot="leading-icon" icon="mdi:code-braces" aria-hidden="true"></ha-icon>
+      <dl class="alert-details-grid">${renderItems(details)}</dl>
+      ${identifier ? `<div class="alert-details-identifier" data-detail-key="alert-id"><span>${esc(identifier.label)}</span><span class="alert-details-identifier-value" data-action="toggle-alert-id" role="button" tabindex="0" aria-expanded="false" aria-label="${esc(summary.expandIdLabel)}" title="${esc(identifier.value)}">${esc(identifier.value)}</span><ha-icon-button data-action="copy-alert-id" data-alert-id="${esc(identifier.value)}" aria-label="${esc(summary.copyLabel)}" title="${esc(summary.copyLabel)}"><ha-icon icon="mdi:content-copy"></ha-icon></ha-icon-button><span class="alert-details-copy-status" role="status"></span></div>` : ""}
+    </ha-expansion-panel>`;
 }
 
 function hydrateAlertDetailTimestamps(root = this._alertDetailsDialog) {
@@ -3074,6 +3208,17 @@ function hydrateAlertDetailTimestamps(root = this._alertDetailsDialog) {
 
 function renderAlertDetailsPanel(kind, row) {
     const appearance = alertAppearance(row.alertType, row.status);
+    const type = alertAppearance(row.alertType);
+    const items = this._alertDetailsItems(kind, row);
+    const history = kind === "history";
+    const name = (row.entityName !== "—" && row.entityName) || row.device || row.entityId || row.rule;
+    const subtitle = [...new Set([row.area, row.integrationLabel].filter((part) => part && part !== name))].join(" · ");
+    const measure = detailMeasure(row, items, {
+      archived: history, state: history ? null : this._hass?.states?.[row.entityId],
+      t: (key, values) => this._t(key, values), monitoring: this._monitoringEnabled,
+      remaining: (due) => this._remaining(due), duration: (seconds) => this._durationText(seconds, 2),
+      number: new Intl.NumberFormat(this._language, { maximumFractionDigits: 5 }).format,
+    });
     const menuAction = this._readOnly ? "" : kind === "overview" && row.status === "active"
       ? "acknowledge"
       : kind === "overview" && row.status === "acknowledged"
@@ -3082,12 +3227,20 @@ function renderAlertDetailsPanel(kind, row) {
     return renderAlertDetails({
       notice: this._alertDetailsDialog?.alertId === row.id
         ? this._alertDetailsDialog.notice : null,
-      items: this._alertDetailsItems(kind, row),
+      items,
       summary: {
+        name, subtitle, measure,
+        typeIcon: type.icon,
+        typeColor: alertThemeColor(type.color),
+        shortStatus: history ? row.statusLabel : this._t(`overview.status_${row.status}`),
+        entityLabel: this._t("table.columns.entity"),
+        ruleLabel: this._t("table.columns.rule"),
+        technicalLabel: this._t("rules.test.details"),
+        elapsed: (seconds, event) => this._t(event === "activated" ? "alert_details.after_detection" : "alert_details.after_activation", { duration: this._durationText(seconds, 2) }),
         alertId: row.id,
         timelineLabel: this._t("alert_details.timeline"),
         valueLabel: this._t("alert_details.value_prefix"),
-        notificationsLabel: this._t("alert_details.notifications_title"),
+        copyEntityLabel: this._t("alert_details.copy_entity_id"),
         copyLabel: this._t("alert_details.copy_id"),
         expandIdLabel: this._t("alert_details.expand_id"),
         icon: appearance.icon,
@@ -3112,7 +3265,8 @@ function renderAlertDetailsPanel(kind, row) {
 // Keep the sheet, resize handle and close button mounted across live revisions.
 function updateAlertDrawer(dialog, row, mount = false) {
     dialog.alertRow = row;
-    const title = row?.entityName || row?.entityId || dialog.headerTitle;
+    const title = row?.rule || row?.entityName || row?.entityId || dialog.headerTitle;
+    const expanded = dialog.querySelector?.(".alert-details-technical")?.expanded;
     dialog.headerTitle = title;
     if (mount) {
       const drawer = `<ha-card outlined class="side-drawer alert-details-drawer" role="dialog" aria-modal="false" aria-label="${esc(title)}">
@@ -3135,7 +3289,10 @@ function updateAlertDrawer(dialog, row, mount = false) {
       ? this._renderAlertDetails(dialog.alertKind, row)
       : renderAlertDetailsNotice(dialog.notice);
     if (header) {
-      header.querySelector('[slot="title"]').textContent = title;
+      const heading = header.querySelector('[slot="title"]');
+      heading.textContent = title;
+      const badge = content.querySelector("[data-detail-status]");
+      if (badge) heading.append(badge);
       header.parentElement.setAttribute("aria-label", title);
       const oldMenu = header.querySelector("[data-alert-details-menu]");
       const menu = content.querySelector("[data-alert-details-menu]");
@@ -3145,6 +3302,8 @@ function updateAlertDrawer(dialog, row, mount = false) {
         if (menu) header.append(menu);
       }
     }
+    const technical = content.querySelector?.(".alert-details-technical");
+    if (expanded && technical) technical.expanded = true;
     this._hydrateAlertDetailTimestamps(dialog);
     content.scrollTop = scrollTop;
 }
@@ -3160,6 +3319,7 @@ function openAlertDetails(kind, row) {
     this._updateAlertDrawer(dialog, row, true);
     // Outside hass-tabs-subpage, so neither its layout nor its scroll offset changes.
     this.shadowRoot.append(dialog);
+    if (row.status === "pending") this._updateCountdowns();
     syncSideDrawer.call(this);
     void this._refreshHistory();
 }
@@ -7409,12 +7569,6 @@ function activityIdentity(row) {
     <small>${esc([...new Set([row.area, row.entityName, row.integrationLabel].filter(Boolean))].join(" · "))}</small></span>`;
 }
 
-function liveSignature(active) {
-  const heights = [4,5,7,9,13,17,21,20,18,16,15,17,21,26,31,34,32,28,21,16,12,10,9,10,8,6,4];
-  return `<span class="am-bars am-signature" aria-hidden="true">${heights.map((height, i) =>
-    `<i style="height:${active ? height : 4}px;transform:translateY(${active ? Math.sin(i / 2.7) * 3 : 0}px)"></i>`).join("")}</span>`;
-}
-
 function liveSummary({ alerts, status, t, number, monitoring }) {
   const active = Number(alerts.active_count ?? 0);
   const primary = active
@@ -7439,21 +7593,9 @@ function liveSummary({ alerts, status, t, number, monitoring }) {
   </ha-card>`;
 }
 
-function liveMeasure(row, { t, number, monitoring, remaining, duration }) {
-  const start = Date.parse(row.detected);
-  const end = Date.parse(row.due);
-  if (row.status === "pending" && end > start) {
-    return `<div class="am-value"><strong data-due="${esc(row.due)}" data-start="${start}">${esc(monitoring ? remaining(row.due) : t("activity.paused"))}</strong>
-      <small>${esc(t("activity.delay", { duration: duration((end - start) / 1000) }))}</small></div>
-      <div aria-hidden="true" class="am-meter am-delay"></div>`;
-  }
-  const threshold = Number(row.source.condition_params?.threshold);
-  const level = Number(row.rawValue);
-  if (row.alertType === "battery" && row.source.condition_key === "automatic.battery"
-      && row.rawValue != null && level >= 0 && level <= 100 && threshold >= 0 && threshold <= 100) {
-    return `<div class="am-value"><strong>${esc(number(level))}<small> %</small></strong><small>${esc(t("activity.threshold", { value: number(threshold) }))}</small></div>
-      <div class="am-meter am-battery" aria-hidden="true" style="--filled:${level}%;--threshold:${threshold}%"></div>`;
-  }
+function liveMeasure(row, context) {
+  const meter = renderAlertMeter(row, context);
+  if (meter) return meter;
   const description = row.message || row.condition;
   const value = row.sequenceProgress || (row.value !== "—" ? row.value : "");
   return `<div class="am-value am-text">${value ? `<strong>${esc(value)}</strong>` : ""}
@@ -11350,10 +11492,29 @@ const tableStyles = `
     --ha-dialog-header-white-space: normal;
     --ha-dialog-header-title-height: auto;
   }
-  .alert-details-drawer [slot="title"] { overflow-wrap: anywhere; }
+  .alert-details-drawer [slot="title"] {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    min-width: 0;
+    gap: 6px;
+    overflow-wrap: anywhere;
+  }
+  .alert-details-drawer [data-detail-status].active {
+    --symbol: color-mix(in srgb, var(--error-color) 76%, var(--primary-text-color));
+  }
+  .alert-details-drawer [data-detail-status] {
+    --symbol: var(--alert-icon-color);
+    line-height: 1.3;
+    font-weight: var(--ha-font-weight-medium, 500);
+  }
   .alert-details-drawer .alert-details-body {
+    container-type: inline-size;
+    --am-line: var(--divider-color);
     padding: var(--ha-space-4, 16px);
     background: var(--card-background-color);
+    font-variant-numeric: tabular-nums;
   }
   .timed-acknowledgement-dialog {
     --ha-dialog-width-sm: 420px;
@@ -11398,43 +11559,77 @@ const tableStyles = `
     margin-bottom: var(--ha-space-4, 16px);
   }
   .alert-details-summary {
-    display: flex;
     flex-shrink: 0;
-    align-items: center;
-    gap: var(--ha-space-3, 12px);
+    padding: var(--ha-space-4, 16px);
     margin-bottom: var(--ha-space-4, 16px);
-    padding: 8px var(--ha-space-4, 16px);
-    border-radius: var(--ha-border-radius-lg, 12px);
-    background: color-mix(in srgb, var(--alert-icon-color) 10%, transparent);
+    border-radius: var(--ha-border-radius-xl, 16px);
+    background: radial-gradient(ellipse at top right, color-mix(in srgb, var(--symbol) 10%, transparent), transparent 76%),
+      color-mix(in srgb, var(--primary-text-color) 4%, var(--card-background-color));
     color: var(--primary-text-color);
   }
-  .alert-details-status-icon {
-    color: var(--alert-icon-color);
-    --mdc-icon-size: 22px;
-    display: inline-flex;
-    width: 28px;
-    height: 28px;
-    flex: none;
+  .alert-details-summary .am-identity strong { font-size: var(--ha-font-size-l, 16px); }
+  .alert-details-summary .am-identity small, .alert-details-summary .am-value > small {
+    display: block;
+    font-size: var(--ha-font-size-s, 13px);
+    color: var(--secondary-text-color);
+  }
+  .alert-details-summary .am-signature { width: min(22%, 112px); margin: 0; flex: none; }
+  .alert-details-recorded {
+    display: block;
+    margin: 14px 0 -12px;
+    color: var(--secondary-text-color);
+  }
+  .alert-details-summary .am-value { flex-wrap: wrap; gap: 4px 12px; }
+  .alert-details-summary .am-value strong { min-width: 0; }
+  .alert-details-summary .am-value:has(+ .am-meter) strong { font-size: 32px; }
+  .alert-details-summary .am-battery::before { background: var(--symbol); }
+  .alert-details-shortcuts {
+    display: flex;
+    border-top: 1px solid var(--divider-color);
+    padding-top: 4px;
+    margin: 16px 0 -12px;
+  }
+  .alert-details-shortcuts a {
+    flex: 1;
+    display: flex;
+    min-width: 0;
+    min-height: 44px;
     align-items: center;
     justify-content: center;
-    border-radius: var(--ha-border-radius-circle, 50%);
-    background: color-mix(in srgb, currentColor 12%, transparent);
-  }
-  .alert-details-status-icon ha-icon {
-    width: 22px;
-    height: 22px;
-  }
-  .alert-details-status-label {
+    gap: 6px;
+    position: relative;
+    text-align: center;
+    overflow-wrap: anywhere;
     font-size: var(--ha-font-size-m, 14px);
-    font-weight: var(--ha-font-weight-bold, 700);
-    letter-spacing: .04em;
-    text-transform: uppercase;
+    font-weight: var(--ha-font-weight-medium, 500);
   }
+  .alert-details-shortcuts ha-icon { --mdc-icon-size: 18px; }
+  .alert-details-shortcuts a + a::before {
+    content: "";
+    position: absolute;
+    inset-inline-start: 0;
+    height: 18px;
+    border-inline-start: 1px solid var(--divider-color);
+  }
+  .alert-details-technical {
+    display: block;
+    margin-top: 12px;
+    --expansion-panel-summary-padding: 0 12px;
+  }
+  .alert-details-technical .alert-details-identifier {
+    margin: 0 16px 8px;
+    border-top: 1px solid var(--divider-color);
+  }
+  .alert-details-copy { display: flex; align-items: center; gap: 4px; }
+  .alert-details-copy span { min-width: 0; overflow-wrap: anywhere; }
+  .alert-details-copy ha-icon-button { flex: none; margin-inline-start: auto; }
   .alert-details-card {
     display: block;
     overflow: hidden;
     flex-shrink: 0;
-    border-radius: var(--ha-card-border-radius, var(--ha-border-radius-lg, 12px));
+    --ha-card-border-width: 0;
+    --ha-card-box-shadow: none;
+    border: 0;
     box-shadow: none;
   }
   .alert-details-item dt {
@@ -11444,38 +11639,44 @@ const tableStyles = `
   }
   .alert-details-timeline-heading {
     margin: 0;
-    padding: 16px 16px 0;
-    font-size: var(--ha-font-size-m, 14px);
-    font-weight: var(--ha-font-weight-medium, 500);
-  }
-  .alert-details-occurrence-groups {
-    max-height: 240px;
-    overflow-y: auto;
-    padding: 0 var(--ha-space-4, 16px) var(--ha-space-4, 16px);
+    padding: 4px 0 8px;
+    font-size: var(--ha-font-size-l, 16px);
+    font-weight: var(--ha-font-weight-bold, 600);
   }
   .alert-details-sequence-timeline {
     list-style: none;
     margin: 0;
-    padding: 0 16px 16px;
+    padding: 0;
   }
   .alert-details-sequence-step {
     position: relative;
-    margin-inline-start: 6px;
-    padding: 12px 0 12px 22px;
-    border-inline-start: 2px solid var(--divider-color);
+    padding: 11px 0;
+    padding-inline-start: 46px;
+    min-height: 34px;
   }
-  .alert-details-sequence-step::before {
+  .alert-details-sequence-step:not(:last-child)::before {
     content: "";
     position: absolute;
-    inset-inline-start: -6px;
-    top: 18px;
-    width: 10px;
-    height: 10px;
-    border-radius: 50%;
-    background: var(--timeline-event-color, var(--primary-color));
-    box-shadow: 0 0 0 4px var(--card-background-color);
+    inset-inline-start: 16px;
+    top: 28px;
+    bottom: -28px;
+    border-inline-start: 2px solid var(--divider-color);
   }
-  [data-event-type="step-pending"], [data-event-type="detected"] { --timeline-event-color: var(--warning-color); }
+  .alert-details-event-icon {
+    position: absolute;
+    inset-inline-start: 0;
+    top: 11px;
+    display: grid;
+    place-items: center;
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    --mdc-icon-size: 17px;
+    color: var(--timeline-event-color, var(--primary-color));
+    background: color-mix(in srgb, currentColor 12%, var(--card-background-color));
+  }
+  [data-event-type="detected"] { --timeline-event-color: var(--alert-type-color); }
+  [data-event-type="step-pending"] { --timeline-event-color: var(--warning-color); }
   [data-event-type="activated"] { --timeline-event-color: var(--error-color); }
   [data-event-type="resolved"] { --timeline-event-color: var(--success-color); }
   [data-event-type="acknowledged"] { --timeline-event-color: var(--info-color); }
@@ -11488,7 +11689,7 @@ const tableStyles = `
     align-items: baseline;
     flex-wrap: wrap;
     justify-content: space-between;
-    gap: 4px 16px;
+    gap: 4px 10px;
     font-variant-numeric: tabular-nums;
   }
   .alert-details-event-meta {
@@ -11505,7 +11706,7 @@ const tableStyles = `
     flex: none;
     font-size: var(--ha-font-size-s, 12px);
   }
-  .alert-details-sequence-value { overflow-wrap: anywhere; min-width: 0; }
+  .alert-details-sequence-value { overflow-wrap: anywhere; min-width: 0; font-weight: 600; }
   .alert-details-sequence-entry .alert-details-timestamp {
     color: var(--secondary-text-color);
     font-size: var(--ha-font-size-s, 12px);
@@ -11565,8 +11766,8 @@ const tableStyles = `
   }
   .alert-details-introduction {
     flex-shrink: 0;
-    margin: 0 0 16px;
-    padding: 0 4px;
+    margin: 12px 0 0;
+    padding: 0;
   }
   .alert-details-introduction .alert-details-item {
     display: block;
@@ -11615,9 +11816,6 @@ const tableStyles = `
   }
   .alert-details-grid .alert-details-item-wide {
     grid-column: 1 / -1;
-  }
-  .alert-details-card + .alert-details-card {
-    margin-top: 12px;
   }
   .alert-details-section-title {
     margin: 0;
@@ -14142,6 +14340,16 @@ const responsiveStyles = `
     }
   }
 
+  @container (max-width: 375px) {
+    .alert-details-summary { padding-inline: 12px; }
+    .alert-details-summary .am-row { gap: 8px; }
+    .alert-details-summary .am-symbol { width: 36px; height: 36px; }
+    .alert-details-summary .am-signature { width: 19%; }
+    .alert-details-shortcuts a { flex-direction: column; gap: 4px; min-height: 52px; font-size: var(--ha-font-size-s, 13px); }
+    .alert-details-technical .alert-details-grid { grid-template-columns: minmax(0, 1fr); }
+    .alert-details-sequence-step { padding-inline-start: 42px; }
+  }
+
   /* Medium screens */
   @media (max-width: 1000px) {
     .summary {
@@ -14160,7 +14368,7 @@ const responsiveStyles = `
     .am-cards { grid-template-columns: minmax(0, 1fr); }
     .am-activity .am-live { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 0; }
     .am-primary { grid-row: 1; grid-column: 1 / -1; padding-inline-end: 30%; }
-    .am-signature { grid-row: 1; grid-column: 2; justify-self: end; width: min(53%, 156px); margin-inline-end: 12px; pointer-events: none; }
+    .am-live .am-signature { grid-row: 1; grid-column: 2; justify-self: end; width: min(53%, 156px); margin-inline-end: 12px; pointer-events: none; }
     .am-activity .am-count { border-radius: 0; border-top: 1px solid var(--am-line); min-height: 46px; gap: 5px; padding: 5px; }
     .am-count.pending::before { display: none; }
     .am-count span { display: flex; align-items: center; gap: 6px; }
@@ -14368,9 +14576,6 @@ const responsiveStyles = `
       grid-template-columns: minmax(90px, .7fr) minmax(0, 1.3fr);
       gap: var(--ha-space-3, 12px);
       padding: 7px var(--ha-space-3, 12px);
-    }
-    .alert-details-summary {
-      padding: 8px 12px;
     }
     .alert-details-section-title {
       padding-inline: 12px;

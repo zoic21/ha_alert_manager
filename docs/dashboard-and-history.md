@@ -28,7 +28,11 @@ When a condition clears, the alert is resolved and can be retained in History. A
 
 Use the filter button next to the search field to refine the list. Administrators can use the selection button for bulk actions. Open an alert to see its triggering and current values, contextual access to the entity, notification deliveries and previous occurrences. Numeric display follows Home Assistant's entity precision and the user's number format without changing stored values.
 
-Alert details show Home Assistant labels below the status, including labels from the
+Alerts and the history journal open the same drawer over the page. The header shows the rule and status. Its menu contains the available actions, including acknowledgement, reevaluation or deletion of a history entry. The summary shows the relevant reading, such as a battery level and threshold, available update or remaining delay. Resolved alerts use their recorded readings.
+
+Administrators can use **Entity** for Home Assistant's more-info dialog, **Device** for the device page and **Rule** for the custom rule or automatic monitoring settings. Only applicable links appear. Alerts about backups, repairs, apps, integrations or consistency checks link to their corresponding pages. Expand **Technical details** to copy the entity or alert ID.
+
+Alert details show Home Assistant labels below the summary, including labels from the
 rule or automatic pack, entity and device. Active, pending and acknowledged alerts
 use current labels. On resolution, their IDs, names, colors and icons are saved in
 history and retained across restarts, even if a label is later edited or deleted.
@@ -59,7 +63,7 @@ Upcoming alerts show an orange clock. Acknowledged alerts show a blue check mark
 
 Alert details always show a chronological timeline in pending, active and historical views. Colored markers distinguish detection, activation, resolution, sequence steps, acknowledgement and notification deliveries. Values appear with their recorded units; transitions show departure → arrival, and completed sequences retain observed step values, times and durations. Older occurrences without recorded sequence evidence show that it is unavailable.
 
-The heading shows the duration or pending countdown. Expiration and temporary-acknowledgement deadlines appear beside their lifecycle events. Today's events display the time only; older events retain their date. The dialog uses a single scroll area rather than a collapsed timeline or a second scrollbar.
+The summary shows the pending countdown. Resolved entries show their duration in the summary or the timeline heading. Expiration and temporary-acknowledgement deadlines appear beside their lifecycle events. Today's events display the time only; older events retain their date. The dialog uses a single scroll area rather than a collapsed timeline or a second scrollbar.
 
 Activation and recovery deliveries show send times and profile names. A combined activation/recovery is identified as one delivery; reminders are summarized by count and profiles. The ten latest acknowledgement/unacknowledgement actions, including automatic expiry, retain their timestamps and known actors across resolution and restarts. Older actions drop off this bounded list. Known users use their Home Assistant badge; automation/script origins are identified when available, without guessing unknown actors.
 

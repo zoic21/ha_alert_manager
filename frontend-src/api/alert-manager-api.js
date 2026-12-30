@@ -52,6 +52,23 @@ export function restorePanelState() {
     return true;
 }
 
+// An entity can change without changing the alert revision. Archived entries
+// only need a refresh when their available navigation targets change.
+function drawerTargetChanged(drawer, before, after) {
+    const row = drawer?.alertRow;
+    if (!row || drawer.reevaluating) return false;
+    const previous = before?.states?.[row.entityId];
+    const current = after?.states?.[row.entityId];
+    if (Boolean(previous) !== Boolean(current)
+      || before?.entities?.[row.entityId] !== after?.entities?.[row.entityId]
+      || before?.devices?.[row.deviceId] !== after?.devices?.[row.deviceId]
+      || previous?.attributes?.device_class !== current?.attributes?.device_class) return true;
+    return drawer.alertKind === "overview" && previous !== current && (
+      previous?.state !== current?.state || Boolean(row.source?.attribute)
+      || previous?.attributes?.unit_of_measurement !== current?.attributes?.unit_of_measurement
+    );
+}
+
 export function setHass(value) {
     const language = value?.locale?.language || "en";
     const languageChanged = language !== this._language;
@@ -67,6 +84,8 @@ export function setHass(value) {
     const ruleRegistriesChanged = ["entities", "devices", "areas"].some(
       (key) => value?.[key] !== this._hass?.[key],
     );
+    const drawer = this._alertDetailsDialog;
+    const targetChanged = drawerTargetChanged(drawer, this._hass, value);
     const wasReadOnly = this._readOnly;
     this._hass = value;
     if (wasReadOnly !== this._readOnly) {
@@ -97,6 +116,10 @@ export function setHass(value) {
     const historyChanged = historyRevision !== this._historyRevision;
     this._historyRevision = historyRevision;
     this._updateHassReferences();
+    if (this.isConnected && this._config && targetChanged
+      && !(refreshAlerts && this._activeTab === "overview" && drawer.alertKind === "overview")) {
+      this._updateAlertDrawer(drawer, drawer.alertRow);
+    }
     if (this.isConnected && this._config && this._activeTab === "rules" && ruleRegistriesChanged) {
       this._refreshRulesData();
     }

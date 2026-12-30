@@ -1,3 +1,4 @@
+import { liveSignature, detailMeasure } from "./alert-measure.js";
 import { entityDisplayName, sequenceCountdown } from "../utils/formatting.js";
 import { navigate } from "../utils/navigation.js";
 export { navigate };
@@ -1078,8 +1079,11 @@ export function alertDetailsItems(kind, row) {
     const params = flapping ? row.source.condition_params ?? {} : {};
     const integrationError = row.source?.type === "integration_errors";
     const stoppedApp = row.source?.condition_key === "automatic.system_app_stopped";
-    const monitoringPack = !row.source?.rule_id && (this._packs ?? []).find((pack) => pack.id === row.source?.type);
+    // History uses the pack id as rule_id when there is no custom rule.
+    const automatic = !row.source?.rule_id || (kind === "history" && row.source.rule_id === row.source.type);
+    const monitoringPack = automatic && (this._packs ?? []).find((pack) => pack.id === row.source?.type);
     const monitoringSource = flapping ? (row.source?.source ?? row.source?.id?.replace(/^flapping:/, "") ?? "").split(":")[0] : "";
+    const customRule = row.customRule || (flapping && monitoringSource === "rule");
     const targetPack = flapping ? (this._packs ?? []).find((pack) => pack.id === monitoringSource) : monitoringPack;
     const targetState = this._hass?.states?.[row.entityId];
     const targetEntry = this._hass?.entities?.[row.entityId];
@@ -1087,7 +1091,8 @@ export function alertDetailsItems(kind, row) {
     const targetExists = Boolean(targetState || targetEntry);
     const targetMatches = (!targetFilter.domain || [].concat(targetFilter.domain).includes(row.entityId?.split(".")[0]))
       && (!targetFilter.device_class || !targetState?.attributes?.device_class || [].concat(targetFilter.device_class).includes(targetState.attributes.device_class));
-    const canConfigureMonitoring = targetExists && targetMatches && !this._readOnly && monitoringPack && monitoringPack.available !== false && (!flapping || (this._packs ?? []).some((pack) => pack.id === monitoringSource && pack.available !== false));
+    const canConfigureMonitoring = targetExists && targetMatches && !this._readOnly
+      && monitoringPack && monitoringPack.available !== false && targetPack && targetPack.available !== false;
     const items = [
       ...(!this._readOnly && Object.hasOwn(healthPage, row.source?.type)
         ? [linked("health", this._t("table.columns.rule"), this._t(stoppedApp ? "alert_details.open_apps" : row.source.type === "backups" ? "alert_details.open_backup" : "alert_details.open_repairs"), "open-alert-health", { packId: row.source.type, ...(stoppedApp ? { apps: "true" } : {}) })] : []),
@@ -1098,16 +1103,16 @@ export function alertDetailsItems(kind, row) {
       ...(kind !== "history" && row.status !== "pending" && row.expiresAt ? [{ key: "expires", label: this._t("alert_details.resolution_scheduled", { date: this._date(row.expiresAt) }), value: row.expiresAt }] : []),
       ...(row.automaticResolution ? [{ key: "resolution_reason", label: this._t("rules.resolution_reason"), value: this._t("rules.automatic_resolution") }] : []),
       { key: "condition", label: this._t("table.columns.condition"), value: row.condition },
-      this._readOnly ? { key: "entity-id", label: this._t("table.columns.entity_id"), value: row.entityId } : linked("entity-id", this._t("table.columns.entity_id"), row.entityId, "more-info", {
+      this._readOnly || !targetState ? { key: "entity-id", label: this._t("table.columns.entity_id"), value: row.entityId } : linked("entity-id", this._t("table.columns.entity_id"), row.entityId, "more-info", {
         entityId: row.entityId,
       }),
-      !this._readOnly && row.deviceId
+      !this._readOnly && row.deviceId && (!this._hass?.devices || this._hass.devices[row.deviceId])
         ? linked("device", this._t("table.columns.device"), row.device || row.deviceId, "open-alert-device", {
           deviceId: row.deviceId,
         })
         : { key: "device", label: this._t("table.columns.device"), value: row.device },
       { key: "area", label: this._t("table.columns.area"), value: row.area },
-      !this._readOnly && row.customRule && row.ruleId && (this._config?.rules ?? []).some(
+      !this._readOnly && customRule && row.ruleId && (this._config?.rules ?? []).some(
         (rule) => String(rule.id) === String(row.ruleId),
       )
         ? linked("rule", this._t("table.columns.rule"), row.rule, "open-alert-rule", {
@@ -1217,10 +1222,8 @@ export function renderAlertDetails(context) {
     )).join("");
     const renderItems = (entries) => `${entries.map((item) => `<div class="alert-details-item${item.key === "entity-id" || String(item.value).length > 48 ? " alert-details-item-wide" : ""}" data-detail-key="${esc(item.key)}">
           <dt>${esc(item.label)}</dt>
-          <dd>${item.datetime
-            ? `<span class="alert-details-timestamp" data-action="toggle-alert-timestamp" data-timestamp="${esc(item.datetime)}" data-timestamp-mode="${item.relative ? "relative" : "absolute"}" role="button" tabindex="0">${esc(item.value)}</span>${item.suffix ? ` ${esc(item.suffix)}` : ""}`
-            : item.due
-            ? `<span data-due="${esc(item.due)}">${esc(item.value)}</span>`
+          <dd>${item.key === "entity-id"
+            ? `<div class="alert-details-copy"><span>${esc(item.value)}</span><ha-icon-button data-action="copy-alert-id" data-alert-id="${esc(item.value)}" aria-label="${esc(summary.copyEntityLabel)}" title="${esc(summary.copyEntityLabel)}"><ha-icon icon="mdi:content-copy"></ha-icon></ha-icon-button><span role="status"></span></div>`
             : item.action
             ? `<a class="alert-details-action table-cell-link" href="#" data-action="${esc(item.action)}"${attributes(item.data)}${item.ariaLabel ? ` aria-label="${esc(item.ariaLabel)}"` : ""}>${esc(item.value)}</a>`
             : esc(item.value)}</dd>
@@ -1229,14 +1232,14 @@ export function renderAlertDetails(context) {
     const notifications = items.filter((item) => /^(notifications-|notification-)/.test(item.key));
     const identifier = items.find((item) => item.key === "alert-id");
     const timeline = items.filter((item) => timelineKeys.has(item.key));
-    const introduction = items.filter((item) => ["message", "condition"].includes(item.key));
+    const introduction = items.filter((item) => item.key === "message"
+      || (item.key === "condition" && !summary.measure.replacesCondition));
     const occurrences = items.find((item) => item.key === "flapping-occurrences");
     const sequence = items.find((item) => item.key === "sequence-steps");
     const triggerValue = items.find((item) => item.key === "trigger-value");
     const valueCaption = (value) => value === undefined || value === null || value === "" ? "" : `${summary.valueLabel} ${value}`;
     const resolutionReason = timeline.find((item) => item.key === "resolution_reason");
     const duration = timeline.find((item) => item.key === "duration");
-    const remaining = timeline.find((item) => item.key === "remaining");
     const eventKeys = new Set(["detected", "activated", "resolved", "acknowledged", "unacknowledged"]);
     const events = timeline.filter((item) => eventKeys.has(item.key) && !(sequence && item.key === "detected"))
       .map((item) => ({ ...item, date: item.value, value: item.label, label: item.key === "detected" ? valueCaption(triggerValue?.value) : item.key === "resolved" ? resolutionReason?.value || "" : item.suffix || "", type: item.key }));
@@ -1278,8 +1281,35 @@ export function renderAlertDetails(context) {
       || (eventOrder[left.type] ?? 6) - (eventOrder[right.type] ?? 6));
     events.push(...reminders);
     const detailOrder = ["entity-id", "device", "rule", "integration", "area", "current-value", "history-occurrences"];
-    const details = items.filter((item) => !timelineKeys.has(item.key) && !notifications.includes(item) && !introduction.includes(item) && item !== identifier && item !== occurrences && item !== sequence && item !== triggerValue)
-      .sort((left, right) => detailOrder.indexOf(left.key) - detailOrder.indexOf(right.key));
+    const shortcuts = ["entity-id", "device", "rule", "monitoring", "coherence", "health", "integration"]
+      .map((key) => items.find((item) => item.key === key && item.action))
+      .filter(Boolean).map((item) => {
+        const [icon, label] = {
+          "entity-id": ["information-outline", summary.entityLabel],
+          device: ["devices", item.label],
+          rule: ["format-list-checks", item.label],
+          monitoring: ["format-list-checks", summary.ruleLabel],
+          coherence: ["check-network-outline", item.value],
+          health: ["open-in-new", item.value],
+          integration: ["puzzle-outline", item.label],
+        }[item.key];
+        const description = `${label} · ${item.value}`;
+        return `<a href="#" class="table-cell-link" data-action="${esc(item.action)}"${attributes(item.data)} aria-label="${esc(description)}" title="${esc(description)}"><ha-icon icon="mdi:${icon}" aria-hidden="true"></ha-icon>${esc(label)}</a>`;
+      }).join("");
+    const details = detailOrder.map((key) => items.find((item) => item.key === key)).filter(Boolean)
+      .map((item) => item.key === "history-occurrences" ? item : { ...item, action: null });
+    const eventIcons = {
+      detected: summary.typeIcon, activated: "mdi:bell-ring-outline", resolved: "mdi:check-circle-outline",
+      acknowledged: "mdi:check-all", unacknowledged: "mdi:undo-variant", flapping: "mdi:pulse",
+      step: "mdi:check", "step-pending": "mdi:timer-sand", reminder: "mdi:bell-outline",
+    };
+    const detected = timeline.find((item) => item.key === "detected")?.datetime;
+    const activated = timeline.find((item) => item.key === "activated")?.datetime;
+    for (const event of events) {
+      const start = event.type === "activated" ? detected : event.type === "notification-alert" ? activated : null;
+      const elapsed = (Date.parse(event.datetime) - Date.parse(start)) / 1000;
+      if (elapsed >= 1 && !sequence) event.delay = summary.elapsed(elapsed, event.type);
+    }
     return `${summary.menuAction || summary.reevaluateLabel ? `<ha-dropdown slot="actionItems" data-alert-details-menu data-alert-id="${esc(summary.alertId)}" size="m" placement="bottom-end">
       <ha-icon-button slot="trigger" aria-label="${esc(summary.menuAriaLabel)}" title="${esc(summary.menuAriaLabel)}"><ha-svg-icon path="${MDI_DOTS_VERTICAL}"></ha-svg-icon></ha-icon-button>
       ${summary.menuAction ? `<ha-dropdown-item value="${esc(summary.menuAction)}"${summary.menuAction === "delete-history-detail" ? ' variant="danger"' : ""}><ha-icon slot="icon" icon="${esc(summary.menuIcon)}"></ha-icon>${esc(summary.menuLabel)}</ha-dropdown-item>` : ""}
@@ -1287,26 +1317,38 @@ export function renderAlertDetails(context) {
       ${summary.reevaluateLabel ? `<ha-dropdown-item value="reevaluate"><ha-icon slot="icon" icon="mdi:refresh"></ha-icon>${esc(summary.reevaluateLabel)}</ha-dropdown-item>` : ""}
     </ha-dropdown>` : ""}
     ${renderAlertDetailsNotice(notice)}
-    <section class="alert-details-summary alert-details-status-${esc(summary.status)}" style="--alert-icon-color:${esc(summary.iconColor)}">
-      <span class="alert-details-status-icon" aria-hidden="true"><ha-icon icon="${esc(summary.icon)}"></ha-icon></span>
-      <span class="alert-details-status-label">${esc(summary.statusLabel)}</span>
+    <span class="am-badge ${esc(summary.status)}" data-detail-status style="--alert-icon-color:${esc(summary.iconColor)}" title="${esc(summary.statusLabel)}" aria-label="${esc(summary.statusLabel)}">
+      <ha-icon icon="${esc(summary.icon)}" aria-hidden="true"></ha-icon><span class="alert-details-status-label">${esc(summary.shortStatus)}</span>
+    </span>
+    <section class="alert-details-summary alert-details-status-${esc(summary.status)}" style="--symbol:${esc(summary.typeColor)}">
+      <div class="am-row">
+        <span class="am-symbol" aria-hidden="true"><ha-icon icon="${esc(summary.typeIcon)}"></ha-icon></span>
+        <span class="am-identity"><strong>${esc(summary.name)}</strong>${summary.subtitle ? `<small>${esc(summary.subtitle)}</small>` : ""}</span>
+        ${liveSignature(true)}
+      </div>
+      ${summary.measure.markup || ""}
+      ${introduction.length ? `<dl class="alert-details-introduction">${renderItems(introduction)}</dl>` : ""}
+      ${shortcuts ? `<div class="alert-details-shortcuts">${shortcuts}</div>` : ""}
     </section>
     ${summary.labels?.length ? `<div class="alert-details-labels">${summary.labels.map((label) => `<ha-label dense${label.color ? ` color="${esc(label.color)}"` : ""} title="${esc(label.description || label.name)}">${esc(label.name)}${label.icon ? `<ha-icon slot="icon" icon="${esc(label.icon)}"></ha-icon>` : ""}</ha-label>`).join("")}</div>` : ""}
-    ${introduction.length ? `<dl class="alert-details-introduction">${renderItems(introduction)}</dl>` : ""}
-    ${details.length ? `<ha-card outlined class="alert-details-card"><dl class="alert-details-grid">${renderItems(details)}</dl></ha-card>` : ""}
-    <ha-card outlined class="alert-details-card" data-alert-timeline>
-      <h3 class="alert-details-timeline-heading">${esc(summary.timelineLabel)}${duration ? ` · ${esc(duration.value)}` : remaining ? ` · <span${remaining.due ? ` data-due="${esc(remaining.due)}"` : ""}>${esc(remaining.value)}</span>` : ""}</h3>
+    <ha-card outlined class="alert-details-card" style="--alert-type-color:${esc(summary.typeColor)}" data-alert-timeline>
+      <h3 class="alert-details-timeline-heading">${esc(summary.timelineLabel)}${duration && !summary.measure.replacesDuration ? ` · ${esc(duration.value)}` : ""}</h3>
       <ol class="alert-details-sequence-timeline">${events.map((event) => `<li class="alert-details-sequence-step" data-event-type="${esc(event.type)}">
+        <span class="alert-details-event-icon" aria-hidden="true"><ha-icon icon="${esc(eventIcons[event.type] || "mdi:send-outline")}"></ha-icon></span>
         <div class="alert-details-sequence-entry"><span class="alert-details-sequence-value">${esc(event.value)}</span>
           ${event.datetime || event.actorIcon ? `<span class="alert-details-event-meta">${renderTimelineActor(event)}${event.datetime ? `<span class="alert-details-timestamp" data-action="toggle-alert-timestamp" data-timestamp="${esc(event.datetime)}" data-timestamp-mode="absolute" role="button" tabindex="0">${esc(event.date)}</span>` : ""}</span>` : ""}
         </div>
-        ${(event.label !== "" && event.label !== undefined && event.label !== null) || event.condition ? `<div class="alert-details-sequence-caption"><span>${esc(event.label)}</span>${event.condition ? `<span> · ${esc(event.condition)}</span>` : ""}${event.countdown ? ` · <span data-sequence-countdown data-started-at="${esc(event.countdown.startedAt)}" data-mode="${esc(event.countdown.mode)}" data-minimum="${esc(event.countdown.minimum)}" data-maximum="${esc(event.countdown.maximum)}">${esc(event.countdown.text)}</span>` : ""}</div>` : ""}
+        ${(event.label !== "" && event.label !== undefined && event.label !== null) || event.condition || event.delay ? `<div class="alert-details-sequence-caption"><span>${esc([event.label, event.delay].filter(Boolean).join(" · "))}</span>${event.condition ? `<span> · ${esc(event.condition)}</span>` : ""}${event.countdown ? ` · <span data-sequence-countdown data-started-at="${esc(event.countdown.startedAt)}" data-mode="${esc(event.countdown.mode)}" data-minimum="${esc(event.countdown.minimum)}" data-maximum="${esc(event.countdown.maximum)}">${esc(event.countdown.text)}</span>` : ""}</div>` : ""}
         ${event.deadline ? `<div class="alert-details-sequence-caption">${esc(event.deadline)}</div>` : ""}
       </li>`).join("")}</ol>
       ${sequence && !sequence.steps.length ? `<p class="alert-details-occurrence-unavailable">${esc(sequence.unavailable)}</p>` : ""}
       ${occurrences && !occurrences.groups.length ? `<p class="alert-details-occurrence-unavailable">${esc(occurrences.value)}</p>` : ""}
     </ha-card>
-    ${identifier ? `<div class="alert-details-identifier" data-detail-key="alert-id"><span>${esc(identifier.label)}</span><span class="alert-details-identifier-value" data-action="toggle-alert-id" role="button" tabindex="0" aria-expanded="false" aria-label="${esc(summary.expandIdLabel)}" title="${esc(identifier.value)}">${esc(identifier.value)}</span><ha-icon-button data-action="copy-alert-id" data-alert-id="${esc(identifier.value)}" aria-label="${esc(summary.copyLabel)}" title="${esc(summary.copyLabel)}"><ha-icon icon="mdi:content-copy"></ha-icon></ha-icon-button><span class="alert-details-copy-status" role="status"></span></div>` : ""}`;
+    <ha-expansion-panel class="alert-details-technical" header="${esc(summary.technicalLabel)}">
+      <ha-icon slot="leading-icon" icon="mdi:code-braces" aria-hidden="true"></ha-icon>
+      <dl class="alert-details-grid">${renderItems(details)}</dl>
+      ${identifier ? `<div class="alert-details-identifier" data-detail-key="alert-id"><span>${esc(identifier.label)}</span><span class="alert-details-identifier-value" data-action="toggle-alert-id" role="button" tabindex="0" aria-expanded="false" aria-label="${esc(summary.expandIdLabel)}" title="${esc(identifier.value)}">${esc(identifier.value)}</span><ha-icon-button data-action="copy-alert-id" data-alert-id="${esc(identifier.value)}" aria-label="${esc(summary.copyLabel)}" title="${esc(summary.copyLabel)}"><ha-icon icon="mdi:content-copy"></ha-icon></ha-icon-button><span class="alert-details-copy-status" role="status"></span></div>` : ""}
+    </ha-expansion-panel>`;
 }
 
 export function hydrateAlertDetailTimestamps(root = this._alertDetailsDialog) {
@@ -1340,6 +1382,17 @@ export function hydrateAlertDetailTimestamps(root = this._alertDetailsDialog) {
 
 export function renderAlertDetailsPanel(kind, row) {
     const appearance = alertAppearance(row.alertType, row.status);
+    const type = alertAppearance(row.alertType);
+    const items = this._alertDetailsItems(kind, row);
+    const history = kind === "history";
+    const name = (row.entityName !== "—" && row.entityName) || row.device || row.entityId || row.rule;
+    const subtitle = [...new Set([row.area, row.integrationLabel].filter((part) => part && part !== name))].join(" · ");
+    const measure = detailMeasure(row, items, {
+      archived: history, state: history ? null : this._hass?.states?.[row.entityId],
+      t: (key, values) => this._t(key, values), monitoring: this._monitoringEnabled,
+      remaining: (due) => this._remaining(due), duration: (seconds) => this._durationText(seconds, 2),
+      number: new Intl.NumberFormat(this._language, { maximumFractionDigits: 5 }).format,
+    });
     const menuAction = this._readOnly ? "" : kind === "overview" && row.status === "active"
       ? "acknowledge"
       : kind === "overview" && row.status === "acknowledged"
@@ -1348,12 +1401,20 @@ export function renderAlertDetailsPanel(kind, row) {
     return renderAlertDetails({
       notice: this._alertDetailsDialog?.alertId === row.id
         ? this._alertDetailsDialog.notice : null,
-      items: this._alertDetailsItems(kind, row),
+      items,
       summary: {
+        name, subtitle, measure,
+        typeIcon: type.icon,
+        typeColor: alertThemeColor(type.color),
+        shortStatus: history ? row.statusLabel : this._t(`overview.status_${row.status}`),
+        entityLabel: this._t("table.columns.entity"),
+        ruleLabel: this._t("table.columns.rule"),
+        technicalLabel: this._t("rules.test.details"),
+        elapsed: (seconds, event) => this._t(event === "activated" ? "alert_details.after_detection" : "alert_details.after_activation", { duration: this._durationText(seconds, 2) }),
         alertId: row.id,
         timelineLabel: this._t("alert_details.timeline"),
         valueLabel: this._t("alert_details.value_prefix"),
-        notificationsLabel: this._t("alert_details.notifications_title"),
+        copyEntityLabel: this._t("alert_details.copy_entity_id"),
         copyLabel: this._t("alert_details.copy_id"),
         expandIdLabel: this._t("alert_details.expand_id"),
         icon: appearance.icon,
@@ -1378,7 +1439,8 @@ export function renderAlertDetailsPanel(kind, row) {
 // Keep the sheet, resize handle and close button mounted across live revisions.
 export function updateAlertDrawer(dialog, row, mount = false) {
     dialog.alertRow = row;
-    const title = row?.entityName || row?.entityId || dialog.headerTitle;
+    const title = row?.rule || row?.entityName || row?.entityId || dialog.headerTitle;
+    const expanded = dialog.querySelector?.(".alert-details-technical")?.expanded;
     dialog.headerTitle = title;
     if (mount) {
       const drawer = `<ha-card outlined class="side-drawer alert-details-drawer" role="dialog" aria-modal="false" aria-label="${esc(title)}">
@@ -1401,7 +1463,10 @@ export function updateAlertDrawer(dialog, row, mount = false) {
       ? this._renderAlertDetails(dialog.alertKind, row)
       : renderAlertDetailsNotice(dialog.notice);
     if (header) {
-      header.querySelector('[slot="title"]').textContent = title;
+      const heading = header.querySelector('[slot="title"]');
+      heading.textContent = title;
+      const badge = content.querySelector("[data-detail-status]");
+      if (badge) heading.append(badge);
       header.parentElement.setAttribute("aria-label", title);
       const oldMenu = header.querySelector("[data-alert-details-menu]");
       const menu = content.querySelector("[data-alert-details-menu]");
@@ -1411,6 +1476,8 @@ export function updateAlertDrawer(dialog, row, mount = false) {
         if (menu) header.append(menu);
       }
     }
+    const technical = content.querySelector?.(".alert-details-technical");
+    if (expanded && technical) technical.expanded = true;
     this._hydrateAlertDetailTimestamps(dialog);
     content.scrollTop = scrollTop;
 }
@@ -1426,6 +1493,7 @@ export function openAlertDetails(kind, row) {
     this._updateAlertDrawer(dialog, row, true);
     // Outside hass-tabs-subpage, so neither its layout nor its scroll offset changes.
     this.shadowRoot.append(dialog);
+    if (row.status === "pending") this._updateCountdowns();
     syncSideDrawer.call(this);
     void this._refreshHistory();
 }

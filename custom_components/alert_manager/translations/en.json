@@ -46,6 +46,12 @@
       "limited": "The retention limit has been reached. Some resolved alerts may be missing."
     },
     "alert_details": {
+      "after_detection": "{duration} after detection",
+      "after_activation": "{duration} after activation",
+      "version": "Available version",
+      "reference": "Median · {value}",
+      "period_value": "Period measurement",
+      "copy_entity_id": "Copy entity ID",
       "history_occurrences": "History",
       "alert_id": "Alert ID",
       "aria_menu": "Alert actions",

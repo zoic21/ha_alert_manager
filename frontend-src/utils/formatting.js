@@ -252,7 +252,7 @@ export function updateCountdowns() {
       if (node.dataset.start) {
         const start = Number(node.dataset.start);
         const elapsed = (Date.now() - start) / (Date.parse(node.dataset.due) - start);
-        node.closest(".am-card")?.querySelector(".am-delay")?.style.setProperty("--filled", `${100 * Math.max(0, Math.min(1, elapsed))}%`);
+        node.closest(".am-card, .alert-details-summary")?.querySelector(".am-delay")?.style.setProperty("--filled", `${100 * Math.max(0, Math.min(1, elapsed))}%`);
       }
     });
 }
