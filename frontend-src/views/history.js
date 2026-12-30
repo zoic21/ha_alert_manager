@@ -1,3 +1,4 @@
+import { refreshActivity } from "./alert-activity.js";
 import { compactDurationText } from "../utils/formatting.js";
 import { esc } from "../utils/escaping.js";
 
@@ -9,6 +10,7 @@ export function refreshHistoryData() {
       this._refreshUiState();
       return;
     }
+    if (refreshActivity(this, true)) return;
     const tablePage = this.shadowRoot?.querySelector?.('[data-alert-table-page="history"]');
     const historyEnabled = Number(
       this._historyConfig?.retention_limit ?? this._history?.retention_limit ?? 100,
@@ -46,7 +48,8 @@ export function renderHistory(context) {
     </section>`;
     const header = `${pageMessages}<ha-card outlined class="panel history-panel">
       <div class="history-header">
-        <div><h2>${esc(t("history.title"))}</h2></div>
+        <div><h2>${esc(t("history.title"))}</h2>
+          <ha-button appearance="plain" size="s" data-action="activity-layout"><ha-icon slot="start" icon="mdi:chart-line"></ha-icon>${esc(t("tabs.history"))}</ha-button></div>
         <div class="history-page-actions">
           <ha-button appearance="accent" variant="brand" data-action="toggle-history-statistics"><ha-icon slot="start" icon="mdi:chart-box-outline" aria-hidden="true"></ha-icon>${esc(t("history.statistics.title"))}</ha-button>
           ${readOnly ? "" : `<ha-button appearance="outlined" variant="danger" data-action="clear-history" ${busy || !rows.length ? "disabled" : ""}>${esc(t("settings.history_clear"))}</ha-button>`}
@@ -118,6 +121,7 @@ export async function handleHistoryAction(action, button) {
   }
   if (action === "toggle-history-statistics") {
     this._historyStatisticsOpen = !this._historyStatisticsOpen;
+    if (!this._historyStatisticsOpen && !this._historyTable && this._activityAlertsStale) void this._refreshAlerts();
     this._render();
     void this._refreshHistory();
     return true;
@@ -227,6 +231,7 @@ export function openHistoryStatisticsGroup(context, kind, id) {
   state.filters.activeTo = statistics.to;
   context._selectedHistoryIds.clear();
   context._historyStatisticsOpen = false;
+  context._historyTable = true;
   context._render();
 }
 

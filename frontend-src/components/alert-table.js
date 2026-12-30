@@ -1432,6 +1432,7 @@ export function openAlertDeepLink() {
     const dashboard = params.get("dashboard") === "1";
     if ((deviceId || dashboard) && this._handledDashboardDeepLink !== search) {
       this._handledDashboardDeepLink = search;
+      this._overviewTable = true;
       this._resetTableFilters("overview");
       this._tableState.overview.search = "";
       this._tableState.overview.filters.device = deviceId ? [`id:${deviceId}`] : [];
@@ -1763,6 +1764,7 @@ export async function handleAlertTableAction(action, button, event) {
     this._closeAlertDetailsDialog(() => {
       this._resetTableFilters("history");
       this._tableState.history.filters.alert = [alertId];
+      this._historyTable = true;
       this._tableState.history.search = "";
       this._selectedHistoryIds.clear();
       this._filterPaneKind = "history";

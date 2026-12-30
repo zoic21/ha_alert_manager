@@ -2,14 +2,20 @@
 
 [Documentation](user-guide.md) · [Custom rules](custom-rules.md) · [Configuration](configuration.md) · [Coherence](coherence.md)
 
-Use **Overview** to see what needs attention now, the dashboard card for a compact view elsewhere in Home Assistant, and **History** to understand resolved and recurring problems.
+Use **Alerts** to see what needs attention now, the dashboard card for a compact view elsewhere in Home Assistant, and **Analysis** to understand overlapping and recurring problems.
+
+**Alerts** shows active and upcoming cards together. Select a count to isolate
+that state, including acknowledged alerts. Select it again to return to the
+default view. Open a card for details or use its acknowledgement action.
+The small wave indicates activity. The time scale appears in **Analysis**.
+The table icon opens the full table with its own search, filters and bulk actions.
 
 On mobile, the summary or header scrolls together with the table so the results
 can use the full page as you scroll down.
 
 ## Overview and alert states
 
-An ongoing alert is **Upcoming**, **Active** or **Acknowledged**. Upcoming means a trigger hold or an ordered sequence is in progress; Active means the condition has been confirmed. Acknowledging an alert records that the problem is known, but does not fix or hide it. Acknowledged alerts do not contribute to the active count.
+An ongoing alert is **Upcoming**, **Active** or **Acknowledged**. Upcoming means a trigger hold or an ordered sequence is in progress; Active means the condition has been confirmed. Acknowledging an alert records that the problem is known, but leaves it available under the acknowledged count. Acknowledged alerts do not contribute to the active count.
 
 When a condition clears, the alert is resolved and can be retained in History. A pending condition that disappears before activation does not enter history. Transitions and sequences have their own [automatic expiration behavior](custom-rules.md#transitions-and-automatic-resolution).
 
@@ -23,11 +29,11 @@ use current labels. On resolution, their IDs, names, colors and icons are saved 
 history and retained across restarts, even if a label is later edited or deleted.
 Older history entries retain only the label information originally recorded.
 
-A clickable previous-occurrence count opens History filtered to the same stable alert ID. The filter can be changed or cleared. Instability alerts also show their count/threshold and retained occurrence times in the timeline.
+A clickable previous-occurrence count opens the history table filtered to the same stable alert ID. The filter can be changed or cleared. Instability alerts also show their count/threshold and retained occurrence times in the timeline.
 
 ### Alert icons and colors
 
-The dashboard card, Overview, alert details and new [Companion notifications](configuration.md#mobile-navigation-and-delivery-details) use the same icon and color for each active alert type.
+The dashboard card, Alerts, alert details and new [Companion notifications](configuration.md#mobile-navigation-and-delivery-details) use the same icon and color for each active alert type.
 
 | Active alert | Icon | Color |
 | --- | --- | --- |
@@ -117,7 +123,7 @@ Sorting runs before the tile limit. Grouped cards use the newest or oldest retai
 
 When enabled, age uses the oldest active, unacknowledged alert retained in the tile, regardless of sort order. Invalid or missing dates do not produce an age. Home Assistant's native relative-time component updates the display without backend polling.
 
-A single-alert tile opens its details; a grouped tile opens the device-filtered list. The **+N** bubble counts remaining **tiles** after filtering and grouping: devices in grouped mode (with separate tiles for alerts without a device), or alerts in individual mode. Group and overflow links preserve label filters and automatic rule exclusions. These filters can be cleared in Overview.
+A single-alert tile opens its details; a grouped tile opens the device-filtered list. The **+N** bubble counts remaining **tiles** after filtering and grouping: devices in grouped mode (with separate tiles for alerts without a device), or alerts in individual mode. Group and overflow links preserve label filters and automatic rule exclusions. These filters can be cleared in the Alerts table.
 
 The mobile limit uses the same **600 px viewport breakpoint** as the layout and responds to width/orientation changes. A limit of two does not force two tiles side by side: mobile keeps one tile per row. Tiles are capped at 300 px on wider screens. The overflow bubble and hourglass do not consume a tile slot.
 
@@ -259,11 +265,23 @@ the badge is decorative, and the icon container's tooltip lists all retained typ
 
 With no matching alerts, the card and its wrapper hide in standard Sections and Masonry views; custom layouts may behave differently.
 
-During startup, known active alerts remain visible with an **hourglass** while they are reevaluated. The hourglass shares the overflow bubble and opens the filtered Overview. On mobile, the bubble stays beside the last visible alert, which narrows to make room. Startup with no matching alerts displays nothing.
+During startup, known active alerts remain visible with an **hourglass** while they are reevaluated. The hourglass shares the overflow bubble and opens the filtered Alerts table. On mobile, the bubble stays beside the last visible alert, which narrows to make room. Startup with no matching alerts displays nothing.
 
 Loading, disabled monitoring and unavailability remain visible. Example alerts are displayed only in the editor, outside startup.
 
 ## History
+
+In **Analysis**, choose the last **6, 24 or 48 hours**. The wave combines
+retained resolved occurrences with active and acknowledged alerts. Each bar
+shows the highest simultaneous count for that interval. Pending time is excluded.
+Choose **Peak** or a bar to see the alerts open at that instant. Use the arrow
+keys to move through the wave and Escape to clear the selection.
+
+The log groups alerts by activation day. Alerts triggered in the same second
+by the same rule and integration share an expandable row. Its duration spans
+the first activation through the last resolution or the current time. Expand
+it to see individual durations. Select the table icon for all retained history,
+including entries outside the current wave.
 
 History keeps resolved occurrences up to the configured retention limit. It shows what happened previously rather than only the current alert state.
 
@@ -273,7 +291,7 @@ Select entries in History, or use **Delete** in a history entry's details menu, 
 
 ### Recurrence statistics
 
-Use **Statistics** in History to rank alerts, entities, devices, integrations or rules over **7 or 30 days**. Results include occurrence counts and cumulative/average active duration, affected-entity/device counts and the most frequent items. Ties are indicated. Click a ranking row or highlighted item to open matching history; the table's standard filters can adjust or clear that selection.
+Use **Statistics** in **Analysis** to rank alerts, entities, devices, integrations or rules over **7 or 30 days**. Results include occurrence counts and cumulative/average active duration, affected-entity/device counts and the most frequent items. Ties are indicated. Click a ranking row or highlighted item to open matching history; the table's standard filters can adjust or clear that selection.
 
 Calculations run on demand from **retained resolved history**, independently of the current table filters. Ongoing alerts and deleted/expired occurrences are excluded. Durations are clipped to the selected period and include acknowledged time.
 
@@ -283,6 +301,6 @@ Concurrent alerts contribute separately, so these totals are **not device downti
 
 Disabling monitoring pauses detection and pending timers and exposes zero alert counts. Resuming reevaluates current conditions without manufacturing duplicate alerts. Temporary-acknowledgement expiry waits for monitoring to resume; its original deadline is retained.
 
-All authenticated users can read the card, Overview, History, alert details and history statistics. Other tabs and every action, including acknowledgement, reevaluation and deletion, require an administrator. Non-administrators do not load integration configuration.
+All authenticated users can read the card, Alerts, Analysis, alert details and history statistics. Other tabs and every action, including acknowledgement, reevaluation and deletion, require an administrator. Non-administrators do not load integration configuration.
 
 For monitoring entities and lifecycle events to use in your own automations, see [Configuration](configuration.md#home-assistant-entities-and-events).

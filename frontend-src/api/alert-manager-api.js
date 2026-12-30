@@ -1,4 +1,5 @@
 import { refreshHistoryOccurrenceDetails } from "../components/alert-table.js";
+import { usesActivity } from "../utils/alert-activity.js";
 import { syncRuntimeMetadata } from "../utils/formatting.js";
 import { integrationEntityId, integrationStates } from "../utils/integration-entities.js";
 
@@ -85,7 +86,10 @@ export function setHass(value) {
     this._language = language;
     if (!this._config) this._restorePanelState();
     const alertsChanged = this._syncSensor();
-    const refreshAlerts = identitiesChanged || (this._activeTab === "overview" && alertsChanged);
+    const refreshAlerts = identitiesChanged || ((this._activeTab === "overview" || usesActivity(this)) && alertsChanged);
+    // The journal needs current incidents, while the archive and rankings only
+    // need history. Catch up once when returning from a non-live view.
+    if (alertsChanged && !refreshAlerts) this._activityAlertsStale = true;
     // The initial list can already be stale while other load requests are pending.
     if (this._loadPromise && refreshAlerts) this._refreshAlertsAfterLoad = true;
     const historyRevision = states["sensor.alert_manager_main_active"]
@@ -119,6 +123,7 @@ export function setHass(value) {
 export function refreshTabData(tab) {
     if (!this._hass || !this._config || (this._readOnly && !["overview", "history"].includes(tab))) return;
     if (tab === "history") {
+      if (!this._loadPromise && usesActivity(this) && this._activityAlertsStale) void this._refreshAlerts();
       void this._refreshHistory();
     } else if (tab === "coherence") {
       void this._refreshCoherence();
@@ -134,6 +139,7 @@ export async function load() {
     this._cachedStateNeedsRefresh = false;
     const readOnly = this._readOnly;
     const includeDiskUsage = !readOnly && this._activeTab === "settings";
+    this._activityAlertsStale = false;
     this._loadPromise = Promise.all([
       readOnly ? Promise.resolve({}) : this._api.call({ type: "alert_manager/config/get" }),
       this._api.call({ type: "alert_manager/alerts/list" }),
@@ -230,6 +236,7 @@ async function refreshPanelData(panel, kind) {
         if (!panel.isConnected) break;
         panel[`_${kind}Fetching`] = true;
         try {
+          if (kind === "alerts") panel._activityAlertsStale = false;
           panel[`_${kind}`] = await panel._api.call({
             type: `alert_manager/${kind}/list`,
             ...(kind === "history" && panel._activeTab === "history" && panel._historyStatisticsOpen
@@ -246,10 +253,14 @@ async function refreshPanelData(panel, kind) {
             panel._syncSensor?.();
             panel._rememberPanelState();
             panel._openAlertDeepLink();
-            if (panel.isConnected && panel._activeTab === "overview") panel._refreshOverviewData();
+            if (panel.isConnected && (panel._activeTab === "overview" || (usesActivity(panel) && panel._historyLoaded))) {
+              panel._refreshOverviewData();
+            }
           }
         } catch (error) {
+          if (kind === "alerts") panel._activityAlertsStale = true;
           panel._notice = { kind: "error", text: panel._errorText(error) };
+          if (kind === "alerts" && panel.isConnected && usesActivity(panel)) panel._refreshUiState();
           if (kind === "history" && panel.isConnected && panel._activeTab === "history") {
             panel._historyLoaded = true;
             panel._refreshHistoryData();

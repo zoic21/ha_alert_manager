@@ -179,7 +179,7 @@ Reminders are grouped per profile and stop on acknowledgement or resolution. Aft
 
 ### Mobile navigation and delivery details
 
-For a new alert, the Companion app receives the same [icon and color by alert type](dashboard-and-history.md#alert-icons-and-colors) as Overview. If several new alerts share a type, the notification keeps that icon, even across devices. A mix of types uses one red alert icon. Informational exceptions are handled separately before choosing the icon.
+For a new alert, the Companion app receives the same [icon and color by alert type](dashboard-and-history.md#alert-icons-and-colors) as the Alerts tab. If several new alerts share a type, the notification keeps that icon, even across devices. A mix of types uses one red alert icon. Informational exceptions are handled separately before choosing the icon.
 
 Alert Manager sends `notification_icon`, `color` and a contrasting `notification_icon_color` for the iOS glyph. The phone controls the final rendering. A custom Home Assistant theme can change shades in the interface. Generic targets keep the event emoji in the title.
 
@@ -192,7 +192,7 @@ Alert Manager sends `notification_icon`, `color` and a contrasting `notification
 | Combined activation and recovery | Check circle | Blue |
 | Informational exception, for any enabled delivery | Information | Blue |
 
-Tapping a supported Companion notification containing only available-update alerts opens Home Assistant Settings, including for reminders and recoveries. Other notifications open a single ongoing alert's details, Overview for several ongoing alerts, or History for recoveries. Generic targets receive no appended raw navigation URL.
+Tapping a supported Companion notification containing only available-update alerts opens Home Assistant Settings, including for reminders and recoveries. Other notifications open a single ongoing alert's details, Alerts for several ongoing alerts, or Analysis for recoveries. Generic targets receive no appended raw navigation URL.
 
 Alert details separate activation and reminder deliveries; history also records recovery deliveries, matching profiles and last delivery times. A batch counts once per profile and alert when at least one target succeeds. Tests and complete failures are excluded. These details survive restarts, are hidden for pending alerts and do not count notifications sent by external automations.
 

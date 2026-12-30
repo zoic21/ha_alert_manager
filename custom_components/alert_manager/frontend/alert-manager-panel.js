@@ -7,14 +7,14 @@ const TABS = [
     path: "/alert-manager/overview",
     translationKey: "tabs.overview",
     shortTranslationKey: "tabs.short_overview",
-    iconPath: "M19,5V7H15V5H19M9,5V11H5V5H9M19,13V19H15V13H19M9,17V19H5V17H9M21,3H13V9H21V3M11,3H3V13H11V3M21,11H13V21H21V11M11,15H3V21H11V15Z",
+    iconPath: "M12 22A2 2 0 0 0 14 20H10A2 2 0 0 0 12 22M20 17L18 15V10C18 6.93 16.37 4.36 13.5 3.68V3A1.5 1.5 0 0 0 10.5 3V3.68C7.63 4.36 6 6.93 6 10V15L4 17V19H20V17M6.8 17L8 15.8V10C8 7.5 9.5 5.5 12 5.5S16 7.5 16 10V15.8L17.2 17Z",
   },
   {
     id: "history",
     path: "/alert-manager/history",
     translationKey: "tabs.history",
     shortTranslationKey: "tabs.short_history",
-    iconPath: "M13.5,8H12V13L16.28,15.54L17,14.33L13.5,12.25V8M13,3C8.03,3 4,7.03 4,12H1L4.89,15.89L5,16L9,12H6C6,8.13 9.13,5 13,5C16.87,5 20,8.13 20,12C20,15.87 16.87,19 13,19C11.07,19 9.32,18.22 8.06,16.94L6.64,18.36C8.27,20 10.5,21 13,21C17.97,21 22,16.97 22,12C22,7.03 17.97,3 13,3Z",
+    iconPath: "M3 3H5V19H22V21H3ZM7 16L11 10L15 13L20 6L21.6 7.2L15.4 15.8L11.5 12.9L8.7 17.1Z",
   },
   {
     id: "coherence",
@@ -176,6 +176,8 @@ function integrationStates(hass, snapshot) {
 const readOnlyTabs = new Set(["overview", "history"]);
 const readOnlyActions = new Set([
   "retry-panel-load",
+  "activity-layout", "activity-status", "activity-details", "activity-search", "activity-period",
+  "activity-more", "activity-point", "activity-group",
   "tab", "filter-summary-status", "clear-filter-section", "toggle-filter-option",
   "open-alert-history", "toggle-alert-timestamp", "copy-alert-id", "toggle-alert-id", "close-alert-details",
   "toggle-history-statistics", "history-statistics-period", "history-statistics-leader",
@@ -885,6 +887,11 @@ function updateCountdowns() {
       });
       root?.querySelectorAll("[data-due]").forEach((node) => {
         node.textContent = this._remaining(node.dataset.due);
+        if (node.dataset.start) {
+          const start = Number(node.dataset.start);
+          const elapsed = (Date.now() - start) / (Date.parse(node.dataset.due) - start);
+          node.closest(".am-card")?.querySelector(".am-delay")?.style.setProperty("--filled", `${100 * Math.max(0, Math.min(1, elapsed))}%`);
+        }
       });
     }
 }
@@ -898,6 +905,80 @@ function syncRuntimeMetadata(states) {
     if (Number.isFinite(Number(runtime.tracked_count))) {
       this._alerts.tracked_count = Number(runtime.tracked_count);
     }
+}
+
+// Source: frontend-src/utils/alert-activity.js
+function usesActivity(panel) {
+  if (panel._activeTab === "overview") return !panel._overviewTable;
+  return panel._activeTab === "history" && !panel._historyTable && !panel._historyStatisticsOpen
+    && Number(panel._historyConfig?.retention_limit ?? panel._history?.retention_limit ?? 100) !== 0;
+}
+
+// A revision can reach the history and live lists in either order. Prefer the
+// final occurrence when both lists still contain the same activation.
+function activityIntervals(history, live, from, now, filter = "all") {
+  const archived = new Set();
+  const result = [];
+  for (const row of [...history, ...live]) {
+    if (row.status === "pending") continue;
+    const start = Date.parse(row.activated);
+    const resolved = row.status === "resolved";
+    const end = resolved ? Date.parse(row.resolved) : Infinity;
+    if (!Number.isFinite(start) || !(end >= start) || start > now) continue;
+    const key = JSON.stringify([row.alertId, start]);
+    if (resolved) archived.add(key);
+    else if (row.alertId && archived.has(key)) continue;
+    if (end <= from || (filter === "open" && resolved) || (filter === "resolved" && !resolved)) continue;
+    result.push({ row, start, end });
+  }
+  return result.sort((a, b) => b.start - a.start);
+}
+
+// Sweep half-open intervals. Keep the actual time of each bucket's maximum
+// so a brief incident is visible and clicking it returns the exact same count.
+function activityWave(intervals, from, now, size = 120) {
+  const changes = new Map();
+  for (const { start, end } of intervals) {
+    const first = Math.max(start, from);
+    changes.set(first, (changes.get(first) ?? 0) + 1);
+    if (end <= now) changes.set(end, (changes.get(end) ?? 0) - 1);
+  }
+  const times = [...changes.keys()].sort((a, b) => a - b);
+  let index = 0;
+  let count = 0;
+  let peak = { at: from, count: 0 };
+  const bars = Array.from({ length: size }, (_, i) => {
+    const left = from + Math.floor((now - from) * i / size);
+    const right = from + Math.floor((now - from) * (i + 1) / size);
+    while (times[index] <= left) count += changes.get(times[index++]);
+    let bar = { at: left, count };
+    while (times[index] < right || (i === size - 1 && times[index] === now)) {
+      const at = times[index++];
+      count += changes.get(at);
+      if (count > bar.count) bar = { at, count };
+    }
+    if (bar.count > peak.count) peak = bar;
+    return bar;
+  });
+  return { bars, peak };
+}
+
+function activityGroups(intervals) {
+  const groups = new Map();
+  for (const entry of intervals) {
+    const { row, start } = entry;
+    const key = JSON.stringify([Math.floor(start / 1000), row.integration || row.id,
+      row.alertType, row.ruleId || row.rule]);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(entry);
+  }
+  return [...groups.values()];
+}
+
+function activityCardRows(rows, status, search, language) {
+  const term = search?.trim().toLocaleLowerCase(language);
+  return rows.filter((row) => (status ? row.status === status : row.status !== "acknowledged")
+    && (!term || row.search.includes(term)));
 }
 
 // Source: frontend-src/utils/pack-settings.js
@@ -1212,7 +1293,10 @@ function setHass(value) {
     this._language = language;
     if (!this._config) this._restorePanelState();
     const alertsChanged = this._syncSensor();
-    const refreshAlerts = identitiesChanged || (this._activeTab === "overview" && alertsChanged);
+    const refreshAlerts = identitiesChanged || ((this._activeTab === "overview" || usesActivity(this)) && alertsChanged);
+    // The journal needs current incidents, while the archive and rankings only
+    // need history. Catch up once when returning from a non-live view.
+    if (alertsChanged && !refreshAlerts) this._activityAlertsStale = true;
     // The initial list can already be stale while other load requests are pending.
     if (this._loadPromise && refreshAlerts) this._refreshAlertsAfterLoad = true;
     const historyRevision = states["sensor.alert_manager_main_active"]
@@ -1246,6 +1330,7 @@ function setHass(value) {
 function refreshTabData(tab) {
     if (!this._hass || !this._config || (this._readOnly && !["overview", "history"].includes(tab))) return;
     if (tab === "history") {
+      if (!this._loadPromise && usesActivity(this) && this._activityAlertsStale) void this._refreshAlerts();
       void this._refreshHistory();
     } else if (tab === "coherence") {
       void this._refreshCoherence();
@@ -1261,6 +1346,7 @@ async function load() {
     this._cachedStateNeedsRefresh = false;
     const readOnly = this._readOnly;
     const includeDiskUsage = !readOnly && this._activeTab === "settings";
+    this._activityAlertsStale = false;
     this._loadPromise = Promise.all([
       readOnly ? Promise.resolve({}) : this._api.call({ type: "alert_manager/config/get" }),
       this._api.call({ type: "alert_manager/alerts/list" }),
@@ -1357,6 +1443,7 @@ async function refreshPanelData(panel, kind) {
         if (!panel.isConnected) break;
         panel[`_${kind}Fetching`] = true;
         try {
+          if (kind === "alerts") panel._activityAlertsStale = false;
           panel[`_${kind}`] = await panel._api.call({
             type: `alert_manager/${kind}/list`,
             ...(kind === "history" && panel._activeTab === "history" && panel._historyStatisticsOpen
@@ -1373,10 +1460,14 @@ async function refreshPanelData(panel, kind) {
             panel._syncSensor?.();
             panel._rememberPanelState();
             panel._openAlertDeepLink();
-            if (panel.isConnected && panel._activeTab === "overview") panel._refreshOverviewData();
+            if (panel.isConnected && (panel._activeTab === "overview" || (usesActivity(panel) && panel._historyLoaded))) {
+              panel._refreshOverviewData();
+            }
           }
         } catch (error) {
+          if (kind === "alerts") panel._activityAlertsStale = true;
           panel._notice = { kind: "error", text: panel._errorText(error) };
+          if (kind === "alerts" && panel.isConnected && usesActivity(panel)) panel._refreshUiState();
           if (kind === "history" && panel.isConnected && panel._activeTab === "history") {
             panel._historyLoaded = true;
             panel._refreshHistoryData();
@@ -3081,6 +3172,7 @@ function openAlertDeepLink() {
     const dashboard = params.get("dashboard") === "1";
     if ((deviceId || dashboard) && this._handledDashboardDeepLink !== search) {
       this._handledDashboardDeepLink = search;
+      this._overviewTable = true;
       this._resetTableFilters("overview");
       this._tableState.overview.search = "";
       this._tableState.overview.filters.device = deviceId ? [`id:${deviceId}`] : [];
@@ -3412,6 +3504,7 @@ async function handleAlertTableAction(action, button, event) {
     this._closeAlertDetailsDialog(() => {
       this._resetTableFilters("history");
       this._tableState.history.filters.alert = [alertId];
+      this._historyTable = true;
       this._tableState.history.search = "";
       this._selectedHistoryIds.clear();
       this._filterPaneKind = "history";
@@ -7297,6 +7390,382 @@ function hydrateResolutionEditor() {
   });
 }
 
+// Source: frontend-src/views/alert-activity.js
+function activityIcon(icon, slot = "") {
+  return `<ha-icon icon="mdi:${esc(icon)}" aria-hidden="true"${slot ? ` slot="${slot}"` : ""}></ha-icon>`;
+}
+
+function activityTool(action, label, icon, pressed) {
+  return `<ha-icon-button data-action="${action}" title="${esc(label)}" aria-label="${esc(label)}"
+    ${pressed == null ? "" : `aria-pressed="${pressed}"`}>${activityIcon(icon)}</ha-icon-button>`;
+}
+
+function activitySymbol(row) {
+  const appearance = alertAppearance(row.alertType);
+  return `<span class="am-symbol" style="--symbol:${esc(alertThemeColor(appearance.color))}"><ha-icon icon="${esc(appearance.icon)}" aria-hidden="true"></ha-icon></span>`;
+}
+
+function activityIdentity(row) {
+  return `${activitySymbol(row)}<span class="am-identity"><strong>${esc(row.rule)}</strong>
+    <small>${esc([...new Set([row.area, row.entityName, row.integrationLabel].filter(Boolean))].join(" · "))}</small></span>`;
+}
+
+function liveSignature(active) {
+  const heights = [4,5,7,9,13,17,21,20,18,16,15,17,21,26,31,34,32,28,21,16,12,10,9,10,8,6,4];
+  return `<span class="am-bars am-signature" aria-hidden="true">${heights.map((height, i) =>
+    `<i style="height:${active ? height : 4}px;transform:translateY(${active ? Math.sin(i / 2.7) * 3 : 0}px)"></i>`).join("")}</span>`;
+}
+
+function liveSummary({ alerts, status, t, number, monitoring }) {
+  const active = Number(alerts.active_count ?? 0);
+  const primary = active
+    ? t(active === 1 ? "activity.one_active" : "activity.active", { count: number(active) })
+    : t("activity.no_active");
+  const tracked = alerts.startup?.in_progress ? t("overview.summary_tracked_calculating")
+    : t("activity.tracked", { count: number(alerts.tracked_count ?? 0) });
+  const quiet = !active && monitoring && !alerts.startup?.in_progress;
+  const control = (key) => `role="button" tabindex="0" data-action="activity-status" data-status="${key}" data-summary="${key}" aria-pressed="${key === status}"`;
+  return `<ha-card outlined class="am-live ${active ? "" : quiet ? "am-quiet" : "am-idle"}">
+    <div class="am-primary" ${control("active")}>
+      <span class="am-symbol">${activityIcon(active ? "bell-ring-outline" : quiet ? "bell-check-outline" : "bell-outline")}</span>
+      <span><strong>${esc(primary)}</strong><small title="${esc(t("overview.summary_tracked_help"))}">${esc(tracked)}</small></span>
+    </div>
+    ${liveSignature(active)}
+    <div class="am-count pending" ${control("pending")}>
+      ${activityIcon("timer-sand")}<span><strong>${esc(number(alerts.pending_count ?? 0))}</strong><small>${esc(t("overview.status_pending"))}</small></span>
+    </div>
+    <div class="am-count acknowledged" ${control("acknowledged")}>
+      ${activityIcon("check-all")}<span><strong>${esc(number(alerts.acknowledge_count ?? alerts.acknowledge?.length ?? 0))}</strong><small>${esc(t("activity.acknowledged"))}</small></span>
+    </div>
+  </ha-card>`;
+}
+
+function liveMeasure(row, { t, number, monitoring, remaining, duration }) {
+  const start = Date.parse(row.detected);
+  const end = Date.parse(row.due);
+  if (row.status === "pending" && end > start) {
+    return `<div class="am-value"><strong data-due="${esc(row.due)}" data-start="${start}">${esc(monitoring ? remaining(row.due) : t("activity.paused"))}</strong>
+      <small>${esc(t("activity.delay", { duration: duration((end - start) / 1000) }))}</small></div>
+      <div aria-hidden="true" class="am-meter am-delay"></div>`;
+  }
+  const threshold = Number(row.source.condition_params?.threshold);
+  const level = Number(row.rawValue);
+  if (row.alertType === "battery" && row.source.condition_key === "automatic.battery"
+      && row.rawValue != null && level >= 0 && level <= 100 && threshold >= 0 && threshold <= 100) {
+    return `<div class="am-value"><strong>${esc(number(level))}<small> %</small></strong><small>${esc(t("activity.threshold", { value: number(threshold) }))}</small></div>
+      <div class="am-meter am-battery" aria-hidden="true" style="--filled:${level}%;--threshold:${threshold}%"></div>`;
+  }
+  const description = row.message || row.condition;
+  const value = row.sequenceProgress || (row.value !== "—" ? row.value : "");
+  return `<div class="am-value am-text">${value ? `<strong>${esc(value)}</strong>` : ""}
+    <small title="${esc(description)}">${esc(description)}</small></div>`;
+}
+
+function liveCard(row, context) {
+  const { t, readOnly, busy, stamp, monitoring } = context;
+  const pending = row.status === "pending";
+  const service = row.acknowledged ? "unacknowledge" : "acknowledge";
+  const due = pending && row.due && monitoring;
+  const when = due ? row.due : row.activated || row.detected;
+  const time = due ? t("activity.due", { time: stamp(when) })
+    : t("activity.since", { time: stamp(when) });
+  const details = `data-action="activity-details" data-id="${esc(row.id)}" data-kind="overview"`;
+  return `<ha-card outlined class="am-card">
+    <div role="button" tabindex="0" ${details}>
+      <div class="am-row">${activityIdentity(row)}
+        <span class="am-badge ${row.status}">${activityIcon(pending ? "timer-sand" : row.acknowledged ? "check-all" : "waveform")}${esc(t(`overview.status_${row.status}`))}</span>
+      </div>
+      ${liveMeasure(row, context)}
+    </div>
+    <footer><small>${activityIcon("clock-outline")}${esc(time)}</small>
+      ${pending || readOnly
+        ? `<ha-button size="s" appearance="plain" variant="brand" ${details}>${esc(t("activity.details"))}${activityIcon("chevron-right", "end")}</ha-button>`
+        : `<ha-button size="s" appearance="plain" variant="brand" data-action="activity-ack" data-service="${service}" data-id="${esc(row.id)}" ${busy ? "disabled" : ""}>${activityIcon(row.acknowledged ? "undo" : "check-all", "start")}${esc(t(`overview.${service}`))}</ha-button>`}
+    </footer>
+  </ha-card>`;
+}
+
+function activityMore(length, limit, t) {
+  return length > limit ? `<ha-button appearance="plain" data-action="activity-more">${esc(t("activity.more", { count: length - limit }))}</ha-button>` : "";
+}
+
+function liveList(context) {
+  const { live, status, search, language, limit, t } = context;
+  const rows = activityCardRows(live, status, search, language);
+  const empty = { active: "overview.empty_active", pending: "overview.empty_upcoming", acknowledged: "overview.empty_acknowledged" };
+  if (!rows.length) return `<div class="am-empty">${esc(t(search ? "activity.no_match" : empty[status] || "activity.quiet"))}</div>`;
+  return `<div class="am-cards">${rows.slice(0, limit).map((row) => liveCard(row, context)).join("")}</div>${activityMore(rows.length, limit, t)}`;
+}
+
+function liveContent(context) {
+  const { status, search, searchOpen, t } = context;
+  return `<div data-startup-banner></div>${liveSummary(context)}
+    <div class="am-toolbar">
+      <h2>${esc(t(status ? `overview.summary_${status}` : "activity.now"))}</h2>
+      ${status ? activityTool("activity-status", t("activity.now"), "close") : ""}
+      <span class="am-spacer"></span>
+      ${activityTool("activity-search", t("table.search"), "magnify", searchOpen)}
+      ${activityTool("activity-layout", t("activity.table"), "table-large")}
+    </div>
+    ${searchOpen ? `<ha-input id="activity-search" type="search" value="${esc(search)}" placeholder="${esc(t("table.search"))}" aria-label="${esc(t("table.search"))}"></ha-input>` : ""}
+    <div data-live-list>${liveList(context)}</div>`;
+}
+
+function journalRow(group, context) {
+  const { t, time, stamp, duration, expanded, now } = context;
+  const { row } = group[0];
+  const end = Math.max(...group.map((entry) => entry.end));
+  const first = group[group.length - 1].start;
+  const open = end === Infinity;
+  const multiple = group.length > 1;
+  const isExpanded = multiple && expanded.has(row.id);
+  const trigger = multiple
+    ? `data-action="activity-group" aria-expanded="${isExpanded}"`
+    : `data-action="activity-details" data-kind="${open ? "overview" : "history"}"`;
+  const label = multiple ? t("activity.group", { count: group.length, rule: row.rule }) : "";
+  const identity = multiple
+    ? `${activitySymbol(row)}<span class="am-identity"><strong>${esc(label)}</strong><small>${esc(row.integrationLabel)}</small></span>`
+    : activityIdentity(row);
+  return `<div class="am-entry" role="button" tabindex="0" ${trigger} data-id="${esc(row.id)}">
+      <small class="am-time" title="${esc(stamp(first))}${open ? "" : ` → ${esc(stamp(end))}`}">${esc(time(first))}${open ? "" : ` → ${esc(time(end))}`}</small>
+      ${identity}
+      <small class="am-duration">${activityIcon("timer-outline")}${esc(duration(((open ? now : end) - first) / 1000))}</small>
+      <span class="am-badge ${open ? "active" : "resolved"}">${activityIcon(open ? "clock-outline" : "check-circle-outline")}${esc(t(open ? "activity.ongoing" : multiple ? "activity.resolved" : "history.resolved"))}</span>
+      ${activityIcon(multiple ? isExpanded ? "chevron-up" : "chevron-down" : "chevron-right")}
+    </div>
+    ${isExpanded ? `<div class="am-children">${group.map((entry) => journalRow([entry], context)).join("")}</div>` : ""}`;
+}
+
+function activityJournal(intervals, context) {
+  const { day, t, limit } = context;
+  const groups = activityGroups(intervals);
+  const days = new Map();
+  for (const group of groups.slice(0, limit)) {
+    const key = day(group[0].start);
+    if (!days.has(key)) days.set(key, []);
+    days.get(key).push(group);
+  }
+  if (!groups.length) return `<div class="am-empty">${esc(t("activity.no_events"))}</div>`;
+  return [...days].map(([label, entries]) => `<h2 class="am-date">${esc(label)}</h2>
+    <ha-card outlined class="am-journal">${entries.map((group) => journalRow(group, context)).join("")}</ha-card>`).join("") + activityMore(groups.length, limit, t);
+}
+
+function analysisContent(context) {
+  const { now, hours, history, live, filter, stamp, time, t, selected, truncated } = context;
+  const from = now - hours * 3600000;
+  const intervals = activityIntervals(history, live, from, now, filter);
+  const open = intervals.filter((entry) => entry.end === Infinity).length;
+  const { bars, peak } = activityWave(intervals, from, now);
+  const point = selected >= from && selected <= now ? selected : null;
+  const visible = point == null ? intervals : intervals.filter(({ start, end }) => start <= point && point < end);
+  const sample = (at, count) => t("activity.sample", { time: stamp(at), count });
+  const position = point == null ? 100 : (point - from) * 100 / (now - from);
+  const marker = point == null ? bars.length - 1 : Math.min(bars.length - 1, Math.floor((point - from + 1) * bars.length / (now - from)));
+  const period = t(intervals.length === 1 ? "activity.one_period" : "activity.period", { count: intervals.length });
+  return `<div class="am-toolbar am-period">
+      <ha-select id="activity-filter" aria-label="${esc(t("activity.all"))}"></ha-select>
+      <div class="am-range">${[6, 24, 48].map((h) => `<ha-button size="s" appearance="plain" data-action="activity-period" data-hours="${h}" aria-pressed="${hours === h}">${esc(t("duration.hours", { count: h }))}</ha-button>`).join("")}</div>
+    </div>
+    <ha-card outlined class="am-analysis">
+      <div class="am-row">
+        <span class="am-symbol">${activityIcon("history")}</span>
+        <span class="am-identity"><strong>${esc(period)}</strong><small>${esc(t("activity.breakdown", { resolved: intervals.length - open, open }))}</small></span>
+        ${peak.count ? `<ha-button size="s" appearance="plain" class="am-peak" data-action="activity-point" data-at="${peak.at}" title="${esc(stamp(peak.at))}">${activityIcon("trending-up", "start")}${esc(t("activity.peak", { count: peak.count, time: time(peak.at) }))}</ha-button>` : ""}
+      </div>
+      <div class="am-bars am-wave" data-snapshot="${now}" role="slider" tabindex="0" aria-label="${esc(t("activity.wave"))}" aria-valuemin="0" aria-valuemax="${bars.length - 1}" aria-valuenow="${marker}" aria-valuetext="${esc(sample(point ?? now, point == null ? open : visible.length))}">
+        ${bars.map(({ count, at }, index) => {
+          const height = count ? 12 + 65 * Math.sqrt(count / peak.count) : 4;
+          const shift = count ? Math.sin(index / 7.5) * 9 + Math.cos(index / 3.8) * 3 : 0;
+          return `<i data-at="${at}" data-label="${esc(sample(at, count))}" class="${count ? "" : "am-idle"}" style="height:${height}px;transform:translateY(${shift.toFixed(1)}px)"></i>`;
+        }).join("")}
+        <span class="am-cursor" style="left:${position}%;--origin:${-position}%"><b>${esc(time(point ?? now))}</b></span>
+      </div>
+      <div class="am-axis"><span>${esc(stamp(from))}</span><span>${esc(stamp((from + now) / 2))}</span><span>${esc(t("activity.present", { time: time(now) }))}</span></div>
+    </ha-card>
+    <div class="am-toolbar am-journal-tools">
+      <h2>${esc(t("activity.journal"))}</h2>
+      <span class="am-spacer"></span>
+      <ha-button size="s" variant="brand" appearance="plain" data-action="toggle-history-statistics">${activityIcon("chart-box-outline", "start")}${esc(t("history.statistics.title"))}</ha-button>
+      ${activityTool("activity-layout", t("activity.archive"), "table-large")}
+    </div>
+    ${truncated ? `<p class="am-limit">${esc(t("activity.limited"))}</p>` : ""}
+    ${point == null ? "" : `<ha-button class="am-point" appearance="outlined" size="s" data-action="activity-point">${esc(sample(point, visible.length))}${activityIcon("close", "end")}</ha-button>`}
+    ${activityJournal(visible, context)}`;
+}
+
+function activityContext(panel, now = Date.now()) {
+  const language = panel._language;
+  const format = (options) => new Intl.DateTimeFormat(language, { timeZone: panel._hass?.config?.time_zone, ...options }).format;
+  const shortTime = { hour: "2-digit", minute: "2-digit" };
+  const full = format({ day: "numeric", month: "short", ...shortTime });
+  const hours = panel._activityHours ?? 48;
+  const events = panel._activeTab === "history" ? panel._history?.events ?? [] : [];
+  // Avoid formatting metadata for the entire archive on every interaction.
+  const from = now - hours * 3600000;
+  const recent = events.filter((event) => Date.parse(event.resolved_at) > from);
+  return {
+    t: (key, values) => panel._t(key, values), language,
+    stamp: (value) => Number.isFinite(new Date(value).getTime()) ? full(new Date(value)) : "—",
+    time: format(shortTime), day: format({ weekday: "long", day: "numeric", month: "long" }),
+    number: new Intl.NumberFormat(language).format,
+    duration: (seconds) => panel._durationText(seconds, 2),
+    remaining: (due) => panel._remaining(due),
+    monitoring: panel._monitoringEnabled, readOnly: panel._readOnly, busy: panel._busy,
+    alerts: panel._alerts, live: panel._tableRows("overview"),
+    history: recent.length ? panel._tableRows("history", recent) : [],
+    truncated: events.length >= (panel._historyConfig?.retention_limit ?? 100),
+    search: panel._activitySearch ?? "", searchOpen: Boolean(panel._activitySearchOpen),
+    status: panel._activityStatus, limit: panel._activityLimit ?? 50,
+    hours, filter: panel._activityFilter ?? "all",
+    selected: panel._activityPoint, expanded: panel._activityExpanded ?? new Set(), now,
+  };
+}
+
+function renderActivityPanel(panel) {
+  const context = activityContext(panel);
+  const content = panel._activeTab === "overview" ? liveContent(context) : analysisContent(context);
+  return `<section class="am-activity" data-activity="${panel._activeTab}">${content}</section>`;
+}
+
+function selectActivityPoint(panel, at) {
+  panel._activityPoint = at === panel._activityPoint ? null : at;
+  panel._activityLimit = 50;
+  refreshActivity(panel);
+}
+
+function hydrateActivityWave(wave, panel) {
+  const bars = [...wave.querySelectorAll("i[data-at]")];
+  const cursor = wave.querySelector(".am-cursor");
+  const original = [cursor.style.left, cursor.textContent];
+  const indexAt = (event) => {
+    const box = wave.getBoundingClientRect();
+    return Math.max(0, Math.min(bars.length - 1, Math.floor((event.clientX - box.left) * bars.length / box.width)));
+  };
+  wave.onpointermove = (event) => {
+    const i = indexAt(event);
+    const x = (i + 0.5) / bars.length;
+    cursor.style.left = `${100 * x}%`;
+    cursor.style.setProperty("--align", `${-100 * x}%`);
+    cursor.firstElementChild.textContent = bars[i].dataset.label;
+  };
+  wave.onpointerleave = () => {
+    cursor.style.left = original[0];
+    cursor.style.removeProperty("--align");
+    cursor.firstElementChild.textContent = original[1];
+  };
+  wave.onclick = (event) => selectActivityPoint(panel, Number(bars[indexAt(event)].dataset.at));
+  wave.onkeydown = (event) => {
+    const current = Number(wave.getAttribute("aria-valuenow"));
+    const target = { ArrowLeft: current - 1, ArrowDown: current - 1, ArrowRight: current + 1,
+      ArrowUp: current + 1, Home: 0, End: bars.length - 1 }[event.key];
+    if (event.key !== "Escape" && target == null) return;
+    event.preventDefault();
+    if (target < 0 || target >= bars.length) return;
+    const at = event.key === "Escape" ? null : Number(bars[target].dataset.at);
+    if (at !== panel._activityPoint) selectActivityPoint(panel, at);
+  };
+}
+
+function hydrateActivity(root, panel) {
+  const page = root?.querySelector?.("[data-activity]");
+  if (!page?.dataset?.activity) return;
+  for (const button of page.querySelectorAll("ha-icon-button[aria-label]")) {
+    button.label = button.getAttribute("aria-label");
+  }
+  const search = page.querySelector("#activity-search");
+  if (search) search.oninput = () => {
+    panel._activitySearch = search.value;
+    panel._activityLimit = 50;
+    page.querySelector("[data-live-list]").innerHTML = liveList(activityContext(panel));
+    panel._updateCountdowns();
+  };
+  const wave = page.querySelector(".am-wave");
+  if (!wave) return;
+  panel._activitySnapshot = Number(wave.dataset.snapshot);
+  hydrateActivityWave(wave, panel);
+  panel._configureSelect("activity-filter", ["all", "open", "resolved"].map((value) => ({
+    value, label: panel._t(`activity.${value}`),
+  })), panel._activityFilter ?? "all", (value) => {
+    if (!["all", "open", "resolved"].includes(value) || value === (panel._activityFilter ?? "all")) return;
+    panel._activityFilter = value;
+    selectActivityPoint(panel, null);
+  });
+}
+
+function tickActivity(panel) {
+  panel._updateCountdowns();
+  if (panel._activeTab !== "history" || !usesActivity(panel) || !panel._activitySnapshot
+    || Date.now() - panel._activitySnapshot < 60000 || document.hidden) return;
+  refreshActivity(panel, true);
+}
+
+function refreshActivity(panel, advance = false) {
+  const root = panel.shadowRoot;
+  const page = root?.querySelector?.("[data-activity]");
+  if (!page?.dataset?.activity || page.dataset.activity !== panel._activeTab || !usesActivity(panel)) return false;
+  const focus = root.activeElement;
+  const controls = (node) => [...node.querySelectorAll("[tabindex], [data-action], ha-input, ha-select")];
+  const focused = focus && page.contains(focus);
+  const context = activityContext(panel, advance || panel._activeTab !== "history" ? Date.now() : panel._activitySnapshot);
+  const search = page.querySelector("#activity-search");
+  page.innerHTML = panel._activeTab === "overview" ? liveContent(context) : analysisContent(context);
+  if (search && context.searchOpen) page.querySelector("#activity-search").replaceWith(search);
+  hydrateActivity(root, panel);
+  if (focused) controls(page).find((element) => element.className === focus.className
+    && element.localName === focus.localName && element.id === focus.id
+    && ["action", "id", "status", "hours"].every((key) => element.dataset[key] === focus.dataset[key]))?.focus({ preventScroll: true });
+  panel._refreshUiState();
+  panel._updateCountdowns();
+  return true;
+}
+
+async function handleActivityAction(action, button) {
+  if (!action?.startsWith("activity-")) return false;
+  const { id, kind, status, service, hours, at } = button.dataset;
+  if (action === "activity-layout") {
+    const history = this._activeTab === "history";
+    if (history) this._historyTable = !this._historyTable;
+    else this._overviewTable = !this._overviewTable;
+    this._render();
+    if (history && !this._historyTable && this._activityAlertsStale) void this._refreshAlerts();
+    return true;
+  }
+  if (action === "activity-details") {
+    const events = kind === "history" ? this._history.events.filter((event) => event.event_id === id) : [];
+    const row = this._tableRows(kind, events).find((item) => item.id === id);
+    if (row) this._openAlertDetails(kind, row);
+    return true;
+  }
+  if (action === "activity-ack") {
+    if (!this._readOnly) await this._updateAlertAcknowledgement(service, id);
+    return true;
+  }
+  if (action === "activity-point") {
+    selectActivityPoint(this, at ? Number(at) : null);
+    return true;
+  }
+  if (action === "activity-group") {
+    const expanded = this._activityExpanded ??= new Set();
+    if (!expanded.delete(id)) expanded.add(id);
+  } else if (action === "activity-more") {
+    this._activityLimit = (this._activityLimit ?? 50) + 50;
+  } else {
+    this._activityLimit = 50;
+    if (action === "activity-period" && [6, 24, 48].includes(Number(hours))) {
+      this._activityHours = Number(hours);
+      this._activityPoint = null;
+    } else if (action === "activity-status") {
+      this._activityStatus = this._activityStatus === status ? "" : status;
+    } else if (action === "activity-search") {
+      this._activitySearchOpen = !this._activitySearchOpen;
+      this._activitySearch = "";
+    } else return false;
+  }
+  refreshActivity(this);
+  if (action === "activity-search") this.shadowRoot.querySelector("#activity-search")?.focus();
+  return true;
+}
+
 // Source: frontend-src/views/overview.js
 function startupStatusText(startup, t, durationText, now = Date.now()) {
     if (!startup?.in_progress) return null;
@@ -7352,6 +7821,8 @@ function refreshOverviewData() {
         this._hydrateAlertDetailTimestamps(detailsDialog);
       }
     }
+    if (refreshActivity(this, true)) return;
+    if (this._activeTab !== "overview") return;
     const tablePage = this.shadowRoot?.querySelector('[data-alert-table-page="overview"]');
     if (!tablePage) {
       this._render();
@@ -7393,7 +7864,8 @@ function renderOverview(context) {
         <ha-card outlined data-summary="pending" data-action="filter-summary-status" data-status="pending" tabindex="0" role="button" aria-pressed="${selected("pending")}"><span>${esc(t("overview.summary_pending"))}</span><strong class="pending">${alerts.pending_count}</strong></ha-card>
         <ha-card outlined data-summary="acknowledged" data-action="filter-summary-status" data-status="acknowledged" tabindex="0" role="button" aria-pressed="${selected("acknowledged")}"><span>${esc(t("overview.summary_acknowledged"))}</span><strong class="acknowledged">${alerts.acknowledge_count ?? alerts.acknowledge?.length ?? 0}</strong></ha-card>
         <ha-card outlined data-summary="tracked" role="group" aria-description="${esc(t("overview.summary_tracked_help"))}" title="${esc(t("overview.summary_tracked_help"))}"><span>${esc(t("overview.summary_tracked"))}</span><strong${alerts.startup?.in_progress ? ` class="summary-calculating" title="${esc(t("overview.summary_tracked_calculating"))}"` : ""}>${esc(alerts.startup?.in_progress ? t("overview.summary_tracked_calculating") : alerts.tracked_count ?? 0)}</strong></ha-card>
-      </section>`;
+      </section>
+      <ha-button appearance="plain" size="s" data-action="activity-layout"><ha-icon slot="start" icon="mdi:view-grid-outline"></ha-icon>${esc(t("activity.cards"))}</ha-button>`;
     return renderAlertTable("overview", rows, summary);
 }
 
@@ -7558,6 +8030,7 @@ function refreshHistoryData() {
       this._refreshUiState();
       return;
     }
+    if (refreshActivity(this, true)) return;
     const tablePage = this.shadowRoot?.querySelector?.('[data-alert-table-page="history"]');
     const historyEnabled = Number(
       this._historyConfig?.retention_limit ?? this._history?.retention_limit ?? 100,
@@ -7595,7 +8068,8 @@ function renderHistory(context) {
     </section>`;
     const header = `${pageMessages}<ha-card outlined class="panel history-panel">
       <div class="history-header">
-        <div><h2>${esc(t("history.title"))}</h2></div>
+        <div><h2>${esc(t("history.title"))}</h2>
+          <ha-button appearance="plain" size="s" data-action="activity-layout"><ha-icon slot="start" icon="mdi:chart-line"></ha-icon>${esc(t("tabs.history"))}</ha-button></div>
         <div class="history-page-actions">
           <ha-button appearance="accent" variant="brand" data-action="toggle-history-statistics"><ha-icon slot="start" icon="mdi:chart-box-outline" aria-hidden="true"></ha-icon>${esc(t("history.statistics.title"))}</ha-button>
           ${readOnly ? "" : `<ha-button appearance="outlined" variant="danger" data-action="clear-history" ${busy || !rows.length ? "disabled" : ""}>${esc(t("settings.history_clear"))}</ha-button>`}
@@ -7667,6 +8141,7 @@ async function handleHistoryAction(action, button) {
   }
   if (action === "toggle-history-statistics") {
     this._historyStatisticsOpen = !this._historyStatisticsOpen;
+    if (!this._historyStatisticsOpen && !this._historyTable && this._activityAlertsStale) void this._refreshAlerts();
     this._render();
     void this._refreshHistory();
     return true;
@@ -7776,6 +8251,7 @@ function openHistoryStatisticsGroup(context, kind, id) {
   state.filters.activeTo = statistics.to;
   context._selectedHistoryIds.clear();
   context._historyStatisticsOpen = false;
+  context._historyTable = true;
   context._render();
 }
 
@@ -13114,6 +13590,162 @@ const stateStyles = `
   }
 `;
 
+// Source: frontend-src/styles/activity-styles.js
+const activityStyles = `
+  .am-activity {
+    --coral: color-mix(in srgb, var(--error-color) 76%, var(--primary-text-color));
+    --symbol: var(--coral);
+    --am-line: var(--divider-color);
+    --am-gap: 16px;
+    container-type: inline-size;
+    max-width: 1080px;
+    margin-inline: auto;
+    font-variant-numeric: tabular-nums;
+    color: var(--primary-text-color);
+  }
+  .am-activity ha-card {
+    display: block;
+    overflow: hidden;
+    border-radius: var(--ha-border-radius-2xl, 20px);
+    background-color: var(--ha-card-background, var(--card-background-color));
+    padding: var(--am-gap);
+  }
+  .am-activity h2 { font-size: var(--ha-font-size-l, 16px); font-weight: 600; margin: 0; }
+  .am-activity small { display: block; font-size: var(--ha-font-size-s, 13px); color: var(--secondary-text-color); line-height: 1.4; }
+  .am-activity [role="button"] { cursor: pointer; border-radius: 12px; }
+  .am-activity :focus-visible { outline: 2px solid var(--primary-color); outline-offset: -2px; }
+  .am-activity [aria-pressed="true"], .am-activity [role="button"]:hover {
+    background: color-mix(in srgb, var(--primary-color) 9%, transparent);
+  }
+  .am-activity ha-icon { --mdc-icon-size: 19px; flex: none; }
+  .am-activity ha-icon-button { --ha-icon-button-size: 40px; }
+  .am-toolbar, .am-row, .am-primary, .am-count, .am-card footer, .am-value, .am-range, .am-axis {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .am-toolbar { margin: 16px 0 8px; gap: 4px; }
+  .am-spacer, .am-identity { flex: 1; min-width: 0; }
+  .am-identity, .am-value { overflow-wrap: anywhere; }
+  .am-identity small, .am-primary small { margin-top: 4px; }
+  .am-symbol, .am-count ha-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    flex: none;
+    border-radius: 13px;
+    color: var(--symbol);
+    background: color-mix(in srgb, currentColor 12%, transparent);
+  }
+  .am-activity .am-live {
+    display: grid;
+    grid-template-columns: auto minmax(96px, 1fr) repeat(2, minmax(136px, auto));
+    align-items: center;
+    padding: 10px;
+    background-image: radial-gradient(ellipse 66% 230% at 24% 40%, color-mix(in srgb, var(--symbol) 10%, transparent), transparent);
+  }
+  .am-live.am-idle { --symbol: var(--secondary-text-color); }
+  .am-live.am-quiet, .am-badge.resolved { --symbol: var(--success-color); }
+  .am-primary, .am-count { padding: 12px; min-height: 72px; }
+  .am-count { text-align: center; justify-content: center; position: relative; }
+  .am-count::before {
+    content: ""; position: absolute; inset-inline-start: 0; height: 60%; border-inline-start: 1px solid var(--am-line);
+  }
+  .am-count strong, .am-primary strong, .am-analysis strong { font-size: var(--ha-font-size-xl, 20px); color: var(--primary-text-color); }
+  .am-count.pending, .am-badge.pending { --symbol: var(--warning-color); }
+  .am-count.acknowledged, .am-badge.acknowledged { --symbol: var(--info-color); }
+  .am-bars { display: flex; align-items: center; justify-content: space-between; direction: ltr; }
+  .am-bars i {
+    width: min(4px, .57%);
+    background: linear-gradient(color-mix(in srgb, var(--symbol) 74%, var(--primary-text-color)), var(--symbol));
+    box-shadow: 0 0 10px color-mix(in srgb, var(--symbol) 34%, transparent);
+    border-radius: 8px;
+    pointer-events: none;
+  }
+  .am-signature { width: min(85%, 185px); margin-inline: auto; }
+  .am-signature i { width: min(4px, 2.4%); }
+  .am-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 370px), 1fr)); gap: 14px; }
+  .am-activity .am-card { display: flex; flex-direction: column; padding-bottom: 8px; }
+  .am-card > [role="button"] { flex: 1; padding-bottom: 14px; }
+  .am-card strong { font-size: var(--ha-font-size-l, 16px); }
+  .am-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 5px 9px;
+    border-radius: 18px;
+    font-size: var(--ha-font-size-xs, 12px);
+    color: var(--symbol);
+    background: color-mix(in srgb, currentColor 10%, transparent);
+  }
+  .am-row .am-badge { align-self: flex-start; }
+  .am-badge ha-icon, .am-duration ha-icon, .am-card footer ha-icon { --mdc-icon-size: 15px; }
+  .am-value, .am-card footer, .am-axis, .am-period { justify-content: space-between; }
+  .am-value { margin: 14px 0 8px; align-items: baseline; }
+  .am-value strong { font-size: var(--ha-font-size-2xl, 26px); line-height: 1.3; }
+  .am-value strong small { display: inline; font-size: .65em; font-weight: normal; }
+  .am-value > small { text-align: end; }
+  .am-text { flex-wrap: wrap; }
+  .am-text strong, .am-text small { text-align: start; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .am-text strong { font-size: var(--ha-font-size-xl, 20px); }
+  .am-meter { background: var(--am-line); height: 7px; border-radius: 5px; position: relative; }
+  .am-meter::before { content: ""; display: block; width: var(--filled, 0%); height: 100%; background: var(--warning-color); border-radius: inherit; }
+  .am-delay { mask-image: repeating-linear-gradient(to right, black 0 calc(6.6667% - 3px), transparent calc(6.6667% - 3px) 6.6667%); }
+  .am-battery::after { content: ""; position: absolute; left: var(--threshold); height: 13px; top: -3px; border-left: 2px solid var(--primary-text-color); }
+  .am-card footer { padding-top: 6px; border-top: 1px solid var(--am-line); flex-wrap: wrap; gap: 2px; }
+  .am-card footer small, .am-activity .am-duration { display: flex; align-items: center; gap: 5px; }
+  .am-card footer ha-button { margin-inline-start: auto; }
+  .am-empty { padding-block: 36px; text-align: center; color: var(--secondary-text-color); }
+  #activity-search { display: block; margin-block-end: 12px; }
+  .am-period { margin: 0 0 12px; flex-wrap: wrap; }
+  #activity-filter { min-width: 0; width: 202px; }
+  .am-range { background: var(--secondary-background-color); gap: 2px; padding: 3px; border-radius: 14px; }
+  .am-range ha-button { border-radius: 11px; }
+  .am-range ha-button[aria-pressed="true"] { color: var(--primary-color); }
+  .am-activity .am-analysis {
+    padding: 18px 22px;
+    background-image: radial-gradient(ellipse 70% 150% at 82% 30%, color-mix(in srgb, var(--coral) 10%, transparent), transparent);
+  }
+  .am-peak { color: var(--coral); background: color-mix(in srgb, currentColor 8%, transparent); border-radius: 18px; }
+  .am-wave { height: 114px; position: relative; cursor: crosshair; margin: 30px 4px 4px; touch-action: pan-y; }
+  .am-wave .am-idle { background: var(--disabled-text-color); opacity: .6; box-shadow: none; }
+  .am-cursor {
+    position: absolute; top: 0; bottom: 0; width: 1px; background: var(--secondary-text-color);
+    pointer-events: none;
+  }
+  .am-cursor::before {
+    content: ""; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+    width: 10px; height: 10px; background: var(--coral); border-radius: 50%; border: 3px solid var(--card-background-color);
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--coral) 32%, transparent);
+  }
+  .am-cursor b {
+    position: absolute; top: -23px; transform: translateX(var(--align, var(--origin))); white-space: nowrap;
+    font-size: var(--ha-font-size-xs, 12px); padding: 4px 8px;
+    background: var(--primary-text-color); color: var(--card-background-color); border-radius: 8px;
+  }
+  .am-axis { color: var(--secondary-text-color); font-size: var(--ha-font-size-xs, 12px); direction: ltr; }
+  .am-activity .am-date { margin: 14px 2px 8px; font-size: var(--ha-font-size-m, 14px); }
+  .am-date::first-letter { text-transform: uppercase; }
+  .am-journal-tools { margin-top: 12px; }
+  .am-limit { font-size: var(--ha-font-size-s, 13px); margin-bottom: 8px; }
+  .am-activity .am-journal { padding-block: 0; }
+  .am-entry {
+    display: grid;
+    grid-template-columns: 108px auto 1fr 96px 95px 20px;
+    align-items: center;
+    gap: 10px;
+    min-height: 68px;
+    padding-block: 10px;
+  }
+  .am-journal .am-entry + .am-entry, .am-children { border-top: 1px solid var(--am-line); border-radius: 0; }
+  .am-children { padding-inline-start: var(--am-gap); background: var(--secondary-background-color); }
+  .am-entry .am-badge { justify-self: start; }
+  .am-entry .am-symbol { width: 36px; height: 36px; }
+  .am-entry > ha-icon { color: var(--secondary-text-color); }
+`;
+
 // Source: frontend-src/styles/responsive-styles.js
 const responsiveStyles = `
   @container (min-width: 496px) {
@@ -13454,6 +14086,45 @@ const responsiveStyles = `
     }
   }
 
+  @container (max-width: 720px) {
+    .am-activity .am-live { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 0; }
+    .am-primary { grid-row: 1; grid-column: 1 / -1; padding-inline-end: 30%; }
+    .am-signature { grid-row: 1; grid-column: 2; justify-self: end; width: min(53%, 156px); margin-inline-end: 12px; pointer-events: none; }
+    .am-activity .am-count { border-radius: 0; border-top: 1px solid var(--am-line); min-height: 46px; gap: 5px; padding: 5px; }
+    .am-count.pending::before { display: none; }
+    .am-count span { display: flex; align-items: center; gap: 6px; }
+    .am-count ha-icon { background: none; width: auto; height: auto; }
+    .am-activity .am-count strong { font-size: var(--ha-font-size-m, 14px); }
+    .am-activity .am-entry { grid-template-columns: auto 1fr auto auto; gap: 5px 8px; padding-block: 12px; }
+    .am-entry .am-symbol { grid-area: 1 / 1 / 3 / 2; }
+    .am-entry .am-identity { grid-area: 1 / 2 / 2 / 4; }
+    .am-entry > ha-icon { grid-area: 1 / 4; }
+    .am-entry .am-time { grid-area: 2 / 2; }
+    .am-entry .am-duration { grid-area: 2 / 3 / 3 / 5; justify-self: end; }
+    .am-entry .am-badge { grid-area: 3 / 2 / 4 / 5; background: none; padding: 0; }
+    .am-activity .am-analysis { padding: 12px; }
+    .am-analysis .am-row { flex-wrap: wrap; }
+    .am-analysis .am-identity { min-width: 120px; }
+  }
+  @container (max-width: 445px) {
+    .am-activity .am-card, .am-activity .am-journal { padding-inline: 12px; }
+    .am-activity .am-card { padding-top: 12px; }
+    .am-activity .am-row { gap: 7px; }
+    .am-activity .am-primary strong, .am-activity .am-analysis strong { font-size: var(--ha-font-size-l, 16px); }
+    .am-activity .am-card .am-identity strong { font-size: var(--ha-font-size-m, 14px); }
+    .am-activity .am-symbol { width: 35px; height: 35px; }
+    .am-activity .am-badge, .am-activity small { font-size: var(--ha-font-size-xs, 12px); }
+    .am-card .am-badge { padding: 4px 6px; }
+    .am-value strong { font-size: var(--ha-font-size-xl, 20px); }
+    .am-activity .am-cards { gap: 10px; }
+    .am-activity .am-range ha-button::part(base) { padding-inline: 6px; }
+    .am-activity #activity-filter { flex: 1 1 130px; }
+    .am-activity .am-wave { height: 104px; }
+    .am-activity .am-axis span:nth-child(2) { display: none; }
+    .am-activity .am-peak { margin-inline-start: auto; }
+    .am-activity .am-peak::part(base) { min-height: 36px; }
+    .am-activity .am-period { gap: 8px; }
+  }
   /* Small screens */
   @media (max-width: 700px) {
     .rule-test-result:has(.analysis-summary, .test-summary) { padding: 12px; }
@@ -13745,6 +14416,7 @@ const panelStyles = () => [
   settingsStyles,
   ruleEditorStyles,
   stateStyles,
+  activityStyles,
   responsiveStyles,
 ].join("\n\n");
 
@@ -13752,7 +14424,7 @@ const panelStyles = () => [
 const ACTION_HANDLERS = [
   handleTranslationAction, handleConfigBackupAction,
   handleAlertTableAction,
-  handleOverviewAction,
+  handleActivityAction, handleOverviewAction,
   handleHistoryAction,
   handleCoherenceAction,
   handleAutomaticAction,
@@ -14067,7 +14739,7 @@ class AlertManagerPanel extends HTMLElement {
     ) this._load();
     this._refreshTabData(this._activeTab);
     if (!this._timer) {
-      this._timer = window.setInterval(() => this._updateCountdowns(), 1000);
+      this._timer = window.setInterval(() => tickActivity(this), 1000);
     }
   }
   disconnectedCallback() {
@@ -14099,7 +14771,7 @@ class AlertManagerPanel extends HTMLElement {
     const content = this._loading
       ? `<div class="loading">${esc(this._t("loading"))}</div>`
       : this._renderTab();
-    const nativeTablePage = !this._loading && this._config
+    const nativeTablePage = !this._loading && this._config && !usesActivity(this)
       && (this._activeTab === "overview"
         || this._activeTab === "rules"
         || (this._activeTab === "coherence" && this._coherence)
@@ -14116,6 +14788,7 @@ class AlertManagerPanel extends HTMLElement {
     this._hydrateRuleTable();
     this._hydrateCoherenceTable(); hydrateEntityReplacement(this.shadowRoot, this);
     hydrateHistoryStatistics(this.shadowRoot, this);
+    hydrateActivity(this.shadowRoot, this);
     this._hydrateYamlEditor();
     this._hydrateConfigBackups();
     this._updateCountdowns();
@@ -14151,7 +14824,7 @@ class AlertManagerPanel extends HTMLElement {
     const busyActions = new Set([
       "enable-monitoring",
       "delete-history",
-      "bulk-acknowledge",
+      "bulk-acknowledge", "activity-ack",
       "bulk-unacknowledge",
       "save-automatic",
       "save-rule",
@@ -14305,6 +14978,7 @@ class AlertManagerPanel extends HTMLElement {
       return `<div class="loading">${esc(this._t("loading"))}</div>`;
     }
     if (this._activeTab === "coherence") return this._renderCoherence();
+    if (usesActivity(this)) return renderActivityPanel(this);
     if (this._activeTab === "history") return this._renderHistory();
     if (this._activeTab === "rules") return this._renderRules();
     if (this._activeTab === "settings") return this._renderSettings();
@@ -14397,7 +15071,7 @@ class AlertManagerPanel extends HTMLElement {
     }
     if (event.key !== "Enter" && event.key !== " ") return;
     const detailToggle = event.target.closest?.('[data-action="toggle-alert-timestamp"], [data-action="toggle-alert-id"]'); if (detailToggle) { event.preventDefault(); void this._handleClick({ target: detailToggle }); return; }
-    const summary = event.target.closest?.('.summary [data-action="filter-summary-status"]');
+    const summary = event.target.closest?.('.summary [data-action="filter-summary-status"], .am-activity [role="button"][data-action]');
     if (summary) {
       event.preventDefault();
       void this._handleClick({ target: summary });

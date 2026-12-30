@@ -125,7 +125,11 @@ For an installed version, select its release tag on GitHub.
 
 </details>
 
-All signed-in users can view the dashboard card, Overview and History.
+All signed-in users can view the dashboard card, **Alerts** and **Analysis**.
+**Alerts** shows active and upcoming cards. Select the acknowledged count
+to review acknowledged alerts. **Analysis** shows concurrent alerts over 6,
+24 or 48 hours. Select the peak to see the matching entries in the log.
+The table icon opens advanced filters.
 Configuration and actions, including acknowledgement, require an administrator.
 One Alert Manager instance is supported per Home Assistant installation.
 

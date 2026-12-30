@@ -3,6 +3,8 @@ import { TABS } from "./constants.js";
 const readOnlyTabs = new Set(["overview", "history"]);
 const readOnlyActions = new Set([
   "retry-panel-load",
+  "activity-layout", "activity-status", "activity-details", "activity-search", "activity-period",
+  "activity-more", "activity-point", "activity-group",
   "tab", "filter-summary-status", "clear-filter-section", "toggle-filter-option",
   "open-alert-history", "toggle-alert-timestamp", "copy-alert-id", "toggle-alert-id", "close-alert-details",
   "toggle-history-statistics", "history-statistics-period", "history-statistics-leader",

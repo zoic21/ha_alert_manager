@@ -1,3 +1,4 @@
+import { refreshActivity } from "./alert-activity.js";
 import { esc } from "../utils/escaping.js";
 import { integrationEntityId } from "../utils/integration-entities.js";
 
@@ -55,6 +56,8 @@ export function refreshOverviewData() {
         this._hydrateAlertDetailTimestamps(detailsDialog);
       }
     }
+    if (refreshActivity(this, true)) return;
+    if (this._activeTab !== "overview") return;
     const tablePage = this.shadowRoot?.querySelector('[data-alert-table-page="overview"]');
     if (!tablePage) {
       this._render();
@@ -96,7 +99,8 @@ export function renderOverview(context) {
         <ha-card outlined data-summary="pending" data-action="filter-summary-status" data-status="pending" tabindex="0" role="button" aria-pressed="${selected("pending")}"><span>${esc(t("overview.summary_pending"))}</span><strong class="pending">${alerts.pending_count}</strong></ha-card>
         <ha-card outlined data-summary="acknowledged" data-action="filter-summary-status" data-status="acknowledged" tabindex="0" role="button" aria-pressed="${selected("acknowledged")}"><span>${esc(t("overview.summary_acknowledged"))}</span><strong class="acknowledged">${alerts.acknowledge_count ?? alerts.acknowledge?.length ?? 0}</strong></ha-card>
         <ha-card outlined data-summary="tracked" role="group" aria-description="${esc(t("overview.summary_tracked_help"))}" title="${esc(t("overview.summary_tracked_help"))}"><span>${esc(t("overview.summary_tracked"))}</span><strong${alerts.startup?.in_progress ? ` class="summary-calculating" title="${esc(t("overview.summary_tracked_calculating"))}"` : ""}>${esc(alerts.startup?.in_progress ? t("overview.summary_tracked_calculating") : alerts.tracked_count ?? 0)}</strong></ha-card>
-      </section>`;
+      </section>
+      <ha-button appearance="plain" size="s" data-action="activity-layout"><ha-icon slot="start" icon="mdi:view-grid-outline"></ha-icon>${esc(t("activity.cards"))}</ha-button>`;
     return renderAlertTable("overview", rows, summary);
 }
 

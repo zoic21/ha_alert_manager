@@ -5,6 +5,43 @@ Development, beta and release-candidate entries summarize user-facing changes. I
 implementation details, cosmetic adjustments, temporary experiments and changes reverted
 before a stable release are intentionally omitted.
 
+## 2.19.0-dev.8 — December 30, 2026
+
+### English
+
+Development prerelease.
+
+- **Alerts** puts active and upcoming alerts together on cards. Check a
+  battery threshold or remaining delay, acknowledge an alert, or select the
+  acknowledged count to find it again.
+- **Analysis** shows how many alerts overlapped over 6, 24 or 48 hours.
+  Select a peak to see which alerts were open. Expand grouped entries in
+  the daily log to inspect each occurrence.
+- The table icon opens advanced filters and bulk actions. Recurrence
+  statistics remain available for 7 and 30 days.
+
+If you are upgrading from 2.18, review the consecutive intervals in your
+period rules. Save a copy of any custom sensitivity settings before updating.
+Since 2.19.0-dev.2, loading a rule replaces custom sensitivity with Normal.
+
+### Français
+
+Préversion de développement.
+
+- **Alertes** réunit les alertes actives et à venir sur des cartes.
+  Consultez le seuil d’une batterie ou le délai restant, acquittez une
+  alerte et retrouvez-la en sélectionnant le compteur des alertes acquittées.
+- **Analyse** montre les alertes simultanées sur 6, 24 ou 48 h.
+  Sélectionnez un pic pour identifier les alertes en cours à cet instant.
+  Dépliez les groupes du journal pour examiner chaque événement.
+- L’icône de tableau donne accès aux filtres avancés et aux actions groupées.
+  Les statistiques de récurrence restent disponibles sur 7 et 30 jours.
+
+Si vous venez de la version 2.18, vérifiez les tranches consécutives de vos
+règles « Sur une période ». Conservez une copie de vos réglages de sensibilité
+personnalisée avant la mise à jour. Depuis la 2.19.0-dev.2, le chargement
+d’une règle remplace cette sensibilité par « Normale ».
+
 ## 2.19.0-dev.7 — December 30, 2026
 
 ### English

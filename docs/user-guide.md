@@ -9,7 +9,7 @@ The detailed documentation is maintained in English. Start with the page that ma
 | [Custom rules](custom-rules.md) | States and attributes, comparisons, Jinja, inactivity, variations, transitions, sequences, rule testing and YAML examples. |
 | [Configuration](configuration.md) | Automatic monitoring packs, delays and exclusions, notification profiles, labels, YAML, configuration backups and diagnostics. |
 | [Configuration coherence](coherence.md) | Missing entities, actions, targets, integration entries, trigger IDs and ZHA devices, exclusions, scheduling and the optional coherence alert. |
-| [Dashboard and history](dashboard-and-history.md) | Overview, dashboard card, filters, acknowledgement, startup behavior, history and recurrence statistics. |
+| [Dashboard and history](dashboard-and-history.md) | Alerts, analysis, dashboard card, filters, acknowledgement, startup behavior, history and recurrence statistics. |
 
 ## Getting started
 
@@ -32,6 +32,6 @@ Screenshots illustrate the current interface and are listed in the [visual asset
 
 ## Access and documentation scope
 
-Authenticated users can view the dashboard card, Overview, History and their details. Configuration, other tabs and all actions require an administrator.
+Authenticated users can view the dashboard card, Alerts, Analysis and their details. Configuration, other tabs and all actions require an administrator.
 
 Documentation follows the branch you are reading. Use the matching release branch or tag when looking up an installed version; development-branch options may not exist in a stable release.

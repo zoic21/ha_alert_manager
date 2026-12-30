@@ -2830,6 +2830,7 @@ test("table navigation delegates tabs and controls to hass-tabs-subpage-data-tab
   const shell = {};
   panel.shadowRoot.querySelector = (selector) => selector === "#panel-shell" ? shell : null;
 
+  panel._overviewTable = true;
   panel._render();
 
   assert.match(panel.shadowRoot.innerHTML, /<hass-tabs-subpage-data-table[\s\S]*id="panel-shell"[\s\S]*data-alert-table-page="overview"/);
@@ -2843,8 +2844,8 @@ test("table navigation delegates tabs and controls to hass-tabs-subpage-data-tab
   assert.equal(shell.backCallback, undefined);
   assert.deepEqual(shell.route, { prefix: "", path: "/alert-manager/overview" });
   assert.deepEqual(shell.tabs.map(({ path, name }) => ({ path, name })), [
-    { path: "/alert-manager/overview", name: "Vue d’ensemble" },
-    { path: "/alert-manager/history", name: "Historique" },
+    { path: "/alert-manager/overview", name: "Alertes" },
+    { path: "/alert-manager/history", name: "Analyse" },
     { path: "/alert-manager/coherence", name: "Cohérence" },
     { path: "/alert-manager/rules", name: "Règles personnalisées" },
     { path: "/alert-manager/settings", name: "Configuration" },
@@ -4565,8 +4566,8 @@ test("panel renders French and English from backend translation resources", () =
   assert.equal(panel._t("overview.status_pending"), "Upcoming");
   assert.match(panel._renderAutomatic(), /Unavailable entities/);
   assert.deepEqual(panel._tabs().map((tab) => tab.name), [
-    "Overview",
-    "History",
+    "Alerts",
+    "Analysis",
     "Coherence",
     "Custom rules",
     "Configuration",
@@ -4823,7 +4824,7 @@ test("empty translation responses preserve the last usable language and remain r
   panel._hass.callWS = async () => ({ resources: TRANSLATIONS.en });
   await panel._fetchTranslations("en");
   assert.equal(panel._translationsLanguage, "en");
-  assert.equal(panel._t("tabs.overview"), "Overview");
+  assert.equal(panel._t("tabs.overview"), "Alerts");
 });
 
 test("changing the Home Assistant locale reloads backend translations", async () => {
@@ -4844,7 +4845,7 @@ test("changing the Home Assistant locale reloads backend translations", async ()
   await panel._translationPromise;
 
   assert.equal(panel._language, "en");
-  assert.equal(panel._t("tabs.overview"), "Overview");
+  assert.equal(panel._t("tabs.overview"), "Alerts");
   assert.deepEqual(calls, [{
     type: "frontend/get_translations",
     language: "en",
@@ -4877,7 +4878,7 @@ test("a locale change is not lost while translations are loading", async () => {
   while (panel._translationPromise) await panel._translationPromise;
 
   assert.deepEqual(calls, ["fr", "en", "en"]);
-  assert.equal(panel._t("tabs.overview"), "Overview");
+  assert.equal(panel._t("tabs.overview"), "Alerts");
 });
 
 test("structured automatic and generated rule conditions are localized", () => {
@@ -5214,8 +5215,45 @@ for (const kind of ["history", "alerts"]) {
   });
 }
 
-test("only history revisions refresh an open history tab", async () => {
+test("analysis refreshes live data once per revision burst and catches up after statistics", async () => {
   const panel = refreshTestPanel("history");
+  panel._historyRevision = 0;
+  panel._historyLoaded = true;
+  const calls = [];
+  const hass = {
+    locale: { language: "fr" },
+    callWS: async ({ type }) => {
+      calls.push(type);
+      return type === "alert_manager/history/list"
+        ? { events: [], retention_limit: 100 } : { alerts: [], pending: [], acknowledge: [] };
+    },
+  };
+  const publish = (state, history_revision = 0) => {
+    panel.hass = { ...hass, states: {
+      "sensor.alert_manager_main_active": { state, attributes: { history_revision } },
+    } };
+  };
+  publish("1");
+  publish("2");
+  await panel._alertsRefreshPromise;
+  assert.deepEqual(calls, ["alert_manager/alerts/list"]);
+  publish("2", 1);
+  await panel._historyRefreshPromise;
+  assert.deepEqual(calls, ["alert_manager/alerts/list", "alert_manager/history/list"]);
+  panel._historyStatisticsOpen = true;
+  publish("3", 1);
+  await refreshTurn();
+  assert.equal(calls.length, 2);
+  panel._render = () => {};
+  await panel._handleClick(actionEvent("toggle-history-statistics"));
+  await Promise.all([panel._alertsRefreshPromise, panel._historyRefreshPromise]);
+  assert.equal(panel._activityAlertsStale, false);
+  assert.deepEqual(calls.slice(2).sort(), ["alert_manager/alerts/list", "alert_manager/history/list"]);
+});
+
+test("only history revisions refresh the native history table", async () => {
+  const panel = refreshTestPanel("history");
+  panel._historyTable = true;
   panel._historyRevision = 0;
   const calls = [];
   const hass = { locale: { language: "fr" }, callWS: async (msg) => { calls.push(msg.type); return { events: [], count: 0 }; } };
@@ -5942,6 +5980,9 @@ test("statistics use the standard scrolling page while history keeps its native 
   assert.match(content, /data-history-statistics-page/);
   assert.doesNotMatch(content, /hass-tabs-subpage-data-table|top-header/);
   panel._historyStatisticsOpen = false;
+  panel._render();
+  assert.match(panel.shadowRoot.innerHTML.split("</style>")[1], /data-activity="history"/);
+  panel._historyTable = true;
   panel._render();
   assert.match(panel.shadowRoot.innerHTML.split("</style>")[1], /hass-tabs-subpage-data-table/);
 });
@@ -6866,8 +6907,8 @@ for (const language of ["fr", "en"]) {
     assert.match(overview, language === "fr" ? /Surveillances/ : /Monitored checks/);
     panel.clientWidth = 320;
     assert.deepEqual(panel._tabs().map(({ name }) => name), language === "fr"
-      ? ["Alertes", "Journal", "Contrôle", "Règles", "Config."]
-      : ["Alerts", "History", "Checks", "Rules", "Settings"]);
+      ? ["Alertes", "Analyse", "Contrôle", "Règles", "Config."]
+      : ["Alerts", "Analysis", "Checks", "Rules", "Settings"]);
   });
 }
 

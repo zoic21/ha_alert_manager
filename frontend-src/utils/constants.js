@@ -4,14 +4,14 @@ const TABS = [
     path: "/alert-manager/overview",
     translationKey: "tabs.overview",
     shortTranslationKey: "tabs.short_overview",
-    iconPath: "M19,5V7H15V5H19M9,5V11H5V5H9M19,13V19H15V13H19M9,17V19H5V17H9M21,3H13V9H21V3M11,3H3V13H11V3M21,11H13V21H21V11M11,15H3V21H11V15Z",
+    iconPath: "M12 22A2 2 0 0 0 14 20H10A2 2 0 0 0 12 22M20 17L18 15V10C18 6.93 16.37 4.36 13.5 3.68V3A1.5 1.5 0 0 0 10.5 3V3.68C7.63 4.36 6 6.93 6 10V15L4 17V19H20V17M6.8 17L8 15.8V10C8 7.5 9.5 5.5 12 5.5S16 7.5 16 10V15.8L17.2 17Z",
   },
   {
     id: "history",
     path: "/alert-manager/history",
     translationKey: "tabs.history",
     shortTranslationKey: "tabs.short_history",
-    iconPath: "M13.5,8H12V13L16.28,15.54L17,14.33L13.5,12.25V8M13,3C8.03,3 4,7.03 4,12H1L4.89,15.89L5,16L9,12H6C6,8.13 9.13,5 13,5C16.87,5 20,8.13 20,12C20,15.87 16.87,19 13,19C11.07,19 9.32,18.22 8.06,16.94L6.64,18.36C8.27,20 10.5,21 13,21C17.97,21 22,16.97 22,12C22,7.03 17.97,3 13,3Z",
+    iconPath: "M3 3H5V19H22V21H3ZM7 16L11 10L15 13L20 6L21.6 7.2L15.4 15.8L11.5 12.9L8.7 17.1Z",
   },
   {
     id: "coherence",

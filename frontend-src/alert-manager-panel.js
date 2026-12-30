@@ -43,6 +43,8 @@ import {
   refreshOverviewData, refreshStartupBanner, renderOverviewPanel,
   updateAlertAcknowledgement,
 } from "./views/overview.js";
+import { usesActivity } from "./utils/alert-activity.js";
+import { handleActivityAction, hydrateActivity, renderActivityPanel, tickActivity } from "./views/alert-activity.js";
 import { hydrateHistoryStatistics, handleHistoryAction, historyConditionText, historyRuleName, refreshHistoryData, renderHistoryPanel } from "./views/history.js";
 import {
   coherenceStatsMarkup, coherenceTableRows, handleCoherenceAction, hydrateCoherenceTable,
@@ -65,7 +67,7 @@ import {
 const ACTION_HANDLERS = [
   handleTranslationAction, handleConfigBackupAction,
   handleAlertTableAction,
-  handleOverviewAction,
+  handleActivityAction, handleOverviewAction,
   handleHistoryAction,
   handleCoherenceAction,
   handleAutomaticAction,
@@ -380,7 +382,7 @@ class AlertManagerPanel extends HTMLElement {
     ) this._load();
     this._refreshTabData(this._activeTab);
     if (!this._timer) {
-      this._timer = window.setInterval(() => this._updateCountdowns(), 1000);
+      this._timer = window.setInterval(() => tickActivity(this), 1000);
     }
   }
   disconnectedCallback() {
@@ -412,7 +414,7 @@ class AlertManagerPanel extends HTMLElement {
     const content = this._loading
       ? `<div class="loading">${esc(this._t("loading"))}</div>`
       : this._renderTab();
-    const nativeTablePage = !this._loading && this._config
+    const nativeTablePage = !this._loading && this._config && !usesActivity(this)
       && (this._activeTab === "overview"
         || this._activeTab === "rules"
         || (this._activeTab === "coherence" && this._coherence)
@@ -429,6 +431,7 @@ class AlertManagerPanel extends HTMLElement {
     this._hydrateRuleTable();
     this._hydrateCoherenceTable(); hydrateEntityReplacement(this.shadowRoot, this);
     hydrateHistoryStatistics(this.shadowRoot, this);
+    hydrateActivity(this.shadowRoot, this);
     this._hydrateYamlEditor();
     this._hydrateConfigBackups();
     this._updateCountdowns();
@@ -464,7 +467,7 @@ class AlertManagerPanel extends HTMLElement {
     const busyActions = new Set([
       "enable-monitoring",
       "delete-history",
-      "bulk-acknowledge",
+      "bulk-acknowledge", "activity-ack",
       "bulk-unacknowledge",
       "save-automatic",
       "save-rule",
@@ -618,6 +621,7 @@ class AlertManagerPanel extends HTMLElement {
       return `<div class="loading">${esc(this._t("loading"))}</div>`;
     }
     if (this._activeTab === "coherence") return this._renderCoherence();
+    if (usesActivity(this)) return renderActivityPanel(this);
     if (this._activeTab === "history") return this._renderHistory();
     if (this._activeTab === "rules") return this._renderRules();
     if (this._activeTab === "settings") return this._renderSettings();
@@ -710,7 +714,7 @@ class AlertManagerPanel extends HTMLElement {
     }
     if (event.key !== "Enter" && event.key !== " ") return;
     const detailToggle = event.target.closest?.('[data-action="toggle-alert-timestamp"], [data-action="toggle-alert-id"]'); if (detailToggle) { event.preventDefault(); void this._handleClick({ target: detailToggle }); return; }
-    const summary = event.target.closest?.('.summary [data-action="filter-summary-status"]');
+    const summary = event.target.closest?.('.summary [data-action="filter-summary-status"], .am-activity [role="button"][data-action]');
     if (summary) {
       event.preventDefault();
       void this._handleClick({ target: summary });

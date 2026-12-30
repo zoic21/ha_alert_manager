@@ -129,7 +129,11 @@ Pour une version installée, sélectionnez son tag de release sur GitHub.
 
 </details>
 
-Tous les utilisateurs connectés peuvent consulter la carte, l’Accueil et l’Historique.
+Tous les utilisateurs connectés peuvent consulter la carte et les onglets **Alertes** et **Analyse**.
+**Alertes** regroupe les cartes actives et à venir. Le compteur des alertes
+acquittées permet de les retrouver. **Analyse** affiche les alertes simultanées
+sur 6, 24 ou 48 h. Sélectionnez le pic pour afficher les alertes concernées
+dans le journal. L’icône de tableau donne accès aux filtres avancés.
 La configuration et les actions, dont l’acquittement, nécessitent un administrateur.
 Une seule instance d’Alert Manager est prise en charge par installation Home Assistant.
 

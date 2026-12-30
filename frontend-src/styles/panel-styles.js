@@ -3,6 +3,7 @@ import { tableStyles } from "./table-styles.js";
 import { settingsStyles } from "./settings-styles.js";
 import { ruleEditorStyles } from "./rule-editor-styles.js";
 import { stateStyles } from "./state-styles.js";
+import { activityStyles } from "./activity-styles.js";
 import { responsiveStyles } from "./responsive-styles.js";
 
 export const panelStyles = () => [
@@ -11,5 +12,6 @@ export const panelStyles = () => [
   settingsStyles,
   ruleEditorStyles,
   stateStyles,
+  activityStyles,
   responsiveStyles,
 ].join("\n\n");
