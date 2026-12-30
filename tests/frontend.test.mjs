@@ -270,16 +270,11 @@ test("pending countdown rolls from days to hours and minutes", (t) => {
   for (const [seconds, expected] of [[86400, "1 j"], [86399, "23 h 59 min 59 s"], [3600, "1 h"], [3599, "59 min 59 s"]]) {
     const due = new Date(now + seconds * 1000).toISOString();
     const detail = { dataset: { due }, textContent: "" };
-    const cell = { dataset: { due }, textContent: "" };
-    const table = { shadowRoot: { querySelectorAll: () => [cell] } };
-    panel.shadowRoot.querySelectorAll = (selector) => {
-      if (selector === "[data-due]") return [detail];
-      if (selector === "ha-data-table") return [table];
-      return [];
-    };
+    const card = { dataset: { due }, textContent: "" };
+    panel.shadowRoot.querySelectorAll = (selector) => selector === "[data-due]" ? [detail, card] : [];
     panel._updateCountdowns();
     assert.equal(detail.textContent, expected);
-    assert.equal(cell.textContent, expected);
+    assert.equal(card.textContent, expected);
   }
 });
 
@@ -833,7 +828,13 @@ test("complete alert rows are refreshed through the websocket API", async () => 
   assert.deepEqual(panel._alerts, snapshot);
 });
 
-test("overview row changes update the native table without rebuilding the page", () => {
+function mountActivityPage(panel, kind) {
+  const page = { dataset: { activity: kind }, innerHTML: "", querySelector: () => null, querySelectorAll: () => [] };
+  panel.shadowRoot.querySelector = (selector) => selector === "[data-activity]" ? page : null;
+  return page;
+}
+
+test("overview row changes update cards without rebuilding the page", () => {
   const Panel = customElements.get("alert-manager-panel");
   const panel = new Panel();
   panel._config = completeConfig();
@@ -855,36 +856,18 @@ test("overview row changes update the native table without rebuilding the page",
     acknowledge: [],
   };
   panel._hass = { entities: {}, states: {} };
-  const summaries = Object.fromEntries(["active", "pending", "acknowledged", "tracked"].map(
-    (key) => [key, { textContent: "" }],
-  ));
-  const tablePage = {
-    querySelector(selector) {
-      const key = selector.match(/data-summary="([^"]+)/)?.[1];
-      return summaries[key] ?? null;
-    },
-  };
-  panel.shadowRoot.querySelector = (selector) =>
-    selector === '[data-alert-table-page="overview"]' ? tablePage : null;
-  panel._updateCountdowns = () => {};
-  let renders = 0;
-  panel._render = () => { renders += 1; };
-
+  const page = mountActivityPage(panel, "overview");
+  panel._render = () => assert.fail("must not rebuild the page");
   panel._refreshOverviewData();
-
-  assert.equal(renders, 0);
-  assert.equal(summaries.active.textContent, "1");
+  assert.match(page.innerHTML, /1 alerte active/);
   panel._alerts.startup = { in_progress: true };
   panel._refreshOverviewData();
-  assert.equal(summaries.tracked.className, "summary-calculating");
-  assert.equal(summaries.tracked.textContent, panel._t("overview.summary_tracked_calculating"));
-  assert.equal(summaries.tracked.title, summaries.tracked.textContent);
+  assert.ok(page.innerHTML.includes(panel._t("overview.summary_tracked_calculating")));
   panel._alerts.startup.in_progress = false;
   panel._refreshOverviewData();
-  assert.equal(summaries.tracked.className, "");
-  assert.equal(summaries.tracked.title, "");
-  assert.equal(summaries.tracked.textContent, "1");
-  assert.deepEqual(tablePage.data.map((row) => row.id), ["unavailable:sensor.test"]);
+  assert.ok(!page.innerHTML.includes(panel._t("overview.summary_tracked_calculating")));
+  assert.match(page.innerHTML, /data-summary="tracked"[^>]*>1 surveillances/);
+  assert.match(page.innerHTML, /data-id="unavailable:sensor.test"/);
 });
 
 test("overview refresh closes details for an alert removed by the backend", () => {
@@ -892,22 +875,18 @@ test("overview refresh closes details for an alert removed by the backend", () =
   const dialog = {
     alertKind: "overview",
     alertId: "rule:temperature:sensor.rack",
-    open: true,
-    addEventListener() {},
-    remove() {},
+    remove() { this.removed = true; },
   };
   panel._alertDetailsDialog = dialog;
   panel._alerts.alerts = [];
   panel._alerts.active_count = 0;
-  const tablePage = { querySelector: () => null };
-  panel.shadowRoot.querySelector = (selector) =>
-    selector === '[data-alert-table-page="overview"]' ? tablePage : null;
+  mountActivityPage(panel, "overview");
   panel._updateCountdowns = () => {};
 
   panel._refreshOverviewData();
 
   assert.equal(panel._alertDetailsDialog, null);
-  assert.equal(dialog.open, false);
+  assert.equal(dialog.removed, true);
 });
 
 test("overview refresh updates details while the same alert remains", () => {
@@ -925,9 +904,7 @@ test("overview refresh updates details while the same alert remains", () => {
     ...panel._alerts.alerts[0],
     message: "Valeur mise à jour",
   };
-  const tablePage = { querySelector: () => null };
-  panel.shadowRoot.querySelector = (selector) =>
-    selector === '[data-alert-table-page="overview"]' ? tablePage : null;
+  mountActivityPage(panel, "overview");
   panel._updateCountdowns = () => {};
   let hydratedDialog;
   panel._hydrateAlertDetailTimestamps = (target) => { hydratedDialog = target; };
@@ -940,27 +917,18 @@ test("overview refresh updates details while the same alert remains", () => {
   assert.equal(hydratedDialog, dialog);
 });
 
-test("history data refresh updates the native table without rebuilding the page", () => {
-  const Panel = customElements.get("alert-manager-panel");
-  const panel = new Panel();
+test("history data refresh updates the journal without rebuilding the page", () => {
+  const panel = tablePanel();
   panel._activeTab = "history";
-  panel._historyConfig = { retention_limit: 100, enabled: true };
+  panel._activityArchive = true;
   panel._history = { events: [], count: 0, retention_limit: 100, enabled: true };
-  panel._hass = { entities: {}, states: {} };
-  const tablePage = { querySelector() { return null; } };
-  const messages = { innerHTML: "" };
-  panel.shadowRoot.querySelector = (selector) => {
-    if (selector === '[data-alert-table-page="history"]') return tablePage;
-    if (selector === "[data-page-messages]") return messages;
-    return null;
-  };
-  let renders = 0;
-  panel._render = () => { renders += 1; };
-
+  const page = mountActivityPage(panel, "history");
+  panel._render = () => assert.fail("must not rebuild the page");
   panel._refreshHistoryData();
-
-  assert.equal(renders, 0);
-  assert.deepEqual(tablePage.data, []);
+  assert.match(page.innerHTML, /Aucune alerte dans l’historique/);
+  panel._history.events = [historyEvent()];
+  panel._refreshHistoryData();
+  assert.match(page.innerHTML, /class="am-entry"/);
 });
 
 test("coherence data refresh updates stats and rows without rebuilding the page", () => {
@@ -1855,8 +1823,7 @@ test("late history response cannot restore pending sequence details after activa
     querySelector: (selector) => selector === "[data-alert-timeline]" ? { expanded: true } : null };
   panel._alertDetailsDialog = dialog;
   panel._hydrateAlertDetailTimestamps = panel._updateCountdowns = () => {};
-  const table = { querySelector: () => null };
-  panel.shadowRoot.querySelector = selector => selector === '[data-alert-table-page="overview"]' ? table : null;
+  mountActivityPage(panel, "overview");
   panel._alerts.pending = [];
   panel._alerts.alerts = [{ ...source, condition_key: "rule.sequence",
     condition_params: { ...source.condition_params, count: 2, evidence: [first, second] } }];
@@ -1951,7 +1918,7 @@ test("alert details expose translated fields and contextual links", () => {
   assert.match(html, /data-event-type="activated"[\s\S]*data-timestamp-mode="absolute"/);
   assert.match(html, /ID de l’alerte/);
   assert.match(html, /<ha-card outlined class="alert-details-card">/);
-  assert.match(html, /slot="headerActionItems"[\s\S]*data-alert-id="rule:temperature:sensor\.rack"/);
+  assert.match(html, /slot="actionItems"[\s\S]*data-alert-id="rule:temperature:sensor\.rack"/);
   assert.match(html, /ha-dropdown-item value="acknowledge"[\s\S]*Acquitter/);
   assert.doesNotMatch(html, /mdi:chevron-right/);
   assert.doesNotMatch(html, /data-action="close-alert-details"/);
@@ -2051,16 +2018,29 @@ test("an alert message identical to its condition is not displayed twice", () =>
 
 test("alert details header uses the entity name and reverses its acknowledgement action", () => {
   const panel = tablePanel();
-  panel.shadowRoot.append = () => {};
+  const content = { scrollTop: 140 };
+  const overlay = fakeDomElement("div");
+  overlay.querySelector = (selector) => selector === ".alert-details-body" ? content : null;
+  const create = document.createElement;
+  document.createElement = (tag) => tag === "div" ? overlay : create(tag);
+  panel.shadowRoot.append = (node) => assert.equal(node, overlay);
+  panel._refreshHistory = () => {};
   const activeRow = panel._tableRows("overview").find((row) => row.status === "active");
-  panel._openAlertDetails("overview", activeRow);
-
-  assert.equal(panel._alertDetailsDialog.tagName, "HA-ADAPTIVE-DIALOG");
+  try {
+    panel._openAlertDetails("overview", activeRow);
+  } finally {
+    document.createElement = create;
+  }
+  assert.equal(panel._alertDetailsDialog, overlay);
+  assert.match(overlay.innerHTML, /class="side-drawer alert-details-drawer"/);
+  assert.match(overlay.innerHTML, /slot="navigationIcon"[^>]*data-action="close-alert-details"/);
+  assert.match(overlay.innerHTML, /slot="title">Température rack/);
+  assert.match(overlay.innerHTML, /class="rule-editor-resize"/);
+  assert.match(content.innerHTML, /data-alert-details-menu/);
+  assert.equal(content.scrollTop, 140);
   assert.equal(panel._alertDetailsDialog.alertKind, "overview");
   assert.equal(panel._alertDetailsDialog.alertId, activeRow.id);
   assert.equal(panel._alertDetailsDialog.headerTitle, "Température rack");
-  assert.equal(panel._alertDetailsDialog.width, "medium");
-  assert.equal(panel._alertDetailsDialog.flexContent, true);
 
   const acknowledgedRow = panel._tableRows("overview")
     .find((row) => row.status === "acknowledged");
@@ -2074,8 +2054,8 @@ test("alert details acknowledgement menu reuses the alert service and refreshes 
   const calls = [];
   panel._hass.callService = async (...args) => calls.push(args);
   panel._refreshUiState = () => {};
-  panel._refreshOverviewData = () => {};
-  panel._alertDetailsDialog = { headerTitle: "", heading: "", innerHTML: "" };
+  mountActivityPage(panel, "overview");
+  panel._alertDetailsDialog = { alertKind: "overview", alertId: "rule:temperature:sensor.rack", innerHTML: "" };
 
   await panel._handleMenuSelected({
     composedPath: () => [{ dataset: {
@@ -2107,21 +2087,21 @@ test("alert details use compact rows without forcing internal dialog width", () 
   assert.doesNotMatch(styles, /min-width:min\(620px/);
   assert.doesNotMatch(styles, /mdi:chevron-right/);
   assert.doesNotMatch(styles, /\.alert-details-item\{[^}]*background:/);
-  assert.match(styles, /ha-adaptive-dialog\.alert-details-dialog\{[^}]*--ha-bottom-sheet-max-height:/);
+  assert.match(styles, /\.alert-details-overlay\{display:contents\}/);
+  assert.match(styles, /ha-card\.side-drawer\{position:fixed;[^}]*inset-inline-end:/);
+  assert.doesNotMatch(styles, /ha-adaptive-dialog\.alert-details-dialog/);
 });
 
 test("more info opens only after the alert details dialog is fully closed", async () => {
   const panel = tablePanel();
-  const listeners = {};
-  const dialog = {
-    open: true,
-    removed: false,
-    addEventListener(name, listener) { listeners[name] = listener; },
-    remove() { this.removed = true; },
-  };
+  const dialog = { remove() { this.removed = true; } };
   panel._alertDetailsDialog = dialog;
   let openedEntity = null;
-  panel._openMoreInfo = (entityId) => { openedEntity = entityId; };
+  panel._openMoreInfo = (entityId) => {
+    assert.equal(dialog.removed, true);
+    assert.equal(panel._alertDetailsDialog, null);
+    openedEntity = entityId;
+  };
   const click = {
     prevented: false,
     stopped: false,
@@ -2138,9 +2118,6 @@ test("more info opens only after the alert details dialog is fully closed", asyn
 
   assert.equal(click.prevented, true);
   assert.equal(click.stopped, true);
-  assert.equal(dialog.open, false);
-  assert.equal(openedEntity, null);
-  listeners.closed();
   assert.equal(dialog.removed, true);
   assert.equal(openedEntity, "sensor.rack");
 });
@@ -2171,7 +2148,7 @@ test("opening a custom rule from an alert navigates and opens its mobile editor"
   assert.match(renders[0], /^<ha-snap-bottom-sheet/);
 });
 
-test("dashboard renders one compact table with the required default columns and statuses", () => {
+test("dashboard displays active and pending cards and keeps the original row metadata", () => {
   const panel = tablePanel();
   const html = panel._renderOverview();
   assert.deepEqual(panel._tableState.overview.columns, [
@@ -2179,21 +2156,20 @@ test("dashboard renders one compact table with the required default columns and 
   ]);
   assert.equal(panel._tableState.overview.sortBy, "status");
   assert.equal(panel._tableState.overview.sortDirection, "asc");
-  assert.deepEqual(panel._tableState.overview.filters.status, ["active"]);
+  assert.deepEqual(panel._tableState.overview.filters.status, []);
+  assert.equal(panel._filterCount("overview"), 0);
+  assert.match(html, /class="am-cards"/);
+  assert.match(html, /data-id="rule:temperature:sensor.rack"/);
+  assert.match(html, /data-id="battery:sensor.pending"/);
+  assert.match(html, /<ha-input-search/);
+  assert.doesNotMatch(html, /unavailable:sensor.acknowledged|data-alert-table-page|activity-layout/);
+  panel._tableState.overview.filters.status = ["active"];
   assert.equal(panel._filterCount("overview"), 1);
   assert.deepEqual(
     panel._filteredTableRows("overview", panel._tableRows("overview")).map((row) => row.status),
     ["active"],
   );
-  assert.match(
-    html,
-    /data-table-filter-option="status" data-filter-value="active" checked/,
-  );
-  assert.match(html, /<hass-tabs-subpage-data-table[\s\S]*data-alert-table-page="overview"[\s\S]*selectable/);
-  assert.match(html, /slot="filter-pane"/);
-  assert.match(html, /slot="selection-bar"/);
-  assert.doesNotMatch(html, /<ha-input-search|data-table-dropdown|class="table-toolbar"/);
-  assert.doesNotMatch(html, /<table|<thead|<tbody|alert-card|device-alert-group/);
+  assert.doesNotMatch(panel._renderOverview(), /data-id="battery:sensor.pending"/);
   const rows = panel._nativeTableData("overview", panel._tableRows("overview"));
   assert.equal(rows.length, 3);
   assert.deepEqual(new Set(rows.map((row) => row.statusLabel)), new Set([
@@ -2217,6 +2193,7 @@ test("dashboard renders one compact table with the required default columns and 
 
 test("native Home Assistant data table receives columns, rows, sort and visibility", () => {
   const panel = tablePanel();
+  panel._tableState.overview.filters.status = ["active"];
   panel._tableState.overview.search = "garage";
   const table = { addEventListener() {}, querySelectorAll() { return []; }, dataset: {} };
   panel.shadowRoot.querySelector = (selector) => (
@@ -2278,25 +2255,13 @@ test("pending countdown is dynamic only while monitoring is enabled", () => {
   panel._updateCountdowns();
   assert.equal(node.textContent, "stable");
 
-  const nestedNode = { dataset: { due: "2099-08-26T12:15:00Z" }, textContent: "stable" };
-  const nativeTable = {
-    shadowRoot: {
-      querySelectorAll(selector) { return selector === "[data-due]" ? [nestedNode] : []; },
-    },
-  };
-  const tablePage = {
-    shadowRoot: {
-      querySelector(selector) { return selector === "ha-data-table" ? nativeTable : null; },
-    },
-  };
+  const drawerNode = { dataset: { due: "2099-08-26T12:15:00Z" }, textContent: "stable" };
   panel._monitoringEnabled = true;
   panel._remaining = (due) => `updated:${due}`;
-  panel.shadowRoot.querySelectorAll = (selector) => {
-    if (selector === "[data-alert-table-page]") return [tablePage];
-    return [];
-  };
+  panel.shadowRoot.querySelectorAll = (selector) => selector === "[data-due]" ? [node, drawerNode] : [];
   panel._updateCountdowns();
-  assert.equal(nestedNode.textContent, "updated:2099-08-26T12:15:00Z");
+  assert.equal(node.textContent, "updated:2099-08-26T12:15:00Z");
+  assert.equal(drawerNode.textContent, node.textContent);
 
   panel._render = () => {};
   panel.hass = {
@@ -2512,7 +2477,7 @@ test("native settings dialog events hide, reorder and restore optional columns",
   ]);
 });
 
-test("selection mode is delegated to the native subpage table toolbar", async () => {
+test("selection actions are available from the cards and preserve the selected IDs", async () => {
   const panel = tablePanel();
   panel._selectionMode = true;
   panel._selectedAlertIds = new Set(["rule:temperature:sensor.rack"]);
@@ -2535,7 +2500,7 @@ test("selection mode is delegated to the native subpage table toolbar", async ()
   panel._hydrateDataTables();
   await new Promise((resolve) => setTimeout(resolve, 1));
   assert.equal(table.selectable, true);
-  assert.match(panel._renderOverview(), /slot="selection-bar"/);
+  assert.match(panel._renderOverview(), /class="am-selection-actions"/);
   assert.deepEqual(restoredSelection, ["rule:temperature:sensor.rack"]);
   listeners["selection-changed"]({ detail: { value: ["rule:temperature:sensor.rack"] } });
   assert.equal(panel._selectedAlertIds.has("rule:temperature:sensor.rack"), true);
@@ -2546,7 +2511,7 @@ test("selection mode selects visible rows and mixed bulk actions affect compatib
   const panel = tablePanel();
   panel._selectionMode = true;
   panel._selectedAlertIds = new Set(panel._tableRows("overview").map((row) => row.id));
-  const toolbar = panel._renderAlertTable(
+  const toolbar = panel._renderSelectionActions(
     "overview",
     panel._tableRows("overview"),
   );
@@ -2575,12 +2540,14 @@ test("selection mode selects visible rows and mixed bulk actions affect compatib
   assert.equal(panel._selectedAlertIds.has("battery:sensor.pending"), true);
 });
 
-test("history uses the same table tools with deletion selection and no runtime actions", () => {
+test("full history offers deletion selection in the journal and no runtime actions", () => {
   const panel = tablePanel();
   panel._historyConfig = { retention_limit: 100, enabled: true };
   panel._history = {
     events: [historyEvent()],
   };
+  panel._activityArchive = true;
+  panel._historySelectionMode = true;
   const html = panel._renderHistory();
   assert.deepEqual(panel._tableState.history.columns, [
     "status", "entity", "device", "rule", "integration", "detected",
@@ -2590,9 +2557,10 @@ test("history uses the same table tools with deletion selection and no runtime a
   assert.equal(rows[0].integration, "mqtt");
   assert.equal(rows[0].integrationLabel, "MQTT");
   assert.equal(rows[0].value, "34.5 °C");
-  assert.match(html, /<hass-tabs-subpage-data-table[\s\S]*data-alert-table-page="history"/);
-  assert.match(html, /selectable/);
-  assert.match(html, /slot="selection-bar"/);
+  assert.match(html, /data-activity="history"/);
+  assert.match(html, /data-action="activity-selection"/);
+  assert.match(html, /class="am-selection-actions"/);
+  assert.doesNotMatch(html, /hass-tabs-subpage-data-table/);
   assert.match(html, /data-action="delete-history"/);
   assert.doesNotMatch(html, /bulk-acknowledge|bulk-unacknowledge|data-due=/);
   assert.doesNotMatch(html, /data-table-filter-option="status"/);
@@ -2604,7 +2572,7 @@ test("filter pane uses native Home Assistant filters with reset controls in head
   const panel = tablePanel();
   panel._tableState.overview.filters.status = ["active"];
   panel._tableState.overview.filters.detectedFrom = "2026-08-26";
-  const html = panel._renderOverview();
+  const html = panel._renderFilterPane("overview", panel._tableRows("overview"));
   assert.match(html, /data-table-filter-option="status"/);
   assert.match(html, /data-table-filter-option="device"/);
   assert.match(html, /data-table-filter-option="rule"/);
@@ -2756,6 +2724,9 @@ test("compact selection actions keep native icons, tooltips and accessible count
   panel._narrow = true;
   panel._coherence = { results: [] };
   panel._selectedAlertIds = new Set(["rule:temperature:sensor.rack", "unavailable:sensor.acknowledged"]);
+  panel._selectionMode = true;
+  panel._historySelectionMode = true;
+  panel._activityArchive = true;
   const overview = panel._renderOverview();
   for (const [markup, action, title] of [
     [overview, "bulk-acknowledge", "Acquitter"],
@@ -2820,7 +2791,7 @@ test("native Home Assistant table uses full width and all visible columns in com
   ]);
 });
 
-test("table navigation delegates tabs and controls to hass-tabs-subpage-data-table", () => {
+test("alerts delegate navigation to the standard Home Assistant tabs", () => {
   const Panel = customElements.get("alert-manager-panel");
   const panel = new Panel();
   panel._config = completeConfig();
@@ -2830,12 +2801,12 @@ test("table navigation delegates tabs and controls to hass-tabs-subpage-data-tab
   const shell = {};
   panel.shadowRoot.querySelector = (selector) => selector === "#panel-shell" ? shell : null;
 
-  panel._overviewTable = true;
   panel._render();
 
-  assert.match(panel.shadowRoot.innerHTML, /<hass-tabs-subpage-data-table[\s\S]*id="panel-shell"[\s\S]*data-alert-table-page="overview"/);
-  assert.doesNotMatch(panel.shadowRoot.innerHTML, /ha-icon-button-arrow-prev/);
-  assert.match(panel.shadowRoot.innerHTML, /<hass-tabs-subpage-data-table[\s\S]*main-page/);
+  const content = panel.shadowRoot.innerHTML.split("</style>")[1];
+  assert.match(content, /<hass-tabs-subpage id="panel-shell" main-page><main>/);
+  assert.match(content, /data-activity="overview"/);
+  assert.doesNotMatch(content, /hass-tabs-subpage-data-table|ha-icon-button-arrow-prev/);
   assert.doesNotMatch(panel.shadowRoot.innerHTML, /back-path=/);
   assert.doesNotMatch(panel.shadowRoot.innerHTML, /ha-tab-group|ha-tab-group-tab|<ha-tab/);
   assert.equal(shell.hass, panel._hass);
@@ -3197,7 +3168,7 @@ test("rule editor width is adjustable and clamped", () => {
   assert.equal(panel._ruleEditorWidth, 800);
 });
 
-test("overview status summaries filter the table directly", async () => {
+test("overview status summaries filter the cards directly", async () => {
   const Panel = customElements.get("alert-manager-panel");
   const panel = new Panel();
   panel._alerts = {
@@ -3211,11 +3182,12 @@ test("overview status summaries filter the table directly", async () => {
   };
 
   const html = panel._renderOverview();
-  assert.match(html, /Surveillances<\/span><strong>47<\/strong>/);
-  assert.match(html, /Alertes à venir<\/span><strong class="pending">3<\/strong>/);
-  assert.match(html, /Alertes acquittées<\/span><strong class="acknowledged">4<\/strong>/);
-  assert.ok(html.indexOf("Alertes à venir") < html.indexOf("Alertes acquittées"));
-  assert.match(html, /data-action="filter-summary-status" data-status="active"[^>]*aria-pressed="true"/);
+  assert.match(html, /<strong>2 alertes actives<\/strong>/);
+  assert.match(html, /47 surveillances/);
+  assert.match(html, /<strong>3<\/strong><small>À venir/);
+  assert.match(html, /<strong>4<\/strong><small>Acquittées/);
+  assert.ok(html.indexOf("À venir") < html.indexOf("Acquittées"));
+  assert.match(html, /data-action="filter-summary-status" data-status="active"[^>]*aria-pressed="false"/);
   assert.match(html, /data-action="filter-summary-status" data-status="pending"/);
   panel._render = () => {};
   await panel._handleClick(actionEvent("filter-summary-status", undefined, { status: "pending" }));
@@ -4556,13 +4528,13 @@ test("panel renders French and English from backend translation resources", () =
 
   panel._language = "fr";
   panel._translations = TRANSLATIONS.fr;
-  assert.match(panel._renderOverview(), /Alertes actives/);
+  assert.match(panel._renderOverview(), /1 alerte active/);
   assert.equal(panel._t("overview.status_pending"), "À venir");
   assert.match(panel._renderAutomatic(), /Entités indisponibles/);
 
   panel._language = "en";
   panel._translations = TRANSLATIONS.en;
-  assert.match(panel._renderOverview(), /Active alerts/);
+  assert.match(panel._renderOverview(), /1 active alert/);
   assert.equal(panel._t("overview.status_pending"), "Upcoming");
   assert.match(panel._renderAutomatic(), /Unavailable entities/);
   assert.deepEqual(panel._tabs().map((tab) => tab.name), [
@@ -4626,9 +4598,11 @@ test("history empty and disabled states are explicit and translated", () => {
   const panel = new Panel();
   panel._history = { events: [], count: 0, retention_limit: 100, enabled: true };
   panel._historyConfig = { retention_limit: 100, enabled: true };
+  panel._activityArchive = true;
+  panel._historySelectionMode = true;
   const empty = panel._renderHistory();
-  assert.match(empty, /data-alert-table-page="history"/);
-  assert.match(empty, /class="panel history-panel"/);
+  assert.match(empty, /data-activity="history"/);
+  assert.match(empty, /Aucune alerte dans l’historique./);
   assert.match(empty, /Historique des alertes/);
   assert.match(empty, /data-action="clear-history" disabled/);
   const table = { addEventListener() {}, querySelectorAll() { return []; }, dataset: {} };
@@ -5251,9 +5225,9 @@ test("analysis refreshes live data once per revision burst and catches up after 
   assert.deepEqual(calls.slice(2).sort(), ["alert_manager/alerts/list", "alert_manager/history/list"]);
 });
 
-test("only history revisions refresh the native history table", async () => {
+test("only history revisions refresh the full journal", async () => {
   const panel = refreshTestPanel("history");
-  panel._historyTable = true;
+  panel._activityArchive = true;
   panel._historyRevision = 0;
   const calls = [];
   const hass = { locale: { language: "fr" }, callWS: async (msg) => { calls.push(msg.type); return { events: [], count: 0 }; } };
@@ -5355,35 +5329,24 @@ test("history deletion confirms exact occurrences and retains selection on failu
   }
 });
 
-test("native history selection is isolated and prunes deleted occurrences on refresh", () => {
+test("journal selection is isolated and prunes deleted occurrences on refresh", async () => {
   const panel = tablePanel();
   panel._activeTab = "history";
+  panel._activityArchive = true;
   const event = historyEvent();
   panel._history = { events: [event] };
   panel._selectedAlertIds = new Set(["live-alert"]);
-  const listeners = {};
-  const button = {};
-  const tablePage = {
-    addEventListener(name, callback) { listeners[name] = callback; },
-    querySelectorAll() { return []; },
-    querySelector(selector) { return selector === '[data-action="delete-history"]' ? button : null; },
-  };
-  panel.shadowRoot.querySelector = (selector) => (
-    selector === '[data-alert-table-page="history"]' ? tablePage : null
-  );
-  panel._hydrateDataTables();
-  assert.equal(tablePage.selectable, true);
-  listeners["selection-changed"]({ detail: { value: [event.event_id] } });
-  assert.equal(tablePage.selected, 1);
-  assert.equal(button.hidden, false);
-  assert.match(button.textContent, /Supprimer \(1\)/);
+  const page = mountActivityPage(panel, "history");
+  await panel._handleClick(actionEvent("activity-selection"));
+  assert.match(page.innerHTML, /data-action="activity-check"/);
+  await panel._handleClick(actionEvent("activity-check", undefined, { id: event.event_id }));
+  assert.match(page.innerHTML, /Supprimer \(1\)/);
   assert.deepEqual([...panel._selectedHistoryIds], [event.event_id]);
   assert.deepEqual([...panel._selectedAlertIds], ["live-alert"]);
   panel._history.events = [];
   panel._refreshHistoryData();
   assert.equal(panel._selectedHistoryIds.size, 0);
-  assert.equal(tablePage.selected, 0);
-  assert.equal(button.hidden, true);
+  assert.match(page.innerHTML, /data-action="delete-history"[^>]*hidden/);
 });
 
 test("reevaluation is available for ongoing alerts only", () => {
@@ -5408,7 +5371,7 @@ for (const present of [true, false]) {
     panel._refreshAlerts = async () => {
       if (!present) panel._alerts.alerts = [];
     };
-    panel._alertDetailsDialog = { alertId: row.id, innerHTML: "" };
+    panel._alertDetailsDialog = { alertKind: "overview", alertId: row.id, innerHTML: "" };
     panel._closeAlertDetailsDialog = () => { panel._alertDetailsDialog = null; };
     await panel._handleMenuSelected({
       composedPath: () => [{ dataset: { alertDetailsMenu: "", alertId: row.id } }],
@@ -5436,7 +5399,7 @@ test("failed reevaluation keeps the dialog and releases busy state", async () =>
   panel._refreshUiState = () => {};
   panel._refreshOverviewData = () => {};
   panel._refreshAlerts = () => assert.fail("failed mutation must not refresh");
-  const dialog = { alertId: row.id };
+  const dialog = { alertKind: "overview", alertId: row.id };
   panel._alertDetailsDialog = dialog;
   await panel._handleMenuSelected({
     composedPath: () => [{ dataset: { alertDetailsMenu: "", alertId: row.id } }],
@@ -5520,10 +5483,8 @@ test("reevaluation does not overwrite another dialog opened while awaiting the r
 test("clear history stays disabled after returning to an empty history tab", () => {
   const panel = tablePanel();
   const button = { dataset: { action: "clear-history" }, disabled: true };
-  const tablePage = {};
-  panel.shadowRoot.querySelector = (selector) => selector === '[data-alert-table-page="history"]' ? tablePage : null;
+  mountActivityPage(panel, "history");
   panel.shadowRoot.querySelectorAll = () => [button];
-  panel._refreshAlertTableData = panel._updateSelectionToolbar = () => {};
   panel._updateConfigurationSaveButton = panel._decorateActionIcons = () => {};
   panel._history.events = [];
   panel._busy = false;
@@ -5904,7 +5865,8 @@ for (const kind of ["active", "pending", "acknowledged", "history"]) {
     assert.equal(closed, true);
     assert.equal(panel._historyStatisticsOpen, false);
     assert.equal(panel._activeTab, "history");
-    assert.equal(panel._filterPaneKind, "history");
+    assert.equal(panel._filterPaneKind, "");
+    assert.equal(panel._activityArchive, true);
     assert.equal(panel._filterCount("history"), 1);
     const rows = panel._tableRows("history", panel._history.events);
     assert.equal(panel._filteredTableRows("history", rows).length, 2);
@@ -5964,7 +5926,7 @@ test("statistics drilldown integrates with native history filtering and reset", 
   assert.equal(panel._filteredTableRows("history", rows).length, 3);
 });
 
-test("statistics use the standard scrolling page while history keeps its native table", () => {
+test("statistics, recent events and full history share the scrolling page", () => {
   const Panel = customElements.get("alert-manager-panel");
   const panel = new Panel();
   panel._config = completeConfig();
@@ -5982,9 +5944,12 @@ test("statistics use the standard scrolling page while history keeps its native 
   panel._historyStatisticsOpen = false;
   panel._render();
   assert.match(panel.shadowRoot.innerHTML.split("</style>")[1], /data-activity="history"/);
-  panel._historyTable = true;
+  panel._activityArchive = true;
   panel._render();
-  assert.match(panel.shadowRoot.innerHTML.split("</style>")[1], /hass-tabs-subpage-data-table/);
+  const archive = panel.shadowRoot.innerHTML.split("</style>")[1];
+  assert.match(archive, /data-activity="history"/);
+  assert.match(archive, /<ha-input-search/);
+  assert.doesNotMatch(archive, /hass-tabs-subpage-data-table|am-wave/);
 });
 
 for (const [key, id] of [

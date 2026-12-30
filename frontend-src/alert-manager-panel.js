@@ -12,9 +12,9 @@ import {
   nativeRuleCell, nativeSortColumn, nativeStatusCell, nativeTableCell, nativeTableColumns,
   nativeTableData, nativeTimelineCell, navigate, openAlertDeepLink, openAlertDetails, openMoreInfo,
   overviewContentScroller, preserveOverviewScrollAfterMoreInfo, refreshAlertTableData,
-  renderAlertDetailsPanel, renderAlertTable, renderDateFilter, renderFacetFilter, renderFilterPane,
+  renderAlertDetailsPanel, renderSelectionActions, renderDateFilter, renderFacetFilter, renderFilterPane,
   resetTableFilters, syncMobileTableLayout, syncNarrowTableHeaderBackgrounds, tableColumns, tableRows,
-  tableSortStateColumn, tableStateGroupColumn, updateSelectionToolbar,
+  tableSortStateColumn, tableStateGroupColumn, updateAlertDrawer, updateSelectionToolbar,
 } from "./components/alert-table.js";
 import { applyCompleteConfiguration, handleConfigBackupAction, hydrateConfigBackups, renderBackupRestoreDialogPanel, renderConfigBackups } from "./components/config-backups.js";
 import { confirmPanelAction } from "./components/confirmation-dialog.js";
@@ -43,8 +43,7 @@ import {
   refreshOverviewData, refreshStartupBanner, renderOverviewPanel,
   updateAlertAcknowledgement,
 } from "./views/overview.js";
-import { usesActivity } from "./utils/alert-activity.js";
-import { handleActivityAction, hydrateActivity, renderActivityPanel, tickActivity } from "./views/alert-activity.js";
+import { handleActivityAction, hydrateActivity, tickActivity } from "./views/alert-activity.js";
 import { hydrateHistoryStatistics, handleHistoryAction, historyConditionText, historyRuleName, refreshHistoryData, renderHistoryPanel } from "./views/history.js";
 import {
   coherenceStatsMarkup, coherenceTableRows, handleCoherenceAction, hydrateCoherenceTable,
@@ -157,7 +156,7 @@ class AlertManagerPanel extends HTMLElement {
   _filteredTableRows = filteredTableRows;
   _dateMatches = dateMatches;
   _compareTableRows = compareTableRows;
-  _renderAlertTable = renderAlertTable;
+  _renderSelectionActions = renderSelectionActions;
   _facetOptions = facetOptions;
   _renderFacetFilter = renderFacetFilter;
   _dateRangeDefaults = dateRangeDefaults;
@@ -181,6 +180,7 @@ class AlertManagerPanel extends HTMLElement {
   _openAlertDetails = openAlertDetails;
   _openAlertDeepLink = openAlertDeepLink;
   _closeAlertDetailsDialog = closeAlertDetailsDialog;
+  _updateAlertDrawer = updateAlertDrawer;
   _openMoreInfo = openMoreInfo;
   _overviewContentScroller = overviewContentScroller;
   _dialogEventTarget = dialogEventTarget;
@@ -347,7 +347,6 @@ class AlertManagerPanel extends HTMLElement {
     this._narrow = Boolean(value);
     this.toggleAttribute?.("narrow", this._narrow);
     for (const selector of [
-      "[data-alert-table-page]",
       "[data-coherence-table-page]",
       "[data-rules-table-page]",
     ]) {
@@ -404,21 +403,11 @@ class AlertManagerPanel extends HTMLElement {
     disconnectMobileTableLayout.call(this);
     this._closeAlertDetailsDialog(); this._dismissConfirmation?.();
     if (showTranslationBootstrap.call(this)) return;
-    const currentTablePage = this.shadowRoot.querySelector?.("[data-alert-table-page]");
-    if (currentTablePage) {
-      const kind = currentTablePage.dataset.alertTablePage;
-      this._filterPaneKind = currentTablePage.showFilters ? kind : "";
-      if (kind === "overview") this._selectionMode = Boolean(currentTablePage._selectMode);
-      if (kind === "history") this._historySelectionMode = Boolean(currentTablePage._selectMode);
-    }
     const content = this._loading
       ? `<div class="loading">${esc(this._t("loading"))}</div>`
       : this._renderTab();
-    const nativeTablePage = !this._loading && this._config && !usesActivity(this)
-      && (this._activeTab === "overview"
-        || this._activeTab === "rules"
-        || (this._activeTab === "coherence" && this._coherence)
-        || (this._activeTab === "history" && !this._historyStatisticsOpen && Number(this._historyConfig?.retention_limit ?? 100) !== 0));
+    const nativeTablePage = !this._loading && this._config
+      && (this._activeTab === "rules" || (this._activeTab === "coherence" && this._coherence));
     const page = nativeTablePage ? content : `<main>${this._renderPageMessages()}${content}</main>`;
     this.shadowRoot.innerHTML = `
       <style>${this._styles()}</style>
@@ -427,7 +416,6 @@ class AlertManagerPanel extends HTMLElement {
     mountConfigurationDrawer(this.shadowRoot);
     this._refreshActiveNotice();
     this._hydrateSelectors();
-    this._hydrateDataTables();
     this._hydrateRuleTable();
     this._hydrateCoherenceTable(); hydrateEntityReplacement(this.shadowRoot, this);
     hydrateHistoryStatistics(this.shadowRoot, this);
@@ -564,7 +552,7 @@ class AlertManagerPanel extends HTMLElement {
   }
 
   _updateHassReferences() {
-    this.shadowRoot?.querySelectorAll("ha-selector, #panel-shell, [data-alert-table-page], [data-rules-table-page], [data-coherence-table-page], [data-history-statistics-page], ha-code-editor").forEach((element) => {
+    this.shadowRoot?.querySelectorAll("ha-selector, #panel-shell, [data-rules-table-page], [data-coherence-table-page], [data-history-statistics-page], ha-code-editor").forEach((element) => {
       element.hass = this._hass;
     });
   }
@@ -621,7 +609,6 @@ class AlertManagerPanel extends HTMLElement {
       return `<div class="loading">${esc(this._t("loading"))}</div>`;
     }
     if (this._activeTab === "coherence") return this._renderCoherence();
-    if (usesActivity(this)) return renderActivityPanel(this);
     if (this._activeTab === "history") return this._renderHistory();
     if (this._activeTab === "rules") return this._renderRules();
     if (this._activeTab === "settings") return this._renderSettings();

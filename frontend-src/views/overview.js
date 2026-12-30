@@ -1,4 +1,4 @@
-import { refreshActivity } from "./alert-activity.js";
+import { refreshActivity, renderActivityPanel } from "./alert-activity.js";
 import { esc } from "../utils/escaping.js";
 import { integrationEntityId } from "../utils/integration-entities.js";
 
@@ -49,71 +49,14 @@ export function refreshOverviewData() {
       if (!updatedRow) {
         this._closeAlertDetailsDialog();
       } else {
-        detailsDialog.alertRow = updatedRow;
-        detailsDialog.headerTitle = updatedRow.entityName || updatedRow.entityId;
-        detailsDialog.heading = updatedRow.entityName || updatedRow.entityId;
-        detailsDialog.innerHTML = this._renderAlertDetails("overview", updatedRow);
-        this._hydrateAlertDetailTimestamps(detailsDialog);
+        this._updateAlertDrawer(detailsDialog, updatedRow);
       }
     }
-    if (refreshActivity(this, true)) return;
-    if (this._activeTab !== "overview") return;
-    const tablePage = this.shadowRoot?.querySelector('[data-alert-table-page="overview"]');
-    if (!tablePage) {
-      this._render();
-      return;
-    }
-    const counts = {
-      active: this._alerts.active_count,
-      pending: this._alerts.pending_count,
-      acknowledged: this._alerts.acknowledge_count ?? this._alerts.acknowledge?.length ?? 0,
-      tracked: this._alerts.startup?.in_progress
-        ? this._t("overview.summary_tracked_calculating")
-        : this._alerts.tracked_count ?? 0,
-    };
-    for (const [key, count] of Object.entries(counts)) {
-      const value = tablePage.querySelector?.(`[data-summary="${key}"] strong`);
-      if (value) {
-        value.textContent = String(count);
-        if (key === "tracked") {
-          value.className = this._alerts.startup?.in_progress ? "summary-calculating" : "";
-          value.title = this._alerts.startup?.in_progress ? String(count) : "";
-        }
-      }
-    }
-    this._refreshAlertTableData("overview", tablePage);
-    this._updateCountdowns();
-}
-
-export function renderOverview(context) {
-    const {
-      alerts, selectedStatuses, pageMessages, rows,
-      durationText, renderAlertTable, t,
-    } = context;
-    const selected = (status) => selectedStatuses.length === 1 && selectedStatuses[0] === status;
-    const summary = `<div data-startup-banner>${startupBannerMarkup(
-      alerts.startup, t, durationText,
-    )}</div>${pageMessages}
-      <section class="summary">
-        <ha-card outlined data-summary="active" data-action="filter-summary-status" data-status="active" tabindex="0" role="button" aria-pressed="${selected("active")}"><span>${esc(t("overview.summary_active"))}</span><strong class="danger">${alerts.active_count}</strong></ha-card>
-        <ha-card outlined data-summary="pending" data-action="filter-summary-status" data-status="pending" tabindex="0" role="button" aria-pressed="${selected("pending")}"><span>${esc(t("overview.summary_pending"))}</span><strong class="pending">${alerts.pending_count}</strong></ha-card>
-        <ha-card outlined data-summary="acknowledged" data-action="filter-summary-status" data-status="acknowledged" tabindex="0" role="button" aria-pressed="${selected("acknowledged")}"><span>${esc(t("overview.summary_acknowledged"))}</span><strong class="acknowledged">${alerts.acknowledge_count ?? alerts.acknowledge?.length ?? 0}</strong></ha-card>
-        <ha-card outlined data-summary="tracked" role="group" aria-description="${esc(t("overview.summary_tracked_help"))}" title="${esc(t("overview.summary_tracked_help"))}"><span>${esc(t("overview.summary_tracked"))}</span><strong${alerts.startup?.in_progress ? ` class="summary-calculating" title="${esc(t("overview.summary_tracked_calculating"))}"` : ""}>${esc(alerts.startup?.in_progress ? t("overview.summary_tracked_calculating") : alerts.tracked_count ?? 0)}</strong></ha-card>
-      </section>
-      <ha-button appearance="plain" size="s" data-action="activity-layout"><ha-icon slot="start" icon="mdi:view-grid-outline"></ha-icon>${esc(t("activity.cards"))}</ha-button>`;
-    return renderAlertTable("overview", rows, summary);
+    if (!refreshActivity(this, true) && this._activeTab === "overview") this._render();
 }
 
 export function renderOverviewPanel() {
-    return renderOverview({
-      alerts: this._alerts,
-      selectedStatuses: this._filterValues(this._tableState.overview.filters.status),
-      pageMessages: this._renderPageMessages(),
-      durationText: (seconds) => this._durationText(seconds),
-      rows: this._tableRows("overview"),
-      renderAlertTable: (...args) => this._renderAlertTable(...args),
-      t: (key, replacements) => this._t(key, replacements),
-    });
+    return renderActivityPanel(this, "overview");
 }
 
 export async function bulkAlertAction(service) {
@@ -148,7 +91,6 @@ export async function bulkAlertAction(service) {
     } finally {
       this._busy = false;
       this._refreshOverviewData();
-      this._updateSelectionToolbar();
       this._refreshUiState();
     }
 }
@@ -194,14 +136,6 @@ export async function updateAlertAcknowledgement(service, alertId, duration = nu
         await this._hass.callService("alert_manager", service, { alert_id: alertId });
         this._applyOptimisticAcknowledgement(alertId, service === "acknowledge");
       }
-      const updatedRow = this._tableRows("overview").find((item) => item.id === alertId);
-      if (this._alertDetailsDialog && updatedRow) {
-        this._alertDetailsDialog.alertRow = updatedRow;
-        this._alertDetailsDialog.headerTitle = updatedRow.entityName || updatedRow.entityId;
-        this._alertDetailsDialog.heading = updatedRow.entityName || updatedRow.entityId;
-        this._alertDetailsDialog.innerHTML = this._renderAlertDetails("overview", updatedRow);
-        this._hydrateAlertDetailTimestamps(this._alertDetailsDialog);
-      }
       this._notice = {
         kind: "success",
         text: this._t(service === "acknowledge"
@@ -232,7 +166,9 @@ export async function handleOverviewAction(action, button) {
       && selectedStatuses[0] === status
       ? []
       : [status];
-    this._render();
+    this._activityLimit = 50;
+    this._selectedAlertIds.clear();
+    refreshActivity(this);
     return true;
   }
   if (action === "enable-monitoring") {

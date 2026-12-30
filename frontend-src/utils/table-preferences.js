@@ -82,7 +82,7 @@ const makeTableState = (kind, preferences = {}) => {
   return {
     search: "",
     filters: {
-      status: kind === "overview" ? ["active"] : [],
+      status: [],
       device: [],
       area: [],
       rule: [],

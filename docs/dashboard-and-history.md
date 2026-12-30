@@ -7,11 +7,16 @@ Use **Alerts** to see what needs attention now, the dashboard card for a compact
 **Alerts** shows active and upcoming cards together. Select a count to isolate
 that state, including acknowledged alerts. Select it again to return to the
 default view. Open a card for details or use its acknowledgement action.
+Selecting an alert here or in the log opens the same resizable panel over the
+right side of the page. On mobile, it opens from the bottom. Close it to return
+to the list with your search and scroll position intact.
 The small wave indicates activity. The time scale appears in **Analysis**.
-The table icon opens the full table with its own search, filters and bulk actions.
+Both tabs keep the search field visible. Type to filter the cards or log entries
+and use the clear button to restore the list. Each tab remembers its own search.
+The chart continues to show the selected period and alert state.
 
-On mobile, the summary or header scrolls together with the table so the results
-can use the full page as you scroll down.
+Cards use two columns on wide screens, even with one result. On mobile, they
+share a single column and scroll with the summary.
 
 ## Overview and alert states
 
@@ -21,7 +26,7 @@ When a condition clears, the alert is resolved and can be retained in History. A
 
 <img src="assets/screenshots/dashboard.png" alt="Overview of current Alert Manager alerts">
 
-Tables support search, filters, sorting, device grouping, customizable columns and multiple selection. Open an alert to see its triggering and current values, contextual access to the entity, notification deliveries and previous occurrences. Numeric display follows Home Assistant's entity precision and the user's number format without changing stored values.
+Use the filter button next to the search field to refine the list. Administrators can use the selection button for bulk actions. Open an alert to see its triggering and current values, contextual access to the entity, notification deliveries and previous occurrences. Numeric display follows Home Assistant's entity precision and the user's number format without changing stored values.
 
 Alert details show Home Assistant labels below the status, including labels from the
 rule or automatic pack, entity and device. Active, pending and acknowledged alerts
@@ -29,7 +34,7 @@ use current labels. On resolution, their IDs, names, colors and icons are saved 
 history and retained across restarts, even if a label is later edited or deleted.
 Older history entries retain only the label information originally recorded.
 
-A clickable previous-occurrence count opens the history table filtered to the same stable alert ID. The filter can be changed or cleared. Instability alerts also show their count/threshold and retained occurrence times in the timeline.
+A clickable previous-occurrence count opens the full history filtered to the same stable alert ID. The filter can be changed or cleared. Instability alerts also show their count/threshold and retained occurrence times in the timeline.
 
 ### Alert icons and colors
 
@@ -123,7 +128,7 @@ Sorting runs before the tile limit. Grouped cards use the newest or oldest retai
 
 When enabled, age uses the oldest active, unacknowledged alert retained in the tile, regardless of sort order. Invalid or missing dates do not produce an age. Home Assistant's native relative-time component updates the display without backend polling.
 
-A single-alert tile opens its details; a grouped tile opens the device-filtered list. The **+N** bubble counts remaining **tiles** after filtering and grouping: devices in grouped mode (with separate tiles for alerts without a device), or alerts in individual mode. Group and overflow links preserve label filters and automatic rule exclusions. These filters can be cleared in the Alerts table.
+A single-alert tile opens its details; a grouped tile opens the device-filtered list. The **+N** bubble counts remaining **tiles** after filtering and grouping: devices in grouped mode (with separate tiles for alerts without a device), or alerts in individual mode. Group and overflow links preserve label filters and automatic rule exclusions. These filters can be cleared in **Alerts**.
 
 The mobile limit uses the same **600 px viewport breakpoint** as the layout and responds to width/orientation changes. A limit of two does not force two tiles side by side: mobile keeps one tile per row. Tiles are capped at 300 px on wider screens. The overflow bubble and hourglass do not consume a tile slot.
 
@@ -265,7 +270,7 @@ the badge is decorative, and the icon container's tooltip lists all retained typ
 
 With no matching alerts, the card and its wrapper hide in standard Sections and Masonry views; custom layouts may behave differently.
 
-During startup, known active alerts remain visible with an **hourglass** while they are reevaluated. The hourglass shares the overflow bubble and opens the filtered Alerts table. On mobile, the bubble stays beside the last visible alert, which narrows to make room. Startup with no matching alerts displays nothing.
+During startup, known active alerts remain visible with an **hourglass** while they are reevaluated. The hourglass shares the overflow bubble and opens the filtered **Alerts** view. On mobile, the bubble stays beside the last visible alert, which narrows to make room. Startup with no matching alerts displays nothing.
 
 Loading, disabled monitoring and unavailability remain visible. Example alerts are displayed only in the editor, outside startup.
 
@@ -280,20 +285,19 @@ keys to move through the wave and Escape to clear the selection.
 The log groups alerts by activation day. Alerts triggered in the same second
 by the same rule and integration share an expandable row. Its duration spans
 the first activation through the last resolution or the current time. Expand
-it to see individual durations. Select the table icon for all retained history,
-including entries outside the current wave.
+it to see individual durations. Select **Full history** beside the search field to see all retained resolved alerts, including entries outside the current wave. The back arrow returns to the chart.
 
 History keeps resolved occurrences up to the configured retention limit. It shows what happened previously rather than only the current alert state.
 
-Filter the table by the relevant entity, device, rule or period, or open it directly from an alert's occurrence count. Details retain the values and available occurrence evidence, as well as notification-delivery information. Activation, reminders and recovery deliveries are shown separately where available; external notification automations are not counted.
+Filter **Full history** by the relevant entity, device, rule or period, or open it directly from an alert's occurrence count. Details retain the values and available occurrence evidence, as well as notification-delivery information. Activation, reminders and recovery deliveries are shown separately where available; external notification automations are not counted.
 
-Select entries in History, or use **Delete** in a history entry's details menu, to delete individual occurrences after confirmation. This does not affect current alerts. Removed entries no longer contribute to recurrence statistics.
+Use the selection button in **Full history**, or use **Delete** in a history entry's details menu, to delete individual occurrences after confirmation. This does not affect current alerts. Removed entries no longer contribute to recurrence statistics.
 
 ### Recurrence statistics
 
-Use **Statistics** in **Analysis** to rank alerts, entities, devices, integrations or rules over **7 or 30 days**. Results include occurrence counts and cumulative/average active duration, affected-entity/device counts and the most frequent items. Ties are indicated. Click a ranking row or highlighted item to open matching history; the table's standard filters can adjust or clear that selection.
+Use **Statistics** in **Analysis** to rank alerts, entities, devices, integrations or rules over **7 or 30 days**. Results include occurrence counts and cumulative/average active duration, affected-entity/device counts and the most frequent items. Ties are indicated. Click a ranking row or highlighted item to open matching history. Use the filters to adjust or clear that selection.
 
-Calculations run on demand from **retained resolved history**, independently of the current table filters. Ongoing alerts and deleted/expired occurrences are excluded. Durations are clipped to the selected period and include acknowledged time.
+Calculations run on demand from **retained resolved history**, independently of the current journal filters. Ongoing alerts and deleted/expired occurrences are excluded. Durations are clipped to the selected period and include acknowledged time.
 
 Concurrent alerts contribute separately, so these totals are **not device downtime**. A short retention limit also limits the evidence available for a 7- or 30-day report; the report does not reconstruct discarded history.
 

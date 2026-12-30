@@ -24,8 +24,7 @@
       "quiet": "No active or pending alerts.",
       "no_match": "No alerts match your search.",
       "details": "Details",
-      "table": "Table and filters",
-      "cards": "Card view",
+      "search": "Search…",
       "delay": "{duration} delay",
       "paused": "Paused",
       "threshold": "Alert threshold ≤ {value}%",
@@ -42,7 +41,7 @@
       "sample": "{time} · {count} ongoing",
       "present": "Now · {time}",
       "journal": "Event log",
-      "archive": "Full history and filters",
+      "archive": "Full history",
       "no_events": "No alerts in this period.",
       "limited": "The retention limit has been reached. Some resolved alerts may be missing."
     },

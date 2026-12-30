@@ -1,10 +1,11 @@
 import { entityDisplayName, sequenceCountdown } from "../utils/formatting.js";
 import { navigate } from "../utils/navigation.js";
 export { navigate };
+import { renderDrawerResizeHandle, renderSideDrawer, syncSideDrawer } from "./configuration-drawer.js";
 import { alertLabelIds } from "../utils/alert-labels.js";
 import { handleAutomaticAction } from "../views/automatic.js";
 import { handleHistoryAction } from "../views/history.js";
-import { AUTOMATIC_ALERT_APPEARANCE, MAX_DURATION_SECONDS, alertAppearance, alertThemeColor, MDI_DOTS_VERTICAL, MDI_FILTER_VARIANT_REMOVE, TABS, TRANSITION_RULE_SOURCES } from "../utils/constants.js";
+import { AUTOMATIC_ALERT_APPEARANCE, MAX_DURATION_SECONDS, alertAppearance, alertThemeColor, MDI_CLOSE, MDI_DOTS_VERTICAL, MDI_FILTER_VARIANT_REMOVE, TABS, TRANSITION_RULE_SOURCES } from "../utils/constants.js";
 import { durationFieldValue, hydrateDurationFields, renderDurationControl } from "./duration-field.js";
 import { esc } from "../utils/escaping.js";
 import { DEFAULT_TABLE_STATE, REQUIRED_COLUMNS } from "../utils/table-preferences.js";
@@ -239,32 +240,36 @@ export function hydrateDataTables() {
       if (selectionMode && this[selectionKey].size && tablePage.shadowRoot) {
         restoreNativeTableSelection(tablePage, this[selectionKey]);
       }
-      tablePage.querySelectorAll("ha-checkbox[data-table-filter-option]").forEach((checkbox) => {
-        const key = checkbox.dataset.tableFilterOption;
-        const value = checkbox.dataset.filterValue;
-        checkbox.checked = this._filterValues(this._tableState[kind].filters[key]).includes(value);
-        checkbox.addEventListener("change", (event) => {
-          event.stopPropagation();
-          const selected = new Set(this._filterValues(this._tableState[kind].filters[key]));
-          if (checkbox.checked) selected.add(value);
-          else selected.delete(value);
-          this._tableState[kind].filters[key] = [...selected];
-          this._filterPaneKind = kind;
-          this._render();
-        });
-      });
-      tablePage.querySelectorAll("[data-table-date-range]").forEach((picker) => {
-        if (customElements.get("ha-date-range-picker") || typeof customElements.whenDefined !== "function") {
-          this._configureDateRangePicker(kind, picker);
-          return;
-        }
-        this._loadNativeDateRangePicker().then(() => {
-          if (picker.isConnected && customElements.get("ha-date-range-picker")) {
-            this._configureDateRangePicker(kind, picker);
-          }
-        });
-      });
+      hydrateAlertFilters(this, tablePage, kind);
     }
+}
+
+export function hydrateAlertFilters(panel, tablePage, kind) {
+  tablePage.querySelectorAll("ha-checkbox[data-table-filter-option]").forEach((checkbox) => {
+    const key = checkbox.dataset.tableFilterOption;
+    const value = checkbox.dataset.filterValue;
+    checkbox.checked = panel._filterValues(panel._tableState[kind].filters[key]).includes(value);
+    checkbox.addEventListener("change", (event) => {
+      event.stopPropagation();
+      const selected = new Set(panel._filterValues(panel._tableState[kind].filters[key]));
+      if (checkbox.checked) selected.add(value);
+      else selected.delete(value);
+      panel._tableState[kind].filters[key] = [...selected];
+      panel._filterPaneKind = kind;
+      panel._render();
+    });
+  });
+  tablePage.querySelectorAll("[data-table-date-range]").forEach((picker) => {
+    if (customElements.get("ha-date-range-picker") || typeof customElements.whenDefined !== "function") {
+      panel._configureDateRangePicker(kind, picker);
+      return;
+    }
+    panel._loadNativeDateRangePicker().then(() => {
+      if (picker.isConnected && customElements.get("ha-date-range-picker")) {
+        panel._configureDateRangePicker(kind, picker);
+      }
+    });
+  });
 }
 
 export function updateSelectionToolbar() {
@@ -625,35 +630,19 @@ export function compareTableRows(left, right, key) {
     });
 }
 
-export function renderAlertTable(kind, sourceRows, topHeader = "") {
-    const state = this._tableState[kind];
-    const columns = this._tableColumns(kind);
-    state.columns = state.columns.filter((column) => columns[column]);
-    for (const required of REQUIRED_COLUMNS) {
-      if (!state.columns.includes(required)) state.columns.push(required);
-    }
+export function renderSelectionActions(kind, sourceRows) {
     const selectedRows = kind === "overview"
       ? sourceRows.filter((row) => this._selectedAlertIds.has(row.id))
       : [];
     const acknowledgeCount = selectedRows.filter((row) => row.status === "active").length;
     const unacknowledgeCount = selectedRows.filter((row) => row.status === "acknowledged").length;
-    return `<hass-tabs-subpage-data-table
-      id="panel-shell"
-      data-alert-table-page="${kind}"
-      has-filters
-      ${this._readOnly ? "" : "selectable"}
-      clickable
-      ${this._readOnly ? "" : "main-page"}
-    >
-      ${topHeader ? `<div slot="top-header" class="table-page-top">${topHeader}</div>` : ""}
-      <div slot="filter-pane" class="filter-pane-content">${this._renderFilterPane(kind, sourceRows)}</div>
-      ${this._readOnly ? "" : kind === "overview" ? `<div slot="selection-bar" class="selection-actions">
+    if (this._readOnly) return "";
+    return kind === "overview" ? `<div class="am-selection-actions">
         <ha-button appearance="plain" variant="brand" data-action="bulk-acknowledge" title="${esc(this._t("overview.acknowledge"))}" data-selection-action="acknowledge" ${acknowledgeCount ? "" : "hidden"} ${this._busy ? "disabled" : ""}><span data-action-label>${esc(this._t("table.selection.acknowledge", { count: acknowledgeCount }))}</span></ha-button>
         <ha-button appearance="plain" variant="danger" data-action="bulk-unacknowledge" title="${esc(this._t("overview.unacknowledge"))}" data-selection-action="unacknowledge" ${unacknowledgeCount ? "" : "hidden"} ${this._busy ? "disabled" : ""}><span data-action-label>${esc(this._t("table.selection.unacknowledge", { count: unacknowledgeCount }))}</span></ha-button>
-      </div>` : `<div slot="selection-bar" class="selection-actions">
+      </div>` : `<div class="am-selection-actions">
         <ha-button appearance="plain" variant="danger" data-action="delete-history" title="${esc(this._t("buttons.delete"))}" ${this._selectedHistoryIds.size ? "" : "hidden"} ${this._busy ? "disabled" : ""}><span data-action-label>${esc(this._t("history.delete_selected", { count: this._selectedHistoryIds.size }))}</span></ha-button>
-      </div>`}
-    </hass-tabs-subpage-data-table>`;
+      </div>`;
 }
 
 export function facetOptions(rows, key) {
@@ -715,14 +704,14 @@ export function renderDateFilter(kind, prefix, label, rows) {
     </ha-expansion-panel>`;
 }
 
-export function renderFilterPane(kind, rows) {
+export function renderFilterPane(kind, rows, includeStatus = true) {
     const statuses = ["active", "pending", "acknowledged"]
       .map((value) => ({ value, label: this._t(`overview.status_${value}`) }));
     const selectedDevices = new Set(this._filterValues(this._tableState[kind].filters.device));
     const devices = historyFacetOptions(rows, "device", (key) => this._t(key))
       .map((option) => kind === "overview" && selectedDevices.has(option.label)
         ? { ...option, value: option.label } : option);
-    return `${kind === "overview" ? this._renderFacetFilter(kind, "status", this._t("table.columns.status"), statuses) : ""}
+    return `${includeStatus && kind === "overview" ? this._renderFacetFilter(kind, "status", this._t("table.columns.status"), statuses) : ""}
       ${kind === "history" ? this._renderFacetFilter(kind, "alert", this._t("alert_details.alert_id"), [...new Set([...rows.map((row) => row.alertId).filter(Boolean), ...this._filterValues(this._tableState[kind].filters.alert)])]) : ""}
       ${kind === "history" ? this._renderFacetFilter(kind, "profile", this._t("history.statistics.profiles"), historyFacetOptions(rows, "profile", (key) => this._t(key))) : ""}
       ${this._renderFacetFilter(kind, "device", this._t("table.columns.device"), devices)}
@@ -1291,7 +1280,7 @@ export function renderAlertDetails(context) {
     const detailOrder = ["entity-id", "device", "rule", "integration", "area", "current-value", "history-occurrences"];
     const details = items.filter((item) => !timelineKeys.has(item.key) && !notifications.includes(item) && !introduction.includes(item) && item !== identifier && item !== occurrences && item !== sequence && item !== triggerValue)
       .sort((left, right) => detailOrder.indexOf(left.key) - detailOrder.indexOf(right.key));
-    return `${summary.menuAction || summary.reevaluateLabel ? `<ha-dropdown slot="headerActionItems" data-alert-details-menu data-alert-id="${esc(summary.alertId)}" size="m" placement="bottom-end">
+    return `${summary.menuAction || summary.reevaluateLabel ? `<ha-dropdown slot="actionItems" data-alert-details-menu data-alert-id="${esc(summary.alertId)}" size="m" placement="bottom-end">
       <ha-icon-button slot="trigger" aria-label="${esc(summary.menuAriaLabel)}" title="${esc(summary.menuAriaLabel)}"><ha-svg-icon path="${MDI_DOTS_VERTICAL}"></ha-svg-icon></ha-icon-button>
       ${summary.menuAction ? `<ha-dropdown-item value="${esc(summary.menuAction)}"${summary.menuAction === "delete-history-detail" ? ' variant="danger"' : ""}><ha-icon slot="icon" icon="${esc(summary.menuIcon)}"></ha-icon>${esc(summary.menuLabel)}</ha-dropdown-item>` : ""}
       ${summary.timedAcknowledgeLabel ? `<ha-dropdown-item value="acknowledge-temporarily"><ha-icon slot="icon" icon="mdi:clock-check-outline"></ha-icon>${esc(summary.timedAcknowledgeLabel)}</ha-dropdown-item>` : ""}
@@ -1386,30 +1375,58 @@ export function renderAlertDetailsPanel(kind, row) {
     });
 }
 
+// Keep the sheet, resize handle and close button mounted across live revisions.
+export function updateAlertDrawer(dialog, row, mount = false) {
+    dialog.alertRow = row;
+    const title = row?.entityName || row?.entityId || dialog.headerTitle;
+    dialog.headerTitle = title;
+    if (mount) {
+      const drawer = `<ha-card outlined class="side-drawer alert-details-drawer" role="dialog" aria-modal="false" aria-label="${esc(title)}">
+        ${renderDrawerResizeHandle(this._t("rules.aria_resize"))}
+        <ha-dialog-header show-border>
+          <ha-icon-button slot="navigationIcon" path="${MDI_CLOSE}" data-action="close-alert-details" aria-label="${esc(this._t("buttons.close"))}"></ha-icon-button>
+          <span slot="title">${esc(title)}</span>
+        </ha-dialog-header>
+        <div class="side-drawer-form alert-details-body"></div>
+      </ha-card>`;
+      dialog.innerHTML = renderSideDrawer({
+        drawer, backdropClass: "alert-details-backdrop", closeAction: "close-alert-details",
+        bottomSheetTag: this._nativeBottomSheetTag(),
+      });
+    }
+    const header = dialog.querySelector?.("ha-dialog-header");
+    const content = dialog.querySelector?.(".alert-details-body") ?? dialog;
+    const scrollTop = content.scrollTop;
+    content.innerHTML = row
+      ? this._renderAlertDetails(dialog.alertKind, row)
+      : renderAlertDetailsNotice(dialog.notice);
+    if (header) {
+      header.querySelector('[slot="title"]').textContent = title;
+      header.parentElement.setAttribute("aria-label", title);
+      const oldMenu = header.querySelector("[data-alert-details-menu]");
+      const menu = content.querySelector("[data-alert-details-menu]");
+      if (oldMenu && menu && oldMenu.innerHTML === menu.innerHTML) menu.remove();
+      else {
+        oldMenu?.remove();
+        if (menu) header.append(menu);
+      }
+    }
+    this._hydrateAlertDetailTimestamps(dialog);
+    content.scrollTop = scrollTop;
+}
+
 export function openAlertDetails(kind, row) {
     if (!globalThis.document?.createElement || !this.shadowRoot?.append) return;
     this._closeAlertDetailsDialog();
-    const dialog = document.createElement("ha-adaptive-dialog");
-    dialog.className = "alert-details-dialog";
-    dialog.hass = this._hass;
+    const dialog = document.createElement("div");
+    dialog.className = "alert-details-overlay";
     dialog.alertKind = kind;
     dialog.alertId = row.id;
-    dialog.alertRow = row;
-    dialog.headerTitle = row.entityName || row.entityId;
-    dialog.heading = row.entityName || row.entityId;
-    dialog.width = "medium";
-    dialog.flexContent = true;
-    dialog.innerHTML = this._renderAlertDetails(kind, row);
-    dialog.addEventListener("closed", (event) => {
-      if (event.target !== dialog) return;
-      closeTimedAcknowledgement.call(this);
-      if (this._alertDetailsDialog === dialog) this._alertDetailsDialog = null;
-      dialog.remove?.();
-    });
     this._alertDetailsDialog = dialog;
+    this._updateAlertDrawer(dialog, row, true);
+    // Outside hass-tabs-subpage, so neither its layout nor its scroll offset changes.
     this.shadowRoot.append(dialog);
-    this._hydrateAlertDetailTimestamps(dialog);
-    dialog.open = true;
+    syncSideDrawer.call(this);
     void this._refreshHistory();
 }
 
@@ -1421,8 +1438,7 @@ export function refreshHistoryOccurrenceDetails() {
       ? (this._history?.events ?? []).reduce((total, entry) => total + Number(entry.id === id), 0) : 0;
     if (dialog.historyOccurrenceCount === count) return;
     dialog.historyOccurrenceCount = count;
-    dialog.innerHTML = this._renderAlertDetails(dialog.alertKind, dialog.alertRow);
-    this._hydrateAlertDetailTimestamps(dialog);
+    this._updateAlertDrawer(dialog, dialog.alertRow);
 }
 
 export function openAlertDeepLink() {
@@ -1432,7 +1448,9 @@ export function openAlertDeepLink() {
     const dashboard = params.get("dashboard") === "1";
     if ((deviceId || dashboard) && this._handledDashboardDeepLink !== search) {
       this._handledDashboardDeepLink = search;
-      this._overviewTable = true;
+      this._activityLimit = 50;
+      this._selectionMode = false;
+      this._selectedAlertIds?.clear();
       this._resetTableFilters("overview");
       this._tableState.overview.search = "";
       this._tableState.overview.filters.device = deviceId ? [`id:${deviceId}`] : [];
@@ -1490,22 +1508,14 @@ export async function handleAlertDetailsSelection(event) {
         };
         if (dialog && this._alertDetailsDialog === dialog) {
           dialog.notice = notice;
-          dialog.alertRow = row ?? null;
           if (!row) dialog.alertKind = "result";
-          dialog.innerHTML = row
-            ? this._renderAlertDetails("overview", row)
-            : renderAlertDetailsNotice(dialog.notice);
-          this._hydrateAlertDetailTimestamps(dialog);
+          this._updateAlertDrawer(dialog, row ?? null);
         }
       } catch (error) {
         const notice = { kind: "error", text: this._errorText(error) };
         if (dialog && this._alertDetailsDialog === dialog) {
           dialog.notice = notice;
-          dialog.alertRow = previousRow ?? null;
-          dialog.innerHTML = previousRow
-            ? this._renderAlertDetails("overview", previousRow)
-            : renderAlertDetailsNotice(dialog.notice);
-          this._hydrateAlertDetailTimestamps(dialog);
+          this._updateAlertDrawer(dialog, previousRow ?? null);
         }
       } finally {
         if (dialog) dialog.reevaluating = false;
@@ -1610,21 +1620,12 @@ export function openTimedAcknowledgement(alertId) {
 export function closeAlertDetailsDialog(afterClosed) {
     closeTimedAcknowledgement.call(this);
     const dialog = this._alertDetailsDialog;
-    const callback = typeof afterClosed === "function" ? afterClosed : null;
-    if (!dialog) {
-      callback?.();
-      return;
-    }
-    this._alertDetailsDialog = null;
-    let finished = false;
-    const finish = () => {
-      if (finished) return;
-      finished = true;
+    if (dialog) {
+      this._alertDetailsDialog = null;
       dialog.remove?.();
-      callback?.();
-    };
-    dialog.addEventListener?.("closed", finish, { once: true });
-    dialog.open = false;
+      syncSideDrawer.call(this);
+    }
+    if (typeof afterClosed === "function") afterClosed();
 }
 
 export function nativeTimelineCell(row) {
@@ -1668,10 +1669,7 @@ export function openMoreInfo(entityId) {
 }
 
 export function overviewContentScroller() {
-    const tablePage = this.shadowRoot?.querySelector?.(
-      '[data-alert-table-page="overview"]',
-    );
-    const subpage = tablePage?.shadowRoot?.querySelector?.("hass-tabs-subpage");
+    const subpage = this.shadowRoot?.querySelector?.("#panel-shell");
     return subpage?.shadowRoot?.querySelector?.(".content") ?? null;
 }
 
@@ -1718,8 +1716,6 @@ export function syncNarrowTableHeaderBackgrounds() {
     if (!globalThis.document?.createElement) return;
     const styleId = "alert-manager-narrow-table-header-style";
     for (const selector of [
-      '[data-alert-table-page="overview"]',
-      '[data-alert-table-page="history"]',
       "[data-rules-table-page]",
       "[data-coherence-table-page]",
     ]) {
@@ -1764,10 +1760,12 @@ export async function handleAlertTableAction(action, button, event) {
     this._closeAlertDetailsDialog(() => {
       this._resetTableFilters("history");
       this._tableState.history.filters.alert = [alertId];
-      this._historyTable = true;
+      this._activityArchive = true;
+      this._activityLimit = 50;
       this._tableState.history.search = "";
       this._selectedHistoryIds.clear();
-      this._filterPaneKind = "history";
+      this._historySelectionMode = false;
+      this._filterPaneKind = "";
       this._activeTab = "history";
       this._historyStatisticsOpen = false;
       this._notice = null;

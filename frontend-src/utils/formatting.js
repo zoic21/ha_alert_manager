@@ -242,28 +242,19 @@ export function sequenceCountdown(startedAt, mode, minimum, maximum) {
 export function updateCountdowns() {
     this._refreshStartupBanner();
     if (!this._monitoringEnabled) return;
-    const roots = [this.shadowRoot];
-    this.shadowRoot?.querySelectorAll("ha-data-table").forEach((table) => {
-      if (table.shadowRoot) roots.push(table.shadowRoot);
+    // Cards and the open drawer share the panel's light DOM inside its shadow root.
+    this.shadowRoot?.querySelectorAll("[data-sequence-countdown]").forEach((node) => {
+      node.textContent = sequenceCountdown.call(this, node.dataset.startedAt, node.dataset.mode,
+        Number(node.dataset.minimum), Number(node.dataset.maximum));
     });
-    this.shadowRoot?.querySelectorAll("[data-alert-table-page]").forEach((tablePage) => {
-      const table = tablePage.shadowRoot?.querySelector?.("ha-data-table");
-      if (table?.shadowRoot) roots.push(table.shadowRoot);
+    this.shadowRoot?.querySelectorAll("[data-due]").forEach((node) => {
+      node.textContent = this._remaining(node.dataset.due);
+      if (node.dataset.start) {
+        const start = Number(node.dataset.start);
+        const elapsed = (Date.now() - start) / (Date.parse(node.dataset.due) - start);
+        node.closest(".am-card")?.querySelector(".am-delay")?.style.setProperty("--filled", `${100 * Math.max(0, Math.min(1, elapsed))}%`);
+      }
     });
-    for (const root of roots) {
-      root?.querySelectorAll("[data-sequence-countdown]").forEach((node) => {
-        node.textContent = sequenceCountdown.call(this, node.dataset.startedAt, node.dataset.mode,
-          Number(node.dataset.minimum), Number(node.dataset.maximum));
-      });
-      root?.querySelectorAll("[data-due]").forEach((node) => {
-        node.textContent = this._remaining(node.dataset.due);
-        if (node.dataset.start) {
-          const start = Number(node.dataset.start);
-          const elapsed = (Date.now() - start) / (Date.parse(node.dataset.due) - start);
-          node.closest(".am-card")?.querySelector(".am-delay")?.style.setProperty("--filled", `${100 * Math.max(0, Math.min(1, elapsed))}%`);
-        }
-      });
-    }
 }
 
 export function syncRuntimeMetadata(states) {

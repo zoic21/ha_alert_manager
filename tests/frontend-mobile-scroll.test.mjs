@@ -74,31 +74,18 @@ test("mobile tables scroll as a page and follow filtered and collapsed native ro
   }
 });
 
-test("all four table pages use the shared native scroll layout with their headers", async () => {
-  const { renderAlertTable } = await import("../frontend-src/components/alert-table.js");
-  const { renderOverview } = await import("../frontend-src/views/overview.js");
-  const { renderHistory } = await import("../frontend-src/views/history.js");
+test("only rules and coherence retain native scrolling tables", async () => {
+  const { renderActivityPanel } = await import("../frontend-src/views/alert-activity.js");
   const { renderRules } = await import("../frontend-src/views/rules.js");
   const { renderCoherence } = await import("../frontend-src/views/coherence.js");
   const t = (key) => key;
-  const tableContext = {
-    _tableState: { overview: { columns: ["entity"] }, history: { columns: ["entity"] } },
-    _tableColumns: () => ({ entity: {} }),
-    _renderFilterPane: () => "",
-    _selectedAlertIds: new Set(),
-    _readOnly: true,
-    _t: t,
-  };
-  const shared = {
-    t, pageMessages: "", rows: [],
-    renderAlertTable: (...args) => renderAlertTable.call(tableContext, ...args),
-  };
+  for (const kind of ["overview", "history"]) {
+    const markup = renderActivityPanel({ _alerts: {}, _tableRows: () => [], _readOnly: true, _t: t }, kind);
+    assert.match(markup, /<ha-input-search/);
+    assert.doesNotMatch(markup, /hass-tabs-subpage-data-table|activity-layout/);
+  }
+  const shared = { t, pageMessages: "", rows: [] };
   const pages = {
-    overview: renderOverview({
-      ...shared, selectedStatuses: [], durationText: String,
-      alerts: { active_count: 0, pending_count: 0, tracked_count: 5 },
-    }),
-    history: renderHistory({ ...shared, readOnly: true, limit: 100 }),
     rules: renderRules({ ...shared, editor: "", renderFacetFilter: () => "" }),
     coherence: renderCoherence({ ...shared, result: { results: [] } }),
   };

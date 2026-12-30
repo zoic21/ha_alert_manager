@@ -15,9 +15,10 @@ import { MDI_CLOSE } from "../frontend-src/utils/constants.js";
 import {
   groupEntityRenames, renderCoherence, renderDeletedEntitiesDrawer, renderEntityRenamesDrawer,
 } from "../frontend-src/views/coherence.js";
+import { renderActivityPanel } from "../frontend-src/views/alert-activity.js";
 import { renderHistory } from "../frontend-src/views/history.js";
 import {
-  renderOverview, startupBannerMarkup, startupStatusText,
+  startupBannerMarkup, startupStatusText,
 } from "../frontend-src/views/overview.js";
 import {
   handleSettingsAction,
@@ -47,30 +48,21 @@ test("entity exceptions use escaped native names instead of legacy friendly name
   assert.doesNotMatch(markup, /Legacy name|header="Device <native>/);
 });
 
-test("overview rendering uses only its explicit view context", () => {
-  let tableCall;
-  const markup = renderOverview({
-    alerts: {
-      active_count: 2,
-      pending_count: 1,
-      acknowledge_count: 3,
-      tracked_count: 20,
-    },
-    selectedStatuses: ["active"],
-    pageMessages: "<ha-alert>notice</ha-alert>",
-    rows: [{ id: "alert-1" }],
-    renderAlertTable: (...args) => {
-      tableCall = args;
-      return `<table-view>${args[2]}</table-view>`;
-    },
-    t,
-  });
+function activityPanel(alerts = {}) {
+  return {
+    _alerts: alerts, _tableRows: () => [], _filterCount: () => 1,
+    _tableState: { overview: { filters: { status: ["active"] }, search: "" } },
+    _t: (key, values) => `${key} ${values?.count ?? ""}`.trim(),
+  };
+}
 
-  assert.equal(tableCall[0], "overview");
-  assert.deepEqual(tableCall[1], [{ id: "alert-1" }]);
+test("overview shows the selected status, active and tracked counts with persistent search", () => {
+  const panel = activityPanel({ active_count: 2, pending_count: 1, acknowledge_count: 3, tracked_count: 20 });
+  const markup = renderActivityPanel(panel, "overview");
   assert.match(markup, /data-summary="active"[^>]*aria-pressed="true"/);
-  assert.match(markup, /<strong class="danger">2<\/strong>/);
-  assert.match(markup, /<strong>20<\/strong>/);
+  assert.match(markup, /<strong>activity.active 2<\/strong>/);
+  assert.match(markup, /activity.tracked 20/);
+  assert.match(markup, /<ha-input-search/);
 });
 
 test("overview startup banner follows the transactional runtime phase", () => {
@@ -99,49 +91,27 @@ test("overview startup banner follows the transactional runtime phase", () => {
 });
 
 test("overview hides the provisional tracked total during startup", () => {
-  const markup = renderOverview({
-    alerts: {
-      active_count: 0,
-      pending_count: 0,
-      acknowledge_count: 0,
-      tracked_count: 3,
-      startup: { in_progress: true, stabilization_until: null },
-    },
-    selectedStatuses: [],
-    pageMessages: "",
-    durationText: String,
-    rows: [],
-    renderAlertTable: (_kind, _rows, header) => header,
-    t,
-  });
-
-  assert.match(markup, /data-summary="tracked"[\s\S]*<strong class="summary-calculating" title="overview\.summary_tracked_calculating">overview\.summary_tracked_calculating<\/strong>/);
-  assert.doesNotMatch(markup, /data-summary="tracked"[\s\S]*<strong>3<\/strong>/);
+  const panel = activityPanel({ tracked_count: 3, startup: { in_progress: true, stabilization_until: null } });
+  const markup = renderActivityPanel(panel, "overview");
+  assert.match(markup, /data-summary="tracked"[^>]*>overview\.summary_tracked_calculating<\/small>/);
+  assert.doesNotMatch(markup, /activity.tracked 3/);
 });
 
 test("history rendering handles enabled and disabled states without panel state", () => {
   const disabled = renderHistory({
-    limit: 0,
-    events: [],
-    pageMessages: "",
-    rows: [],
-    renderAlertTable() { throw new Error("table must not render"); },
-    t,
+    limit: 0, pageMessages: "", t,
+    renderJournal() { throw new Error("journal must not render"); },
   });
   assert.match(disabled, /history.disabled_title/);
-
   const enabled = renderHistory({
-    limit: 100,
-    events: [{ id: "event-1" }],
-    pageMessages: "<messages></messages>",
-    rows: [{ id: "row-1" }],
-    renderAlertTable: (kind, rows, header) => `${kind}:${rows[0].id}:${header}`,
-    t,
+    limit: 100, pageMessages: "", t,
+    renderJournal: () => renderActivityPanel(activityPanel(), "history"),
   });
-  assert.match(enabled, /^history:row-1:<messages><\/messages>/);
-  assert.match(enabled, /class="panel history-panel"/);
-  assert.match(enabled, /history\.title/);
-  assert.match(enabled, /data-action="clear-history"/);
+  assert.match(enabled, /data-activity="history"/);
+  assert.match(enabled, /<ha-input-search/);
+  assert.match(enabled, /data-action="activity-archive"/);
+  assert.match(enabled, /data-action="toggle-history-statistics"/);
+  assert.doesNotMatch(enabled, /hass-tabs-subpage-data-table/);
 });
 
 test("coherence rendering receives scan state and statistics explicitly", () => {
@@ -562,16 +532,7 @@ test("automatic backups stay in settings without a recovery banner", () => {
     date: (value) => value,
     t,
   });
-  const overview = renderOverview({
-    alerts: {
-      active_count: 0, pending_count: 0, acknowledge_count: 0, tracked_count: 0,
-    },
-    selectedStatuses: [],
-    pageMessages: "",
-    rows: [],
-    renderAlertTable: (_kind, _rows, summary) => summary,
-    t,
-  });
+  const overview = renderActivityPanel(activityPanel(), "overview");
   const settings = renderSettings({
     config: { global_delay: 900, pending_display_delay: 10 },
     settingsDraft: {
@@ -824,9 +785,9 @@ test("statistics refresh replaces only the diagnostic content and profile counts
   assert.equal(profile.textContent, "notifications.usage_last_24h_one");
 });
 
-test("history statistics replace the table only when explicitly opened", () => {
-  const context = { busy: false, limit: 100, rows: [], pageMessages: "", t, renderAlertTable: () => "history-table" };
-  assert.equal(renderHistory(context), "history-table");
+test("history statistics replace the journal only when explicitly opened", () => {
+  const context = { busy: false, limit: 100, rows: [], pageMessages: "", t, renderJournal: () => "history-journal" };
+  assert.equal(renderHistory(context), "history-journal");
   const markup = renderHistory({ ...context, statisticsOpen: true });
   assert.match(markup, /data-history-statistics-page/);
   assert.match(markup, /history-statistics-period/);

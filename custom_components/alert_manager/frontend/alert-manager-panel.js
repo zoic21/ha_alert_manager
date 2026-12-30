@@ -176,7 +176,7 @@ function integrationStates(hass, snapshot) {
 const readOnlyTabs = new Set(["overview", "history"]);
 const readOnlyActions = new Set([
   "retry-panel-load",
-  "activity-layout", "activity-status", "activity-details", "activity-search", "activity-period",
+  "activity-archive", "activity-filters", "activity-reset", "activity-details", "activity-period",
   "activity-more", "activity-point", "activity-group",
   "tab", "filter-summary-status", "clear-filter-section", "toggle-filter-option",
   "open-alert-history", "toggle-alert-timestamp", "copy-alert-id", "toggle-alert-id", "close-alert-details",
@@ -206,7 +206,7 @@ function observePanelTabs() {
     compact = next;
     const tabs = this._tabs();
     this.shadowRoot.querySelectorAll(
-      "#panel-shell, [data-alert-table-page], [data-coherence-table-page], [data-rules-table-page]",
+      "#panel-shell, [data-coherence-table-page], [data-rules-table-page]",
     ).forEach((page) => { page.tabs = tabs; });
   });
   this._tabObserver.observe(this);
@@ -462,7 +462,7 @@ const makeTableState = (kind, preferences = {}) => {
   return {
     search: "",
     filters: {
-      status: kind === "overview" ? ["active"] : [],
+      status: [],
       device: [],
       area: [],
       rule: [],
@@ -872,28 +872,19 @@ function sequenceCountdown(startedAt, mode, minimum, maximum) {
 function updateCountdowns() {
     this._refreshStartupBanner();
     if (!this._monitoringEnabled) return;
-    const roots = [this.shadowRoot];
-    this.shadowRoot?.querySelectorAll("ha-data-table").forEach((table) => {
-      if (table.shadowRoot) roots.push(table.shadowRoot);
+    // Cards and the open drawer share the panel's light DOM inside its shadow root.
+    this.shadowRoot?.querySelectorAll("[data-sequence-countdown]").forEach((node) => {
+      node.textContent = sequenceCountdown.call(this, node.dataset.startedAt, node.dataset.mode,
+        Number(node.dataset.minimum), Number(node.dataset.maximum));
     });
-    this.shadowRoot?.querySelectorAll("[data-alert-table-page]").forEach((tablePage) => {
-      const table = tablePage.shadowRoot?.querySelector?.("ha-data-table");
-      if (table?.shadowRoot) roots.push(table.shadowRoot);
+    this.shadowRoot?.querySelectorAll("[data-due]").forEach((node) => {
+      node.textContent = this._remaining(node.dataset.due);
+      if (node.dataset.start) {
+        const start = Number(node.dataset.start);
+        const elapsed = (Date.now() - start) / (Date.parse(node.dataset.due) - start);
+        node.closest(".am-card")?.querySelector(".am-delay")?.style.setProperty("--filled", `${100 * Math.max(0, Math.min(1, elapsed))}%`);
+      }
     });
-    for (const root of roots) {
-      root?.querySelectorAll("[data-sequence-countdown]").forEach((node) => {
-        node.textContent = sequenceCountdown.call(this, node.dataset.startedAt, node.dataset.mode,
-          Number(node.dataset.minimum), Number(node.dataset.maximum));
-      });
-      root?.querySelectorAll("[data-due]").forEach((node) => {
-        node.textContent = this._remaining(node.dataset.due);
-        if (node.dataset.start) {
-          const start = Number(node.dataset.start);
-          const elapsed = (Date.now() - start) / (Date.parse(node.dataset.due) - start);
-          node.closest(".am-card")?.querySelector(".am-delay")?.style.setProperty("--filled", `${100 * Math.max(0, Math.min(1, elapsed))}%`);
-        }
-      });
-    }
 }
 
 function syncRuntimeMetadata(states) {
@@ -909,9 +900,13 @@ function syncRuntimeMetadata(states) {
 
 // Source: frontend-src/utils/alert-activity.js
 function usesActivity(panel) {
-  if (panel._activeTab === "overview") return !panel._overviewTable;
-  return panel._activeTab === "history" && !panel._historyTable && !panel._historyStatisticsOpen
+  if (panel._activeTab === "overview") return true;
+  return panel._activeTab === "history" && !panel._historyStatisticsOpen
     && Number(panel._historyConfig?.retention_limit ?? panel._history?.retention_limit ?? 100) !== 0;
+}
+
+function usesLiveAlerts(panel) {
+  return panel._activeTab === "overview" || (usesActivity(panel) && !panel._activityArchive);
 }
 
 // A revision can reach the history and live lists in either order. Prefer the
@@ -1293,7 +1288,7 @@ function setHass(value) {
     this._language = language;
     if (!this._config) this._restorePanelState();
     const alertsChanged = this._syncSensor();
-    const refreshAlerts = identitiesChanged || ((this._activeTab === "overview" || usesActivity(this)) && alertsChanged);
+    const refreshAlerts = identitiesChanged || (usesLiveAlerts(this) && alertsChanged);
     // The journal needs current incidents, while the archive and rankings only
     // need history. Catch up once when returning from a non-live view.
     if (alertsChanged && !refreshAlerts) this._activityAlertsStale = true;
@@ -1330,7 +1325,7 @@ function setHass(value) {
 function refreshTabData(tab) {
     if (!this._hass || !this._config || (this._readOnly && !["overview", "history"].includes(tab))) return;
     if (tab === "history") {
-      if (!this._loadPromise && usesActivity(this) && this._activityAlertsStale) void this._refreshAlerts();
+      if (!this._loadPromise && usesLiveAlerts(this) && this._activityAlertsStale) void this._refreshAlerts();
       void this._refreshHistory();
     } else if (tab === "coherence") {
       void this._refreshCoherence();
@@ -1460,7 +1455,7 @@ async function refreshPanelData(panel, kind) {
             panel._syncSensor?.();
             panel._rememberPanelState();
             panel._openAlertDeepLink();
-            if (panel.isConnected && (panel._activeTab === "overview" || (usesActivity(panel) && panel._historyLoaded))) {
+            if (panel.isConnected && (panel._activeTab === "overview" || (usesLiveAlerts(panel) && panel._historyLoaded))) {
               panel._refreshOverviewData();
             }
           }
@@ -1979,32 +1974,36 @@ function hydrateDataTables() {
       if (selectionMode && this[selectionKey].size && tablePage.shadowRoot) {
         restoreNativeTableSelection(tablePage, this[selectionKey]);
       }
-      tablePage.querySelectorAll("ha-checkbox[data-table-filter-option]").forEach((checkbox) => {
-        const key = checkbox.dataset.tableFilterOption;
-        const value = checkbox.dataset.filterValue;
-        checkbox.checked = this._filterValues(this._tableState[kind].filters[key]).includes(value);
-        checkbox.addEventListener("change", (event) => {
-          event.stopPropagation();
-          const selected = new Set(this._filterValues(this._tableState[kind].filters[key]));
-          if (checkbox.checked) selected.add(value);
-          else selected.delete(value);
-          this._tableState[kind].filters[key] = [...selected];
-          this._filterPaneKind = kind;
-          this._render();
-        });
-      });
-      tablePage.querySelectorAll("[data-table-date-range]").forEach((picker) => {
-        if (customElements.get("ha-date-range-picker") || typeof customElements.whenDefined !== "function") {
-          this._configureDateRangePicker(kind, picker);
-          return;
-        }
-        this._loadNativeDateRangePicker().then(() => {
-          if (picker.isConnected && customElements.get("ha-date-range-picker")) {
-            this._configureDateRangePicker(kind, picker);
-          }
-        });
-      });
+      hydrateAlertFilters(this, tablePage, kind);
     }
+}
+
+function hydrateAlertFilters(panel, tablePage, kind) {
+  tablePage.querySelectorAll("ha-checkbox[data-table-filter-option]").forEach((checkbox) => {
+    const key = checkbox.dataset.tableFilterOption;
+    const value = checkbox.dataset.filterValue;
+    checkbox.checked = panel._filterValues(panel._tableState[kind].filters[key]).includes(value);
+    checkbox.addEventListener("change", (event) => {
+      event.stopPropagation();
+      const selected = new Set(panel._filterValues(panel._tableState[kind].filters[key]));
+      if (checkbox.checked) selected.add(value);
+      else selected.delete(value);
+      panel._tableState[kind].filters[key] = [...selected];
+      panel._filterPaneKind = kind;
+      panel._render();
+    });
+  });
+  tablePage.querySelectorAll("[data-table-date-range]").forEach((picker) => {
+    if (customElements.get("ha-date-range-picker") || typeof customElements.whenDefined !== "function") {
+      panel._configureDateRangePicker(kind, picker);
+      return;
+    }
+    panel._loadNativeDateRangePicker().then(() => {
+      if (picker.isConnected && customElements.get("ha-date-range-picker")) {
+        panel._configureDateRangePicker(kind, picker);
+      }
+    });
+  });
 }
 
 function updateSelectionToolbar() {
@@ -2365,35 +2364,19 @@ function compareTableRows(left, right, key) {
     });
 }
 
-function renderAlertTable(kind, sourceRows, topHeader = "") {
-    const state = this._tableState[kind];
-    const columns = this._tableColumns(kind);
-    state.columns = state.columns.filter((column) => columns[column]);
-    for (const required of REQUIRED_COLUMNS) {
-      if (!state.columns.includes(required)) state.columns.push(required);
-    }
+function renderSelectionActions(kind, sourceRows) {
     const selectedRows = kind === "overview"
       ? sourceRows.filter((row) => this._selectedAlertIds.has(row.id))
       : [];
     const acknowledgeCount = selectedRows.filter((row) => row.status === "active").length;
     const unacknowledgeCount = selectedRows.filter((row) => row.status === "acknowledged").length;
-    return `<hass-tabs-subpage-data-table
-      id="panel-shell"
-      data-alert-table-page="${kind}"
-      has-filters
-      ${this._readOnly ? "" : "selectable"}
-      clickable
-      ${this._readOnly ? "" : "main-page"}
-    >
-      ${topHeader ? `<div slot="top-header" class="table-page-top">${topHeader}</div>` : ""}
-      <div slot="filter-pane" class="filter-pane-content">${this._renderFilterPane(kind, sourceRows)}</div>
-      ${this._readOnly ? "" : kind === "overview" ? `<div slot="selection-bar" class="selection-actions">
+    if (this._readOnly) return "";
+    return kind === "overview" ? `<div class="am-selection-actions">
         <ha-button appearance="plain" variant="brand" data-action="bulk-acknowledge" title="${esc(this._t("overview.acknowledge"))}" data-selection-action="acknowledge" ${acknowledgeCount ? "" : "hidden"} ${this._busy ? "disabled" : ""}><span data-action-label>${esc(this._t("table.selection.acknowledge", { count: acknowledgeCount }))}</span></ha-button>
         <ha-button appearance="plain" variant="danger" data-action="bulk-unacknowledge" title="${esc(this._t("overview.unacknowledge"))}" data-selection-action="unacknowledge" ${unacknowledgeCount ? "" : "hidden"} ${this._busy ? "disabled" : ""}><span data-action-label>${esc(this._t("table.selection.unacknowledge", { count: unacknowledgeCount }))}</span></ha-button>
-      </div>` : `<div slot="selection-bar" class="selection-actions">
+      </div>` : `<div class="am-selection-actions">
         <ha-button appearance="plain" variant="danger" data-action="delete-history" title="${esc(this._t("buttons.delete"))}" ${this._selectedHistoryIds.size ? "" : "hidden"} ${this._busy ? "disabled" : ""}><span data-action-label>${esc(this._t("history.delete_selected", { count: this._selectedHistoryIds.size }))}</span></ha-button>
-      </div>`}
-    </hass-tabs-subpage-data-table>`;
+      </div>`;
 }
 
 function facetOptions(rows, key) {
@@ -2455,14 +2438,14 @@ function renderDateFilter(kind, prefix, label, rows) {
     </ha-expansion-panel>`;
 }
 
-function renderFilterPane(kind, rows) {
+function renderFilterPane(kind, rows, includeStatus = true) {
     const statuses = ["active", "pending", "acknowledged"]
       .map((value) => ({ value, label: this._t(`overview.status_${value}`) }));
     const selectedDevices = new Set(this._filterValues(this._tableState[kind].filters.device));
     const devices = historyFacetOptions(rows, "device", (key) => this._t(key))
       .map((option) => kind === "overview" && selectedDevices.has(option.label)
         ? { ...option, value: option.label } : option);
-    return `${kind === "overview" ? this._renderFacetFilter(kind, "status", this._t("table.columns.status"), statuses) : ""}
+    return `${includeStatus && kind === "overview" ? this._renderFacetFilter(kind, "status", this._t("table.columns.status"), statuses) : ""}
       ${kind === "history" ? this._renderFacetFilter(kind, "alert", this._t("alert_details.alert_id"), [...new Set([...rows.map((row) => row.alertId).filter(Boolean), ...this._filterValues(this._tableState[kind].filters.alert)])]) : ""}
       ${kind === "history" ? this._renderFacetFilter(kind, "profile", this._t("history.statistics.profiles"), historyFacetOptions(rows, "profile", (key) => this._t(key))) : ""}
       ${this._renderFacetFilter(kind, "device", this._t("table.columns.device"), devices)}
@@ -3031,7 +3014,7 @@ function renderAlertDetails(context) {
     const detailOrder = ["entity-id", "device", "rule", "integration", "area", "current-value", "history-occurrences"];
     const details = items.filter((item) => !timelineKeys.has(item.key) && !notifications.includes(item) && !introduction.includes(item) && item !== identifier && item !== occurrences && item !== sequence && item !== triggerValue)
       .sort((left, right) => detailOrder.indexOf(left.key) - detailOrder.indexOf(right.key));
-    return `${summary.menuAction || summary.reevaluateLabel ? `<ha-dropdown slot="headerActionItems" data-alert-details-menu data-alert-id="${esc(summary.alertId)}" size="m" placement="bottom-end">
+    return `${summary.menuAction || summary.reevaluateLabel ? `<ha-dropdown slot="actionItems" data-alert-details-menu data-alert-id="${esc(summary.alertId)}" size="m" placement="bottom-end">
       <ha-icon-button slot="trigger" aria-label="${esc(summary.menuAriaLabel)}" title="${esc(summary.menuAriaLabel)}"><ha-svg-icon path="${MDI_DOTS_VERTICAL}"></ha-svg-icon></ha-icon-button>
       ${summary.menuAction ? `<ha-dropdown-item value="${esc(summary.menuAction)}"${summary.menuAction === "delete-history-detail" ? ' variant="danger"' : ""}><ha-icon slot="icon" icon="${esc(summary.menuIcon)}"></ha-icon>${esc(summary.menuLabel)}</ha-dropdown-item>` : ""}
       ${summary.timedAcknowledgeLabel ? `<ha-dropdown-item value="acknowledge-temporarily"><ha-icon slot="icon" icon="mdi:clock-check-outline"></ha-icon>${esc(summary.timedAcknowledgeLabel)}</ha-dropdown-item>` : ""}
@@ -3126,30 +3109,58 @@ function renderAlertDetailsPanel(kind, row) {
     });
 }
 
+// Keep the sheet, resize handle and close button mounted across live revisions.
+function updateAlertDrawer(dialog, row, mount = false) {
+    dialog.alertRow = row;
+    const title = row?.entityName || row?.entityId || dialog.headerTitle;
+    dialog.headerTitle = title;
+    if (mount) {
+      const drawer = `<ha-card outlined class="side-drawer alert-details-drawer" role="dialog" aria-modal="false" aria-label="${esc(title)}">
+        ${renderDrawerResizeHandle(this._t("rules.aria_resize"))}
+        <ha-dialog-header show-border>
+          <ha-icon-button slot="navigationIcon" path="${MDI_CLOSE}" data-action="close-alert-details" aria-label="${esc(this._t("buttons.close"))}"></ha-icon-button>
+          <span slot="title">${esc(title)}</span>
+        </ha-dialog-header>
+        <div class="side-drawer-form alert-details-body"></div>
+      </ha-card>`;
+      dialog.innerHTML = renderSideDrawer({
+        drawer, backdropClass: "alert-details-backdrop", closeAction: "close-alert-details",
+        bottomSheetTag: this._nativeBottomSheetTag(),
+      });
+    }
+    const header = dialog.querySelector?.("ha-dialog-header");
+    const content = dialog.querySelector?.(".alert-details-body") ?? dialog;
+    const scrollTop = content.scrollTop;
+    content.innerHTML = row
+      ? this._renderAlertDetails(dialog.alertKind, row)
+      : renderAlertDetailsNotice(dialog.notice);
+    if (header) {
+      header.querySelector('[slot="title"]').textContent = title;
+      header.parentElement.setAttribute("aria-label", title);
+      const oldMenu = header.querySelector("[data-alert-details-menu]");
+      const menu = content.querySelector("[data-alert-details-menu]");
+      if (oldMenu && menu && oldMenu.innerHTML === menu.innerHTML) menu.remove();
+      else {
+        oldMenu?.remove();
+        if (menu) header.append(menu);
+      }
+    }
+    this._hydrateAlertDetailTimestamps(dialog);
+    content.scrollTop = scrollTop;
+}
+
 function openAlertDetails(kind, row) {
     if (!globalThis.document?.createElement || !this.shadowRoot?.append) return;
     this._closeAlertDetailsDialog();
-    const dialog = document.createElement("ha-adaptive-dialog");
-    dialog.className = "alert-details-dialog";
-    dialog.hass = this._hass;
+    const dialog = document.createElement("div");
+    dialog.className = "alert-details-overlay";
     dialog.alertKind = kind;
     dialog.alertId = row.id;
-    dialog.alertRow = row;
-    dialog.headerTitle = row.entityName || row.entityId;
-    dialog.heading = row.entityName || row.entityId;
-    dialog.width = "medium";
-    dialog.flexContent = true;
-    dialog.innerHTML = this._renderAlertDetails(kind, row);
-    dialog.addEventListener("closed", (event) => {
-      if (event.target !== dialog) return;
-      closeTimedAcknowledgement.call(this);
-      if (this._alertDetailsDialog === dialog) this._alertDetailsDialog = null;
-      dialog.remove?.();
-    });
     this._alertDetailsDialog = dialog;
+    this._updateAlertDrawer(dialog, row, true);
+    // Outside hass-tabs-subpage, so neither its layout nor its scroll offset changes.
     this.shadowRoot.append(dialog);
-    this._hydrateAlertDetailTimestamps(dialog);
-    dialog.open = true;
+    syncSideDrawer.call(this);
     void this._refreshHistory();
 }
 
@@ -3161,8 +3172,7 @@ function refreshHistoryOccurrenceDetails() {
       ? (this._history?.events ?? []).reduce((total, entry) => total + Number(entry.id === id), 0) : 0;
     if (dialog.historyOccurrenceCount === count) return;
     dialog.historyOccurrenceCount = count;
-    dialog.innerHTML = this._renderAlertDetails(dialog.alertKind, dialog.alertRow);
-    this._hydrateAlertDetailTimestamps(dialog);
+    this._updateAlertDrawer(dialog, dialog.alertRow);
 }
 
 function openAlertDeepLink() {
@@ -3172,7 +3182,9 @@ function openAlertDeepLink() {
     const dashboard = params.get("dashboard") === "1";
     if ((deviceId || dashboard) && this._handledDashboardDeepLink !== search) {
       this._handledDashboardDeepLink = search;
-      this._overviewTable = true;
+      this._activityLimit = 50;
+      this._selectionMode = false;
+      this._selectedAlertIds?.clear();
       this._resetTableFilters("overview");
       this._tableState.overview.search = "";
       this._tableState.overview.filters.device = deviceId ? [`id:${deviceId}`] : [];
@@ -3230,22 +3242,14 @@ async function handleAlertDetailsSelection(event) {
         };
         if (dialog && this._alertDetailsDialog === dialog) {
           dialog.notice = notice;
-          dialog.alertRow = row ?? null;
           if (!row) dialog.alertKind = "result";
-          dialog.innerHTML = row
-            ? this._renderAlertDetails("overview", row)
-            : renderAlertDetailsNotice(dialog.notice);
-          this._hydrateAlertDetailTimestamps(dialog);
+          this._updateAlertDrawer(dialog, row ?? null);
         }
       } catch (error) {
         const notice = { kind: "error", text: this._errorText(error) };
         if (dialog && this._alertDetailsDialog === dialog) {
           dialog.notice = notice;
-          dialog.alertRow = previousRow ?? null;
-          dialog.innerHTML = previousRow
-            ? this._renderAlertDetails("overview", previousRow)
-            : renderAlertDetailsNotice(dialog.notice);
-          this._hydrateAlertDetailTimestamps(dialog);
+          this._updateAlertDrawer(dialog, previousRow ?? null);
         }
       } finally {
         if (dialog) dialog.reevaluating = false;
@@ -3350,21 +3354,12 @@ function openTimedAcknowledgement(alertId) {
 function closeAlertDetailsDialog(afterClosed) {
     closeTimedAcknowledgement.call(this);
     const dialog = this._alertDetailsDialog;
-    const callback = typeof afterClosed === "function" ? afterClosed : null;
-    if (!dialog) {
-      callback?.();
-      return;
-    }
-    this._alertDetailsDialog = null;
-    let finished = false;
-    const finish = () => {
-      if (finished) return;
-      finished = true;
+    if (dialog) {
+      this._alertDetailsDialog = null;
       dialog.remove?.();
-      callback?.();
-    };
-    dialog.addEventListener?.("closed", finish, { once: true });
-    dialog.open = false;
+      syncSideDrawer.call(this);
+    }
+    if (typeof afterClosed === "function") afterClosed();
 }
 
 function nativeTimelineCell(row) {
@@ -3408,10 +3403,7 @@ function openMoreInfo(entityId) {
 }
 
 function overviewContentScroller() {
-    const tablePage = this.shadowRoot?.querySelector?.(
-      '[data-alert-table-page="overview"]',
-    );
-    const subpage = tablePage?.shadowRoot?.querySelector?.("hass-tabs-subpage");
+    const subpage = this.shadowRoot?.querySelector?.("#panel-shell");
     return subpage?.shadowRoot?.querySelector?.(".content") ?? null;
 }
 
@@ -3458,8 +3450,6 @@ function syncNarrowTableHeaderBackgrounds() {
     if (!globalThis.document?.createElement) return;
     const styleId = "alert-manager-narrow-table-header-style";
     for (const selector of [
-      '[data-alert-table-page="overview"]',
-      '[data-alert-table-page="history"]',
       "[data-rules-table-page]",
       "[data-coherence-table-page]",
     ]) {
@@ -3504,10 +3494,12 @@ async function handleAlertTableAction(action, button, event) {
     this._closeAlertDetailsDialog(() => {
       this._resetTableFilters("history");
       this._tableState.history.filters.alert = [alertId];
-      this._historyTable = true;
+      this._activityArchive = true;
+      this._activityLimit = 50;
       this._tableState.history.search = "";
       this._selectedHistoryIds.clear();
-      this._filterPaneKind = "history";
+      this._historySelectionMode = false;
+      this._filterPaneKind = "";
       this._activeTab = "history";
       this._historyStatisticsOpen = false;
       this._notice = null;
@@ -3913,7 +3905,7 @@ function restoreDrawerFocus(panel, opener) {
   if (!opener || opener.tab !== panel._activeTab) return;
   const { button } = opener;
   if (button.isConnected) {
-    button.focus();
+    button.focus({ preventScroll: true });
     return;
   }
   const replacement = [...panel.shadowRoot.querySelectorAll("[data-action]")].find((candidate) =>
@@ -3926,7 +3918,7 @@ function restoreDrawerFocus(panel, opener) {
     if (!replacement.isConnected || panel._activeTab !== opener.tab
       || panel._drawerFocus || panel._dismissConfirmation
       || panel.shadowRoot.querySelector("ha-card.side-drawer, ha-dialog[open]")) return;
-    replacement.focus();
+    replacement.focus({ preventScroll: true });
   });
 }
 
@@ -3988,6 +3980,7 @@ function renderConfigurationRemove(label, action, attributes = {}) {
 }
 
 const SIDE_DRAWER_OPEN_ACTIONS = new Set([
+  "activity-details",
   "new-rule",
   "open-automatic-configuration",
   "open-deleted-entities",
@@ -4037,7 +4030,7 @@ async function loadNativeBottomSheet(force = false) {
 }
 
 async function updateDrawerLayout(previousNarrow) {
-  const hasDrawer = () => this._editingRule !== null || this._configurationDrawer;
+  const hasDrawer = () => this._alertDetailsDialog || this._editingRule !== null || this._configurationDrawer;
   if (
     Boolean(previousNarrow) === this._narrow
     || !this.isConnected
@@ -4046,6 +4039,12 @@ async function updateDrawerLayout(previousNarrow) {
   if (this._narrow && !this._nativeBottomSheetTag()) {
     await this._loadNativeBottomSheet();
     if (!this._nativeBottomSheetTag() || !this.isConnected || !hasDrawer()) return;
+  }
+  if (this._alertDetailsDialog) {
+    const dialog = this._alertDetailsDialog;
+    this._updateAlertDrawer(dialog, dialog.alertRow, true);
+    syncSideDrawer.call(this);
+    return;
   }
   if (this._editingRule !== null) this._captureRuleDraft();
   if (this._activeTab === "settings" || this._configurationDrawer?.kind === "automatic") this._captureAutomaticConfigurationValues();
@@ -7424,11 +7423,11 @@ function liveSummary({ alerts, status, t, number, monitoring }) {
   const tracked = alerts.startup?.in_progress ? t("overview.summary_tracked_calculating")
     : t("activity.tracked", { count: number(alerts.tracked_count ?? 0) });
   const quiet = !active && monitoring && !alerts.startup?.in_progress;
-  const control = (key) => `role="button" tabindex="0" data-action="activity-status" data-status="${key}" data-summary="${key}" aria-pressed="${key === status}"`;
+  const control = (key) => `role="button" tabindex="0" data-action="filter-summary-status" data-status="${key}" data-summary="${key}" aria-pressed="${key === status}"`;
   return `<ha-card outlined class="am-live ${active ? "" : quiet ? "am-quiet" : "am-idle"}">
     <div class="am-primary" ${control("active")}>
       <span class="am-symbol">${activityIcon(active ? "bell-ring-outline" : quiet ? "bell-check-outline" : "bell-outline")}</span>
-      <span><strong>${esc(primary)}</strong><small title="${esc(t("overview.summary_tracked_help"))}">${esc(tracked)}</small></span>
+      <span><strong>${esc(primary)}</strong><small data-summary="tracked" aria-label="${esc(t("overview.summary_tracked"))}" aria-description="${esc(t("overview.summary_tracked_help"))}" title="${esc(t("overview.summary_tracked_help"))}">${esc(tracked)}</small></span>
     </div>
     ${liveSignature(active)}
     <div class="am-count pending" ${control("pending")}>
@@ -7469,7 +7468,8 @@ function liveCard(row, context) {
   const when = due ? row.due : row.activated || row.detected;
   const time = due ? t("activity.due", { time: stamp(when) })
     : t("activity.since", { time: stamp(when) });
-  const details = `data-action="activity-details" data-id="${esc(row.id)}" data-kind="overview"`;
+  const select = context.selecting && !pending;
+  const details = select ? `${activitySelection(row, context)} data-id="${esc(row.id)}"` : `data-action="activity-details" data-id="${esc(row.id)}" data-kind="overview"`;
   return `<ha-card outlined class="am-card">
     <div role="button" tabindex="0" ${details}>
       <div class="am-row">${activityIdentity(row)}
@@ -7478,7 +7478,8 @@ function liveCard(row, context) {
       ${liveMeasure(row, context)}
     </div>
     <footer><small>${activityIcon("clock-outline")}${esc(time)}</small>
-      ${pending || readOnly
+      ${select ? `<ha-button size="s" appearance="plain" variant="brand" ${details}>${activityIcon(context.selectedIds.has(row.id) ? "checkbox-marked" : "checkbox-blank-outline", "start")}${esc(t("table.selection.select"))}</ha-button>`
+        : pending || readOnly
         ? `<ha-button size="s" appearance="plain" variant="brand" ${details}>${esc(t("activity.details"))}${activityIcon("chevron-right", "end")}</ha-button>`
         : `<ha-button size="s" appearance="plain" variant="brand" data-action="activity-ack" data-service="${service}" data-id="${esc(row.id)}" ${busy ? "disabled" : ""}>${activityIcon(row.acknowledged ? "undo" : "check-all", "start")}${esc(t(`overview.${service}`))}</ha-button>`}
     </footer>
@@ -7493,22 +7494,39 @@ function liveList(context) {
   const { live, status, search, language, limit, t } = context;
   const rows = activityCardRows(live, status, search, language);
   const empty = { active: "overview.empty_active", pending: "overview.empty_upcoming", acknowledged: "overview.empty_acknowledged" };
-  if (!rows.length) return `<div class="am-empty">${esc(t(search ? "activity.no_match" : empty[status] || "activity.quiet"))}</div>`;
+  if (!rows.length) return `<div class="am-empty">${esc(t(search || context.filterCount ? "activity.no_match" : empty[status] || "activity.quiet"))}</div>`;
   return `<div class="am-cards">${rows.slice(0, limit).map((row) => liveCard(row, context)).join("")}</div>${activityMore(rows.length, limit, t)}`;
 }
 
-function liveContent(context) {
-  const { status, search, searchOpen, t } = context;
-  return `<div data-startup-banner></div>${liveSummary(context)}
-    <div class="am-toolbar">
-      <h2>${esc(t(status ? `overview.summary_${status}` : "activity.now"))}</h2>
-      ${status ? activityTool("activity-status", t("activity.now"), "close") : ""}
-      <span class="am-spacer"></span>
-      ${activityTool("activity-search", t("table.search"), "magnify", searchOpen)}
-      ${activityTool("activity-layout", t("activity.table"), "table-large")}
+function activitySelection(row, context) {
+  return `data-action="activity-check" aria-pressed="${context.selectedIds.has(row.id)}"`;
+}
+
+function activityToolbar(context, title) {
+  const { t, search, kind, archive, readOnly, selecting, selectionActions, filters, filterCount, busy, historyCount } = context;
+  const journal = kind === "history" && !archive;
+  return `<div class="am-toolbar am-list-tools">
+    <h2>${esc(title)}</h2>
+    ${kind === "history" ? `<ha-button size="s" variant="brand" appearance="plain" data-action="toggle-history-statistics">${activityIcon("chart-box-outline", "start")}${esc(t("history.statistics.title"))}</ha-button>` : ""}
+    <div class="am-search">
+      <ha-input-search id="activity-search" appearance="outlined" type="search" value="${esc(search)}" placeholder="${esc(t("activity.search"))}" aria-label="${esc(t("table.search"))}"></ha-input-search>
+      ${journal ? "" : activityTool("activity-filters", t("table.filters.title"), "tune", Boolean(filters || filterCount))}
+      ${journal || readOnly ? "" : activityTool("activity-selection", t(selecting ? "table.selection.close" : "table.selection.open"), selecting ? "close" : "checkbox-multiple-marked-outline", selecting)}
+      ${kind === "history" ? activityTool("activity-archive", t(archive ? "tabs.history" : "activity.archive"), archive ? "arrow-left" : "history") : ""}
     </div>
-    ${searchOpen ? `<ha-input id="activity-search" type="search" value="${esc(search)}" placeholder="${esc(t("table.search"))}" aria-label="${esc(t("table.search"))}"></ha-input>` : ""}
-    <div data-live-list>${liveList(context)}</div>`;
+  </div>
+  ${filterCount ? `<ha-button size="s" appearance="plain" data-action="activity-reset">${activityIcon("filter-remove-outline", "start")}${esc(t("table.filters.reset"))} (${filterCount})</ha-button>` : ""}
+  ${filters ? `<ha-card outlined class="am-filters">${filters}</ha-card>` : ""}
+  ${selecting ? `<div class="am-bulk">${selectionActions}
+    ${archive ? `<ha-button appearance="plain" size="s" variant="danger" data-action="clear-history" ${busy || !historyCount ? "disabled" : ""}>${esc(t("settings.history_clear"))}</ha-button>` : ""}
+  </div>` : ""}`;
+}
+
+function liveContent(context) {
+  const { status, t } = context;
+  return `<div data-startup-banner></div>${liveSummary(context)}
+    ${activityToolbar(context, t(status ? `overview.summary_${status}` : "activity.now"))}
+    <div data-activity-list>${liveList(context)}</div>`;
 }
 
 function journalRow(group, context) {
@@ -7519,7 +7537,8 @@ function journalRow(group, context) {
   const open = end === Infinity;
   const multiple = group.length > 1;
   const isExpanded = multiple && expanded.has(row.id);
-  const trigger = multiple
+  const select = context.selecting && !multiple;
+  const trigger = select ? activitySelection(row, context) : multiple
     ? `data-action="activity-group" aria-expanded="${isExpanded}"`
     : `data-action="activity-details" data-kind="${open ? "overview" : "history"}"`;
   const label = multiple ? t("activity.group", { count: group.length, rule: row.rule }) : "";
@@ -7531,39 +7550,74 @@ function journalRow(group, context) {
       ${identity}
       <small class="am-duration">${activityIcon("timer-outline")}${esc(duration(((open ? now : end) - first) / 1000))}</small>
       <span class="am-badge ${open ? "active" : "resolved"}">${activityIcon(open ? "clock-outline" : "check-circle-outline")}${esc(t(open ? "activity.ongoing" : multiple ? "activity.resolved" : "history.resolved"))}</span>
-      ${activityIcon(multiple ? isExpanded ? "chevron-up" : "chevron-down" : "chevron-right")}
+      ${activityIcon(select ? context.selectedIds.has(row.id) ? "checkbox-marked" : "checkbox-blank-outline" : multiple ? isExpanded ? "chevron-up" : "chevron-down" : "chevron-right")}
     </div>
     ${isExpanded ? `<div class="am-children">${group.map((entry) => journalRow([entry], context)).join("")}</div>` : ""}`;
 }
 
 function activityJournal(intervals, context) {
   const { day, t, limit } = context;
-  const groups = activityGroups(intervals);
+  const term = context.search.trim().toLocaleLowerCase(context.language);
+  const matching = term ? intervals.filter(({ row }) => row.search.includes(term)) : intervals;
+  const groups = activityGroups(matching);
   const days = new Map();
   for (const group of groups.slice(0, limit)) {
     const key = day(group[0].start);
     if (!days.has(key)) days.set(key, []);
     days.get(key).push(group);
   }
-  if (!groups.length) return `<div class="am-empty">${esc(t("activity.no_events"))}</div>`;
+  if (!groups.length) return `<div class="am-empty">${esc(t(term || context.filterCount ? "activity.no_match" : context.archive ? "history.empty" : "activity.no_events"))}</div>`;
   return [...days].map(([label, entries]) => `<h2 class="am-date">${esc(label)}</h2>
     <ha-card outlined class="am-journal">${entries.map((group) => journalRow(group, context)).join("")}</ha-card>`).join("") + activityMore(groups.length, limit, t);
 }
 
-function analysisContent(context) {
-  const { now, hours, history, live, filter, stamp, time, t, selected, truncated } = context;
+const ACTIVITY_FILTERS = [
+  { value: "all", icon: "bell-outline" },
+  { value: "open", icon: "clock-outline" },
+  { value: "resolved", icon: "check-circle-outline" },
+];
+
+function activityFilterMenu(filter, t) {
+  const items = ACTIVITY_FILTERS.map(({ value, icon }) => {
+    const selected = value === filter;
+    return `<ha-dropdown-item value="${value}" aria-current="${selected}"${selected ? " selected" : ""}>
+      ${activityIcon(icon, "icon")}${esc(t(`activity.${value}`))}
+      ${selected ? activityIcon("check", "details") : ""}
+    </ha-dropdown-item>`;
+  });
+  return `<ha-dropdown id="activity-filter" placement="bottom-start">
+    <ha-button slot="trigger" type="button" appearance="plain">${esc(t(`activity.${filter}`))}${activityIcon("chevron-down", "end")}</ha-button>
+    ${items.join("")}
+  </ha-dropdown>`;
+}
+
+function journalIntervals({ history, live, hours, now, archive, filter }) {
+  if (archive) return activityIntervals(history, [], -Infinity, now);
   const from = now - hours * 3600000;
-  const intervals = activityIntervals(history, live, from, now, filter);
+  return activityIntervals(history, live, from, now, filter);
+}
+
+function atActivityPoint(intervals, point) {
+  return point == null ? intervals : intervals.filter(({ start, end }) => start <= point && point < end);
+}
+
+function analysisContent(context) {
+  const { now, hours, filter, stamp, time, t, selected: point, truncated } = context;
+  const from = now - hours * 3600000;
+  const intervals = journalIntervals(context);
+  if (context.archive) {
+    return `${activityToolbar(context, t("history.title"))}
+      <div data-activity-list>${activityJournal(intervals, context)}</div>`;
+  }
   const open = intervals.filter((entry) => entry.end === Infinity).length;
   const { bars, peak } = activityWave(intervals, from, now);
-  const point = selected >= from && selected <= now ? selected : null;
-  const visible = point == null ? intervals : intervals.filter(({ start, end }) => start <= point && point < end);
+  const visible = atActivityPoint(intervals, point);
   const sample = (at, count) => t("activity.sample", { time: stamp(at), count });
   const position = point == null ? 100 : (point - from) * 100 / (now - from);
   const marker = point == null ? bars.length - 1 : Math.min(bars.length - 1, Math.floor((point - from + 1) * bars.length / (now - from)));
   const period = t(intervals.length === 1 ? "activity.one_period" : "activity.period", { count: intervals.length });
   return `<div class="am-toolbar am-period">
-      <ha-select id="activity-filter" aria-label="${esc(t("activity.all"))}"></ha-select>
+      ${activityFilterMenu(filter, t)}
       <div class="am-range">${[6, 24, 48].map((h) => `<ha-button size="s" appearance="plain" data-action="activity-period" data-hours="${h}" aria-pressed="${hours === h}">${esc(t("duration.hours", { count: h }))}</ha-button>`).join("")}</div>
     </div>
     <ha-card outlined class="am-analysis">
@@ -7582,27 +7636,37 @@ function analysisContent(context) {
       </div>
       <div class="am-axis"><span>${esc(stamp(from))}</span><span>${esc(stamp((from + now) / 2))}</span><span>${esc(t("activity.present", { time: time(now) }))}</span></div>
     </ha-card>
-    <div class="am-toolbar am-journal-tools">
-      <h2>${esc(t("activity.journal"))}</h2>
-      <span class="am-spacer"></span>
-      <ha-button size="s" variant="brand" appearance="plain" data-action="toggle-history-statistics">${activityIcon("chart-box-outline", "start")}${esc(t("history.statistics.title"))}</ha-button>
-      ${activityTool("activity-layout", t("activity.archive"), "table-large")}
-    </div>
+    ${activityToolbar(context, t("activity.journal"))}
     ${truncated ? `<p class="am-limit">${esc(t("activity.limited"))}</p>` : ""}
     ${point == null ? "" : `<ha-button class="am-point" appearance="outlined" size="s" data-action="activity-point">${esc(sample(point, visible.length))}${activityIcon("close", "end")}</ha-button>`}
-    ${activityJournal(visible, context)}`;
+    <div data-activity-list>${activityJournal(visible, context)}</div>`;
 }
 
-function activityContext(panel, now = Date.now()) {
+function activityContext(panel, now = Date.now(), kind = panel._activeTab) {
   const language = panel._language;
   const format = (options) => new Intl.DateTimeFormat(language, { timeZone: panel._hass?.config?.time_zone, ...options }).format;
   const shortTime = { hour: "2-digit", minute: "2-digit" };
   const full = format({ day: "numeric", month: "short", ...shortTime });
   const hours = panel._activityHours ?? 48;
-  const events = panel._activeTab === "history" ? panel._history?.events ?? [] : [];
+  const archive = kind === "history" && Boolean(panel._activityArchive);
+  const state = panel._tableState?.[kind];
+  const status = kind === "overview" ? state?.filters.status?.[0] : "";
+  const events = kind === "history" ? panel._history?.events ?? [] : [];
   // Avoid formatting metadata for the entire archive on every interaction.
   const from = now - hours * 3600000;
-  const recent = events.filter((event) => Date.parse(event.resolved_at) > from);
+  const recent = archive ? events : events.filter((event) => Date.parse(event.resolved_at) > from);
+  const live = archive ? [] : panel._tableRows("overview");
+  const history = recent.length ? panel._tableRows("history", recent) : [];
+  const source = archive ? history : live;
+  const tools = archive || kind === "overview";
+  const selecting = tools && !panel._readOnly && (archive ? panel._historySelectionMode : panel._selectionMode);
+  const filterCount = tools && state ? panel._filterCount(kind) - (status ? 1 : 0) : 0;
+  const rows = filterCount ? panel._filteredTableRows(kind, source, false) : source;
+  const selectedIds = archive ? panel._selectedHistoryIds : panel._selectedAlertIds;
+  if (selecting && selectedIds.size) {
+    const available = new Set((archive ? rows : activityCardRows(rows, status, state.search, language)).map((row) => row.id));
+    for (const id of selectedIds) if (!available.has(id)) selectedIds.delete(id);
+  }
   return {
     t: (key, values) => panel._t(key, values), language,
     stamp: (value) => Number.isFinite(new Date(value).getTime()) ? full(new Date(value)) : "—",
@@ -7611,20 +7675,23 @@ function activityContext(panel, now = Date.now()) {
     duration: (seconds) => panel._durationText(seconds, 2),
     remaining: (due) => panel._remaining(due),
     monitoring: panel._monitoringEnabled, readOnly: panel._readOnly, busy: panel._busy,
-    alerts: panel._alerts, live: panel._tableRows("overview"),
-    history: recent.length ? panel._tableRows("history", recent) : [],
+    alerts: panel._alerts, live: archive ? [] : rows, history: archive ? rows : history,
+    kind, archive, selecting, filterCount, historyCount: events.length,
+    filters: tools && panel._filterPaneKind === kind ? panel._renderFilterPane(kind, source, false) : "",
+    selectedIds,
+    selectionActions: selecting ? panel._renderSelectionActions(kind, source) : "",
     truncated: events.length >= (panel._historyConfig?.retention_limit ?? 100),
-    search: panel._activitySearch ?? "", searchOpen: Boolean(panel._activitySearchOpen),
-    status: panel._activityStatus, limit: panel._activityLimit ?? 50,
+    search: state?.search ?? "", status, limit: panel._activityLimit ?? 50,
     hours, filter: panel._activityFilter ?? "all",
-    selected: panel._activityPoint, expanded: panel._activityExpanded ?? new Set(), now,
+    selected: !archive && panel._activityPoint >= from && panel._activityPoint <= now ? panel._activityPoint : null,
+    expanded: panel._activityExpanded ?? new Set(), now,
   };
 }
 
-function renderActivityPanel(panel) {
-  const context = activityContext(panel);
-  const content = panel._activeTab === "overview" ? liveContent(context) : analysisContent(context);
-  return `<section class="am-activity" data-activity="${panel._activeTab}">${content}</section>`;
+function renderActivityPanel(panel, kind = panel._activeTab) {
+  const context = activityContext(panel, Date.now(), kind);
+  const content = kind === "overview" ? liveContent(context) : analysisContent(context);
+  return `<section class="am-activity" data-activity="${kind}">${content}</section>`;
 }
 
 function selectActivityPoint(panel, at) {
@@ -7672,21 +7739,51 @@ function hydrateActivity(root, panel) {
   for (const button of page.querySelectorAll("ha-icon-button[aria-label]")) {
     button.label = button.getAttribute("aria-label");
   }
+  const filters = page.querySelector(".am-filters");
+  if (filters) hydrateAlertFilters(panel, filters, panel._activeTab);
   const search = page.querySelector("#activity-search");
-  if (search) search.oninput = () => {
-    panel._activitySearch = search.value;
-    panel._activityLimit = 50;
-    page.querySelector("[data-live-list]").innerHTML = liveList(activityContext(panel));
-    panel._updateCountdowns();
-  };
+  if (search) {
+    const state = panel._tableState[panel._activeTab];
+    search.accessibleLabel = panel._t("table.search");
+    if (search.value !== state.search) search.value = state.search;
+    if (!panel._configuredControls.has(search)) {
+      search.addEventListener("wa-clear", () => {
+        search.value = "";
+        search.oninput();
+      });
+      panel._configuredControls.add(search);
+    }
+    // Index the rows once per refresh, not on every keystroke.
+    let context;
+    let entries;
+    search.oninput = () => {
+      if (state.search === search.value) return;
+      state.search = search.value;
+      const selectedIds = panel._activeTab === "history" ? panel._selectedHistoryIds : panel._selectedAlertIds;
+      if (selectedIds?.size) {
+        selectedIds.clear();
+        // Clear bulk actions when their targets may be hidden by the new search.
+        page.querySelector(".am-selection-actions")?.replaceChildren();
+      }
+      panel._activityLimit = 50;
+      context ??= activityContext(panel, panel._activitySnapshot ?? Date.now());
+      context.search = state.search;
+      context.limit = 50;
+      const list = page.querySelector("[data-activity-list]");
+      if (panel._activeTab === "overview") {
+        list.innerHTML = liveList(context);
+        panel._updateCountdowns();
+      } else {
+        entries ??= atActivityPoint(journalIntervals(context), context.selected);
+        list.innerHTML = activityJournal(entries, context);
+      }
+    };
+  }
   const wave = page.querySelector(".am-wave");
+  panel._activitySnapshot = wave ? Number(wave.dataset.snapshot) : null;
   if (!wave) return;
-  panel._activitySnapshot = Number(wave.dataset.snapshot);
   hydrateActivityWave(wave, panel);
-  panel._configureSelect("activity-filter", ["all", "open", "resolved"].map((value) => ({
-    value, label: panel._t(`activity.${value}`),
-  })), panel._activityFilter ?? "all", (value) => {
-    if (!["all", "open", "resolved"].includes(value) || value === (panel._activityFilter ?? "all")) return;
+  panel._configureSelect("activity-filter", ACTIVITY_FILTERS, panel._activityFilter ?? "all", (value) => {
     panel._activityFilter = value;
     selectActivityPoint(panel, null);
   });
@@ -7703,13 +7800,13 @@ function refreshActivity(panel, advance = false) {
   const root = panel.shadowRoot;
   const page = root?.querySelector?.("[data-activity]");
   if (!page?.dataset?.activity || page.dataset.activity !== panel._activeTab || !usesActivity(panel)) return false;
-  const focus = root.activeElement;
-  const controls = (node) => [...node.querySelectorAll("[tabindex], [data-action], ha-input, ha-select")];
+  const focus = root.activeElement?.closest?.("#activity-filter")?.querySelector('[slot="trigger"]') ?? root.activeElement;
+  const controls = (node) => [...node.querySelectorAll('[tabindex], [data-action], ha-input-search, #activity-filter [slot="trigger"]')];
   const focused = focus && page.contains(focus);
-  const context = activityContext(panel, advance || panel._activeTab !== "history" ? Date.now() : panel._activitySnapshot);
+  const context = activityContext(panel, advance ? Date.now() : panel._activitySnapshot ?? Date.now());
   const search = page.querySelector("#activity-search");
   page.innerHTML = panel._activeTab === "overview" ? liveContent(context) : analysisContent(context);
-  if (search && context.searchOpen) page.querySelector("#activity-search").replaceWith(search);
+  if (search) page.querySelector("#activity-search").replaceWith(search);
   hydrateActivity(root, panel);
   if (focused) controls(page).find((element) => element.className === focus.className
     && element.localName === focus.localName && element.id === focus.id
@@ -7721,13 +7818,39 @@ function refreshActivity(panel, advance = false) {
 
 async function handleActivityAction(action, button) {
   if (!action?.startsWith("activity-")) return false;
-  const { id, kind, status, service, hours, at } = button.dataset;
-  if (action === "activity-layout") {
-    const history = this._activeTab === "history";
-    if (history) this._historyTable = !this._historyTable;
-    else this._overviewTable = !this._overviewTable;
-    this._render();
-    if (history && !this._historyTable && this._activityAlertsStale) void this._refreshAlerts();
+  const { id, kind, service, hours, at } = button.dataset;
+  const tab = this._activeTab;
+  if (action === "activity-archive" && tab === "history") {
+    this._activityArchive = !this._activityArchive;
+    this._historySelectionMode = false;
+    this._selectedHistoryIds.clear();
+    this._resetTableFilters(tab);
+    this._filterPaneKind = "";
+    this._activityPoint = null;
+    this._activityLimit = 50;
+    refreshActivity(this, true);
+    if (!this._activityArchive && this._activityAlertsStale) void this._refreshAlerts();
+    return true;
+  }
+  if (action === "activity-filters" || action === "activity-reset") {
+    if (action === "activity-reset") {
+      this._resetTableFilters(tab);
+      this._activityLimit = 50;
+    }
+    this._filterPaneKind = action === "activity-filters" && this._filterPaneKind !== tab ? tab : "";
+    refreshActivity(this);
+    return true;
+  }
+  if (action === "activity-selection" || action === "activity-check") {
+    if (this._readOnly || this._busy) return true;
+    const history = tab === "history";
+    const ids = history ? this._selectedHistoryIds : this._selectedAlertIds;
+    const mode = history ? "_historySelectionMode" : "_selectionMode";
+    if (action === "activity-selection") {
+      this[mode] = !this[mode];
+      ids.clear();
+    } else if (this[mode] && !ids.delete(id)) ids.add(id);
+    refreshActivity(this);
     return true;
   }
   if (action === "activity-details") {
@@ -7754,15 +7877,9 @@ async function handleActivityAction(action, button) {
     if (action === "activity-period" && [6, 24, 48].includes(Number(hours))) {
       this._activityHours = Number(hours);
       this._activityPoint = null;
-    } else if (action === "activity-status") {
-      this._activityStatus = this._activityStatus === status ? "" : status;
-    } else if (action === "activity-search") {
-      this._activitySearchOpen = !this._activitySearchOpen;
-      this._activitySearch = "";
     } else return false;
   }
   refreshActivity(this);
-  if (action === "activity-search") this.shadowRoot.querySelector("#activity-search")?.focus();
   return true;
 }
 
@@ -7814,71 +7931,14 @@ function refreshOverviewData() {
       if (!updatedRow) {
         this._closeAlertDetailsDialog();
       } else {
-        detailsDialog.alertRow = updatedRow;
-        detailsDialog.headerTitle = updatedRow.entityName || updatedRow.entityId;
-        detailsDialog.heading = updatedRow.entityName || updatedRow.entityId;
-        detailsDialog.innerHTML = this._renderAlertDetails("overview", updatedRow);
-        this._hydrateAlertDetailTimestamps(detailsDialog);
+        this._updateAlertDrawer(detailsDialog, updatedRow);
       }
     }
-    if (refreshActivity(this, true)) return;
-    if (this._activeTab !== "overview") return;
-    const tablePage = this.shadowRoot?.querySelector('[data-alert-table-page="overview"]');
-    if (!tablePage) {
-      this._render();
-      return;
-    }
-    const counts = {
-      active: this._alerts.active_count,
-      pending: this._alerts.pending_count,
-      acknowledged: this._alerts.acknowledge_count ?? this._alerts.acknowledge?.length ?? 0,
-      tracked: this._alerts.startup?.in_progress
-        ? this._t("overview.summary_tracked_calculating")
-        : this._alerts.tracked_count ?? 0,
-    };
-    for (const [key, count] of Object.entries(counts)) {
-      const value = tablePage.querySelector?.(`[data-summary="${key}"] strong`);
-      if (value) {
-        value.textContent = String(count);
-        if (key === "tracked") {
-          value.className = this._alerts.startup?.in_progress ? "summary-calculating" : "";
-          value.title = this._alerts.startup?.in_progress ? String(count) : "";
-        }
-      }
-    }
-    this._refreshAlertTableData("overview", tablePage);
-    this._updateCountdowns();
-}
-
-function renderOverview(context) {
-    const {
-      alerts, selectedStatuses, pageMessages, rows,
-      durationText, renderAlertTable, t,
-    } = context;
-    const selected = (status) => selectedStatuses.length === 1 && selectedStatuses[0] === status;
-    const summary = `<div data-startup-banner>${startupBannerMarkup(
-      alerts.startup, t, durationText,
-    )}</div>${pageMessages}
-      <section class="summary">
-        <ha-card outlined data-summary="active" data-action="filter-summary-status" data-status="active" tabindex="0" role="button" aria-pressed="${selected("active")}"><span>${esc(t("overview.summary_active"))}</span><strong class="danger">${alerts.active_count}</strong></ha-card>
-        <ha-card outlined data-summary="pending" data-action="filter-summary-status" data-status="pending" tabindex="0" role="button" aria-pressed="${selected("pending")}"><span>${esc(t("overview.summary_pending"))}</span><strong class="pending">${alerts.pending_count}</strong></ha-card>
-        <ha-card outlined data-summary="acknowledged" data-action="filter-summary-status" data-status="acknowledged" tabindex="0" role="button" aria-pressed="${selected("acknowledged")}"><span>${esc(t("overview.summary_acknowledged"))}</span><strong class="acknowledged">${alerts.acknowledge_count ?? alerts.acknowledge?.length ?? 0}</strong></ha-card>
-        <ha-card outlined data-summary="tracked" role="group" aria-description="${esc(t("overview.summary_tracked_help"))}" title="${esc(t("overview.summary_tracked_help"))}"><span>${esc(t("overview.summary_tracked"))}</span><strong${alerts.startup?.in_progress ? ` class="summary-calculating" title="${esc(t("overview.summary_tracked_calculating"))}"` : ""}>${esc(alerts.startup?.in_progress ? t("overview.summary_tracked_calculating") : alerts.tracked_count ?? 0)}</strong></ha-card>
-      </section>
-      <ha-button appearance="plain" size="s" data-action="activity-layout"><ha-icon slot="start" icon="mdi:view-grid-outline"></ha-icon>${esc(t("activity.cards"))}</ha-button>`;
-    return renderAlertTable("overview", rows, summary);
+    if (!refreshActivity(this, true) && this._activeTab === "overview") this._render();
 }
 
 function renderOverviewPanel() {
-    return renderOverview({
-      alerts: this._alerts,
-      selectedStatuses: this._filterValues(this._tableState.overview.filters.status),
-      pageMessages: this._renderPageMessages(),
-      durationText: (seconds) => this._durationText(seconds),
-      rows: this._tableRows("overview"),
-      renderAlertTable: (...args) => this._renderAlertTable(...args),
-      t: (key, replacements) => this._t(key, replacements),
-    });
+    return renderActivityPanel(this, "overview");
 }
 
 async function bulkAlertAction(service) {
@@ -7913,7 +7973,6 @@ async function bulkAlertAction(service) {
     } finally {
       this._busy = false;
       this._refreshOverviewData();
-      this._updateSelectionToolbar();
       this._refreshUiState();
     }
 }
@@ -7959,14 +8018,6 @@ async function updateAlertAcknowledgement(service, alertId, duration = null) {
         await this._hass.callService("alert_manager", service, { alert_id: alertId });
         this._applyOptimisticAcknowledgement(alertId, service === "acknowledge");
       }
-      const updatedRow = this._tableRows("overview").find((item) => item.id === alertId);
-      if (this._alertDetailsDialog && updatedRow) {
-        this._alertDetailsDialog.alertRow = updatedRow;
-        this._alertDetailsDialog.headerTitle = updatedRow.entityName || updatedRow.entityId;
-        this._alertDetailsDialog.heading = updatedRow.entityName || updatedRow.entityId;
-        this._alertDetailsDialog.innerHTML = this._renderAlertDetails("overview", updatedRow);
-        this._hydrateAlertDetailTimestamps(this._alertDetailsDialog);
-      }
       this._notice = {
         kind: "success",
         text: this._t(service === "acknowledge"
@@ -7997,7 +8048,9 @@ async function handleOverviewAction(action, button) {
       && selectedStatuses[0] === status
       ? []
       : [status];
-    this._render();
+    this._activityLimit = 50;
+    this._selectedAlertIds.clear();
+    refreshActivity(this);
     return true;
   }
   if (action === "enable-monitoring") {
@@ -8030,22 +8083,11 @@ function refreshHistoryData() {
       this._refreshUiState();
       return;
     }
-    if (refreshActivity(this, true)) return;
-    const tablePage = this.shadowRoot?.querySelector?.('[data-alert-table-page="history"]');
-    const historyEnabled = Number(
-      this._historyConfig?.retention_limit ?? this._history?.retention_limit ?? 100,
-    ) !== 0;
-    if (!tablePage || !historyEnabled) {
-      this._render();
-      return;
-    }
-    this._refreshAlertTableData("history", tablePage);
-    this._updateSelectionToolbar();
-    this._refreshUiState();
+    if (!refreshActivity(this, true)) this._render();
 }
 
 function renderHistory(context) {
-    const { busy, readOnly = false, limit, pageMessages, rows, renderAlertTable, t, statisticsOpen = false, statisticsDays = 7 } = context;
+    const { readOnly = false, limit, t, statisticsOpen = false, statisticsDays = 7 } = context;
     if (limit === 0) {
       return `<ha-card outlined class="history-empty"><div class="empty"><h2>${esc(t("history.disabled_title"))}</h2>${readOnly ? "" : `<p>${esc(t("history.disabled_help"))}</p>`}${readOnly ? "" : `<ha-button appearance="accent" variant="brand" data-action="open-history-settings">${esc(t("history.open_settings"))}</ha-button>`}</div></ha-card>`;
     }
@@ -8066,36 +8108,16 @@ function renderHistory(context) {
         <div class="history-statistics-leaders" data-history-statistics-leaders></div>
       </div>
     </section>`;
-    const header = `${pageMessages}<ha-card outlined class="panel history-panel">
-      <div class="history-header">
-        <div><h2>${esc(t("history.title"))}</h2>
-          <ha-button appearance="plain" size="s" data-action="activity-layout"><ha-icon slot="start" icon="mdi:chart-line"></ha-icon>${esc(t("tabs.history"))}</ha-button></div>
-        <div class="history-page-actions">
-          <ha-button appearance="accent" variant="brand" data-action="toggle-history-statistics"><ha-icon slot="start" icon="mdi:chart-box-outline" aria-hidden="true"></ha-icon>${esc(t("history.statistics.title"))}</ha-button>
-          ${readOnly ? "" : `<ha-button appearance="outlined" variant="danger" data-action="clear-history" ${busy || !rows.length ? "disabled" : ""}>${esc(t("settings.history_clear"))}</ha-button>`}
-        </div>
-      </div>
-    </ha-card>`;
-    return renderAlertTable(
-      "history",
-      rows,
-      header,
-    );
+    return context.renderJournal();
 }
 
 function renderHistoryPanel() {
-    const limit = Number(this._historyConfig?.retention_limit
-      ?? this._history?.retention_limit ?? 100);
-    const events = Array.isArray(this._history?.events) ? this._history.events : [];
     return renderHistory({
-      busy: this._busy,
       readOnly: this._readOnly,
       statisticsOpen: this._historyStatisticsOpen,
       statisticsDays: this._historyStatisticsDays ?? 7,
-      limit,
-      pageMessages: this._renderPageMessages(),
-      rows: this._tableRows("history", events),
-      renderAlertTable: (...args) => this._renderAlertTable(...args),
+      limit: Number(this._historyConfig?.retention_limit ?? this._history?.retention_limit ?? 100),
+      renderJournal: () => renderActivityPanel(this, "history"),
       t: (key, replacements) => this._t(key, replacements),
     });
 }
@@ -8141,7 +8163,7 @@ async function handleHistoryAction(action, button) {
   }
   if (action === "toggle-history-statistics") {
     this._historyStatisticsOpen = !this._historyStatisticsOpen;
-    if (!this._historyStatisticsOpen && !this._historyTable && this._activityAlertsStale) void this._refreshAlerts();
+    if (!this._historyStatisticsOpen && !this._activityArchive && this._activityAlertsStale) void this._refreshAlerts();
     this._render();
     void this._refreshHistory();
     return true;
@@ -8179,8 +8201,6 @@ async function handleHistoryAction(action, button) {
         if (this._alertDetailsDialog === dialog) this._closeAlertDetailsDialog();
         this._pageNotice = { kind: "success", text: this._t("history.deleted") };
       }
-      const tablePage = this.shadowRoot?.querySelector?.('[data-alert-table-page="history"]');
-      tablePage?.shadowRoot?.querySelector?.("ha-data-table")?.select?.([...this._selectedHistoryIds], false);
       this._selectedHistoryIds.clear();
       this._refreshHistoryData();
       if (this._historyRefreshPromise || this._historyStatisticsOpen) await this._refreshHistory();
@@ -8250,8 +8270,11 @@ function openHistoryStatisticsGroup(context, kind, id) {
   state.filters.activeFrom = statistics.from;
   state.filters.activeTo = statistics.to;
   context._selectedHistoryIds.clear();
+  context._historySelectionMode = false;
   context._historyStatisticsOpen = false;
-  context._historyTable = true;
+  context._activityArchive = true;
+  context._activityLimit = 50;
+  context._filterPaneKind = "";
   context._render();
 }
 
@@ -11322,11 +11345,15 @@ const tableStyles = `
     outline: 2px solid var(--primary-color, #03a9f4);
     outline-offset: 2px;
   }
-  ha-adaptive-dialog.alert-details-dialog {
-    --ha-dialog-width-md: 580px;
-    --ha-dialog-max-width: calc(100vw - 24px);
-    --ha-bottom-sheet-height: calc(100dvh - max(var(--safe-area-inset-top), 48px));
-    --ha-bottom-sheet-max-height: var(--ha-bottom-sheet-height);
+  .alert-details-overlay { display: contents; }
+  .alert-details-drawer ha-dialog-header {
+    --ha-dialog-header-white-space: normal;
+    --ha-dialog-header-title-height: auto;
+  }
+  .alert-details-drawer [slot="title"] { overflow-wrap: anywhere; }
+  .alert-details-drawer .alert-details-body {
+    padding: var(--ha-space-4, 16px);
+    background: var(--card-background-color);
   }
   .timed-acknowledgement-dialog {
     --ha-dialog-width-sm: 420px;
@@ -13613,19 +13640,29 @@ const activityStyles = `
   .am-activity h2 { font-size: var(--ha-font-size-l, 16px); font-weight: 600; margin: 0; }
   .am-activity small { display: block; font-size: var(--ha-font-size-s, 13px); color: var(--secondary-text-color); line-height: 1.4; }
   .am-activity [role="button"] { cursor: pointer; border-radius: 12px; }
-  .am-activity :focus-visible { outline: 2px solid var(--primary-color); outline-offset: -2px; }
-  .am-activity [aria-pressed="true"], .am-activity [role="button"]:hover {
+  /* Keep the keyboard ring clear of the meter and wave. HA controls draw their own. */
+  .am-live [role="button"]:focus-visible,
+  .am-entry:focus-visible,
+  .am-card:has(> [role="button"]:focus-visible),
+  .am-analysis:has(> .am-wave:focus-visible) {
+    outline: 2px solid var(--primary-color);
+    outline-offset: -2px;
+  }
+  @supports selector(:has(*)) {
+    .am-card > [role="button"]:focus-visible, .am-wave:focus-visible { outline: none; }
+  }
+  .am-activity [role="button"][aria-pressed="true"], .am-activity [role="button"]:hover {
     background: color-mix(in srgb, var(--primary-color) 9%, transparent);
   }
   .am-activity ha-icon { --mdc-icon-size: 19px; flex: none; }
   .am-activity ha-icon-button { --ha-icon-button-size: 40px; }
-  .am-toolbar, .am-row, .am-primary, .am-count, .am-card footer, .am-value, .am-range, .am-axis {
+  .am-toolbar, .am-row, .am-primary, .am-count, .am-card footer, .am-value, .am-axis {
     display: flex;
     align-items: center;
     gap: 10px;
   }
   .am-toolbar { margin: 16px 0 8px; gap: 4px; }
-  .am-spacer, .am-identity { flex: 1; min-width: 0; }
+  .am-identity { flex: 1; min-width: 0; }
   .am-identity, .am-value { overflow-wrap: anywhere; }
   .am-identity small, .am-primary small { margin-top: 4px; }
   .am-symbol, .am-count ha-icon {
@@ -13666,9 +13703,9 @@ const activityStyles = `
   }
   .am-signature { width: min(85%, 185px); margin-inline: auto; }
   .am-signature i { width: min(4px, 2.4%); }
-  .am-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 370px), 1fr)); gap: 14px; }
+  .am-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
   .am-activity .am-card { display: flex; flex-direction: column; padding-bottom: 8px; }
-  .am-card > [role="button"] { flex: 1; padding-bottom: 14px; }
+  .am-card > [role="button"] { flex: 1; margin: -8px -8px 0; padding: 8px 8px 14px; }
   .am-card strong { font-size: var(--ha-font-size-l, 16px); }
   .am-badge {
     display: inline-flex;
@@ -13698,12 +13735,45 @@ const activityStyles = `
   .am-card footer small, .am-activity .am-duration { display: flex; align-items: center; gap: 5px; }
   .am-card footer ha-button { margin-inline-start: auto; }
   .am-empty { padding-block: 36px; text-align: center; color: var(--secondary-text-color); }
-  #activity-search { display: block; margin-block-end: 12px; }
-  .am-period { margin: 0 0 12px; flex-wrap: wrap; }
-  #activity-filter { min-width: 0; width: 202px; }
-  .am-range { background: var(--secondary-background-color); gap: 2px; padding: 3px; border-radius: 14px; }
-  .am-range ha-button { border-radius: 11px; }
-  .am-range ha-button[aria-pressed="true"] { color: var(--primary-color); }
+  .am-list-tools, .am-search, .am-bulk, .am-selection-actions {
+    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  }
+  .am-list-tools { margin: 16px 0; justify-content: space-between; }
+  .am-search { flex: 1 1 290px; flex-wrap: nowrap; --toolbar-height: 44px; }
+  .am-search ha-input-search {
+    min-width: 0; flex: 1; --ha-input-search-height: var(--toolbar-height); --ha-input-search-border-radius: 12px;
+  }
+  .am-search ha-icon-button {
+    flex: none; --ha-icon-button-size: calc(var(--toolbar-height) - 2px); --ha-icon-button-border-radius: 12px;
+    background: var(--card-background-color); border: 1px solid var(--divider-color);
+  }
+  .am-search ha-icon-button[aria-pressed="true"] { border-color: currentColor; color: var(--primary-color); }
+  .am-bulk, .am-activity .am-filters { margin-bottom: 12px; }
+  .am-activity .am-filters { max-height: 50vh; overflow-y: auto; }
+  .am-bulk { justify-content: space-between; }
+
+  .am-period { margin: 0; padding: 0 2px 9px; }
+  #activity-filter, #activity-filter ha-button { display: block; min-width: 0; max-width: 100%; }
+  #activity-filter ha-button::part(base) {
+    font-size: 20px; font-weight: 600; letter-spacing: -.4px; color: var(--primary-text-color);
+    height: auto; min-height: 44px; padding: 8px 0; gap: 4px;
+  }
+  #activity-filter ha-button::part(label) { min-width: 0; white-space: normal; line-height: 1.3; overflow-wrap: anywhere; }
+  #activity-filter ha-button::part(end) { flex: none; }
+  #activity-filter ha-dropdown-item { padding: 10px 16px; }
+  .am-range {
+    flex: none; display: grid; grid-template-columns: repeat(3, 60px); gap: 2px; padding: 3px; border-radius: 14px;
+    background: color-mix(in srgb, var(--primary-text-color) 9%, var(--card-background-color));
+  }
+  .am-range ha-button { min-width: 0; }
+  .am-range ha-button::part(base) {
+    width: 100%; padding: 6px 3px; min-height: 36px; border-radius: 11px;
+    color: var(--secondary-text-color); font-size: 14px;
+  }
+  .am-range ha-button[aria-pressed="true"]::part(base) {
+    color: var(--primary-color); background: var(--card-background-color);
+    font-weight: 600; box-shadow: 0 1px 5px #0001;
+  }
   .am-activity .am-analysis {
     padding: 18px 22px;
     background-image: radial-gradient(ellipse 70% 150% at 82% 30%, color-mix(in srgb, var(--coral) 10%, transparent), transparent);
@@ -13728,7 +13798,6 @@ const activityStyles = `
   .am-axis { color: var(--secondary-text-color); font-size: var(--ha-font-size-xs, 12px); direction: ltr; }
   .am-activity .am-date { margin: 14px 2px 8px; font-size: var(--ha-font-size-m, 14px); }
   .am-date::first-letter { text-transform: uppercase; }
-  .am-journal-tools { margin-top: 12px; }
   .am-limit { font-size: var(--ha-font-size-s, 13px); margin-bottom: 8px; }
   .am-activity .am-journal { padding-block: 0; }
   .am-entry {
@@ -13737,7 +13806,8 @@ const activityStyles = `
     align-items: center;
     gap: 10px;
     min-height: 68px;
-    padding-block: 10px;
+    margin-inline: -8px;
+    padding: 10px 8px;
   }
   .am-journal .am-entry + .am-entry, .am-children { border-top: 1px solid var(--am-line); border-radius: 0; }
   .am-children { padding-inline-start: var(--am-gap); background: var(--secondary-background-color); }
@@ -14087,6 +14157,7 @@ const responsiveStyles = `
   }
 
   @container (max-width: 720px) {
+    .am-cards { grid-template-columns: minmax(0, 1fr); }
     .am-activity .am-live { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 0; }
     .am-primary { grid-row: 1; grid-column: 1 / -1; padding-inline-end: 30%; }
     .am-signature { grid-row: 1; grid-column: 2; justify-self: end; width: min(53%, 156px); margin-inline-end: 12px; pointer-events: none; }
@@ -14106,6 +14177,14 @@ const responsiveStyles = `
     .am-analysis .am-row { flex-wrap: wrap; }
     .am-analysis .am-identity { min-width: 120px; }
   }
+  @container (max-width: 675px) {
+    .am-period { padding: 0 0 5px; }
+    .am-list-tools { margin: 10px 0; }
+    .am-search { flex-basis: 100%; gap: 5px; --toolbar-height: 42px; }
+    #activity-filter ha-button::part(base) { font-size: 16px; gap: 1px; }
+    .am-range { grid-template-columns: repeat(3, 44px); gap: 0; }
+    .am-range ha-button::part(base) { min-height: 33px; font-size: 12px; }
+  }
   @container (max-width: 445px) {
     .am-activity .am-card, .am-activity .am-journal { padding-inline: 12px; }
     .am-activity .am-card { padding-top: 12px; }
@@ -14117,13 +14196,13 @@ const responsiveStyles = `
     .am-card .am-badge { padding: 4px 6px; }
     .am-value strong { font-size: var(--ha-font-size-xl, 20px); }
     .am-activity .am-cards { gap: 10px; }
-    .am-activity .am-range ha-button::part(base) { padding-inline: 6px; }
-    .am-activity #activity-filter { flex: 1 1 130px; }
     .am-activity .am-wave { height: 104px; }
     .am-activity .am-axis span:nth-child(2) { display: none; }
     .am-activity .am-peak { margin-inline-start: auto; }
     .am-activity .am-peak::part(base) { min-height: 36px; }
-    .am-activity .am-period { gap: 8px; }
+  }
+  @container (max-width: 350px) {
+    #activity-filter ha-button::part(base) { font-size: 14px; }
   }
   /* Small screens */
   @media (max-width: 700px) {
@@ -14514,7 +14593,7 @@ class AlertManagerPanel extends HTMLElement {
   _filteredTableRows = filteredTableRows;
   _dateMatches = dateMatches;
   _compareTableRows = compareTableRows;
-  _renderAlertTable = renderAlertTable;
+  _renderSelectionActions = renderSelectionActions;
   _facetOptions = facetOptions;
   _renderFacetFilter = renderFacetFilter;
   _dateRangeDefaults = dateRangeDefaults;
@@ -14538,6 +14617,7 @@ class AlertManagerPanel extends HTMLElement {
   _openAlertDetails = openAlertDetails;
   _openAlertDeepLink = openAlertDeepLink;
   _closeAlertDetailsDialog = closeAlertDetailsDialog;
+  _updateAlertDrawer = updateAlertDrawer;
   _openMoreInfo = openMoreInfo;
   _overviewContentScroller = overviewContentScroller;
   _dialogEventTarget = dialogEventTarget;
@@ -14704,7 +14784,6 @@ class AlertManagerPanel extends HTMLElement {
     this._narrow = Boolean(value);
     this.toggleAttribute?.("narrow", this._narrow);
     for (const selector of [
-      "[data-alert-table-page]",
       "[data-coherence-table-page]",
       "[data-rules-table-page]",
     ]) {
@@ -14761,21 +14840,11 @@ class AlertManagerPanel extends HTMLElement {
     disconnectMobileTableLayout.call(this);
     this._closeAlertDetailsDialog(); this._dismissConfirmation?.();
     if (showTranslationBootstrap.call(this)) return;
-    const currentTablePage = this.shadowRoot.querySelector?.("[data-alert-table-page]");
-    if (currentTablePage) {
-      const kind = currentTablePage.dataset.alertTablePage;
-      this._filterPaneKind = currentTablePage.showFilters ? kind : "";
-      if (kind === "overview") this._selectionMode = Boolean(currentTablePage._selectMode);
-      if (kind === "history") this._historySelectionMode = Boolean(currentTablePage._selectMode);
-    }
     const content = this._loading
       ? `<div class="loading">${esc(this._t("loading"))}</div>`
       : this._renderTab();
-    const nativeTablePage = !this._loading && this._config && !usesActivity(this)
-      && (this._activeTab === "overview"
-        || this._activeTab === "rules"
-        || (this._activeTab === "coherence" && this._coherence)
-        || (this._activeTab === "history" && !this._historyStatisticsOpen && Number(this._historyConfig?.retention_limit ?? 100) !== 0));
+    const nativeTablePage = !this._loading && this._config
+      && (this._activeTab === "rules" || (this._activeTab === "coherence" && this._coherence));
     const page = nativeTablePage ? content : `<main>${this._renderPageMessages()}${content}</main>`;
     this.shadowRoot.innerHTML = `
       <style>${this._styles()}</style>
@@ -14784,7 +14853,6 @@ class AlertManagerPanel extends HTMLElement {
     mountConfigurationDrawer(this.shadowRoot);
     this._refreshActiveNotice();
     this._hydrateSelectors();
-    this._hydrateDataTables();
     this._hydrateRuleTable();
     this._hydrateCoherenceTable(); hydrateEntityReplacement(this.shadowRoot, this);
     hydrateHistoryStatistics(this.shadowRoot, this);
@@ -14921,7 +14989,7 @@ class AlertManagerPanel extends HTMLElement {
   }
 
   _updateHassReferences() {
-    this.shadowRoot?.querySelectorAll("ha-selector, #panel-shell, [data-alert-table-page], [data-rules-table-page], [data-coherence-table-page], [data-history-statistics-page], ha-code-editor").forEach((element) => {
+    this.shadowRoot?.querySelectorAll("ha-selector, #panel-shell, [data-rules-table-page], [data-coherence-table-page], [data-history-statistics-page], ha-code-editor").forEach((element) => {
       element.hass = this._hass;
     });
   }
@@ -14978,7 +15046,6 @@ class AlertManagerPanel extends HTMLElement {
       return `<div class="loading">${esc(this._t("loading"))}</div>`;
     }
     if (this._activeTab === "coherence") return this._renderCoherence();
-    if (usesActivity(this)) return renderActivityPanel(this);
     if (this._activeTab === "history") return this._renderHistory();
     if (this._activeTab === "rules") return this._renderRules();
     if (this._activeTab === "settings") return this._renderSettings();

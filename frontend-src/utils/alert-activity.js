@@ -1,7 +1,11 @@
 export function usesActivity(panel) {
-  if (panel._activeTab === "overview") return !panel._overviewTable;
-  return panel._activeTab === "history" && !panel._historyTable && !panel._historyStatisticsOpen
+  if (panel._activeTab === "overview") return true;
+  return panel._activeTab === "history" && !panel._historyStatisticsOpen
     && Number(panel._historyConfig?.retention_limit ?? panel._history?.retention_limit ?? 100) !== 0;
+}
+
+export function usesLiveAlerts(panel) {
+  return panel._activeTab === "overview" || (usesActivity(panel) && !panel._activityArchive);
 }
 
 // A revision can reach the history and live lists in either order. Prefer the

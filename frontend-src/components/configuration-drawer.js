@@ -50,7 +50,7 @@ function restoreDrawerFocus(panel, opener) {
   if (!opener || opener.tab !== panel._activeTab) return;
   const { button } = opener;
   if (button.isConnected) {
-    button.focus();
+    button.focus({ preventScroll: true });
     return;
   }
   const replacement = [...panel.shadowRoot.querySelectorAll("[data-action]")].find((candidate) =>
@@ -63,7 +63,7 @@ function restoreDrawerFocus(panel, opener) {
     if (!replacement.isConnected || panel._activeTab !== opener.tab
       || panel._drawerFocus || panel._dismissConfirmation
       || panel.shadowRoot.querySelector("ha-card.side-drawer, ha-dialog[open]")) return;
-    replacement.focus();
+    replacement.focus({ preventScroll: true });
   });
 }
 
@@ -125,6 +125,7 @@ export function renderConfigurationRemove(label, action, attributes = {}) {
 }
 
 export const SIDE_DRAWER_OPEN_ACTIONS = new Set([
+  "activity-details",
   "new-rule",
   "open-automatic-configuration",
   "open-deleted-entities",
@@ -174,7 +175,7 @@ export async function loadNativeBottomSheet(force = false) {
 }
 
 export async function updateDrawerLayout(previousNarrow) {
-  const hasDrawer = () => this._editingRule !== null || this._configurationDrawer;
+  const hasDrawer = () => this._alertDetailsDialog || this._editingRule !== null || this._configurationDrawer;
   if (
     Boolean(previousNarrow) === this._narrow
     || !this.isConnected
@@ -183,6 +184,12 @@ export async function updateDrawerLayout(previousNarrow) {
   if (this._narrow && !this._nativeBottomSheetTag()) {
     await this._loadNativeBottomSheet();
     if (!this._nativeBottomSheetTag() || !this.isConnected || !hasDrawer()) return;
+  }
+  if (this._alertDetailsDialog) {
+    const dialog = this._alertDetailsDialog;
+    this._updateAlertDrawer(dialog, dialog.alertRow, true);
+    syncSideDrawer.call(this);
+    return;
   }
   if (this._editingRule !== null) this._captureRuleDraft();
   if (this._activeTab === "settings" || this._configurationDrawer?.kind === "automatic") this._captureAutomaticConfigurationValues();

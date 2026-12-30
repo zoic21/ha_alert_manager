@@ -108,11 +108,15 @@ export const tableStyles = `
     outline: 2px solid var(--primary-color, #03a9f4);
     outline-offset: 2px;
   }
-  ha-adaptive-dialog.alert-details-dialog {
-    --ha-dialog-width-md: 580px;
-    --ha-dialog-max-width: calc(100vw - 24px);
-    --ha-bottom-sheet-height: calc(100dvh - max(var(--safe-area-inset-top), 48px));
-    --ha-bottom-sheet-max-height: var(--ha-bottom-sheet-height);
+  .alert-details-overlay { display: contents; }
+  .alert-details-drawer ha-dialog-header {
+    --ha-dialog-header-white-space: normal;
+    --ha-dialog-header-title-height: auto;
+  }
+  .alert-details-drawer [slot="title"] { overflow-wrap: anywhere; }
+  .alert-details-drawer .alert-details-body {
+    padding: var(--ha-space-4, 16px);
+    background: var(--card-background-color);
   }
   .timed-acknowledgement-dialog {
     --ha-dialog-width-sm: 420px;

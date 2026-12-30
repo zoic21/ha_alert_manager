@@ -1,4 +1,4 @@
-import { refreshActivity } from "./alert-activity.js";
+import { refreshActivity, renderActivityPanel } from "./alert-activity.js";
 import { compactDurationText } from "../utils/formatting.js";
 import { esc } from "../utils/escaping.js";
 
@@ -10,22 +10,11 @@ export function refreshHistoryData() {
       this._refreshUiState();
       return;
     }
-    if (refreshActivity(this, true)) return;
-    const tablePage = this.shadowRoot?.querySelector?.('[data-alert-table-page="history"]');
-    const historyEnabled = Number(
-      this._historyConfig?.retention_limit ?? this._history?.retention_limit ?? 100,
-    ) !== 0;
-    if (!tablePage || !historyEnabled) {
-      this._render();
-      return;
-    }
-    this._refreshAlertTableData("history", tablePage);
-    this._updateSelectionToolbar();
-    this._refreshUiState();
+    if (!refreshActivity(this, true)) this._render();
 }
 
 export function renderHistory(context) {
-    const { busy, readOnly = false, limit, pageMessages, rows, renderAlertTable, t, statisticsOpen = false, statisticsDays = 7 } = context;
+    const { readOnly = false, limit, t, statisticsOpen = false, statisticsDays = 7 } = context;
     if (limit === 0) {
       return `<ha-card outlined class="history-empty"><div class="empty"><h2>${esc(t("history.disabled_title"))}</h2>${readOnly ? "" : `<p>${esc(t("history.disabled_help"))}</p>`}${readOnly ? "" : `<ha-button appearance="accent" variant="brand" data-action="open-history-settings">${esc(t("history.open_settings"))}</ha-button>`}</div></ha-card>`;
     }
@@ -46,36 +35,16 @@ export function renderHistory(context) {
         <div class="history-statistics-leaders" data-history-statistics-leaders></div>
       </div>
     </section>`;
-    const header = `${pageMessages}<ha-card outlined class="panel history-panel">
-      <div class="history-header">
-        <div><h2>${esc(t("history.title"))}</h2>
-          <ha-button appearance="plain" size="s" data-action="activity-layout"><ha-icon slot="start" icon="mdi:chart-line"></ha-icon>${esc(t("tabs.history"))}</ha-button></div>
-        <div class="history-page-actions">
-          <ha-button appearance="accent" variant="brand" data-action="toggle-history-statistics"><ha-icon slot="start" icon="mdi:chart-box-outline" aria-hidden="true"></ha-icon>${esc(t("history.statistics.title"))}</ha-button>
-          ${readOnly ? "" : `<ha-button appearance="outlined" variant="danger" data-action="clear-history" ${busy || !rows.length ? "disabled" : ""}>${esc(t("settings.history_clear"))}</ha-button>`}
-        </div>
-      </div>
-    </ha-card>`;
-    return renderAlertTable(
-      "history",
-      rows,
-      header,
-    );
+    return context.renderJournal();
 }
 
 export function renderHistoryPanel() {
-    const limit = Number(this._historyConfig?.retention_limit
-      ?? this._history?.retention_limit ?? 100);
-    const events = Array.isArray(this._history?.events) ? this._history.events : [];
     return renderHistory({
-      busy: this._busy,
       readOnly: this._readOnly,
       statisticsOpen: this._historyStatisticsOpen,
       statisticsDays: this._historyStatisticsDays ?? 7,
-      limit,
-      pageMessages: this._renderPageMessages(),
-      rows: this._tableRows("history", events),
-      renderAlertTable: (...args) => this._renderAlertTable(...args),
+      limit: Number(this._historyConfig?.retention_limit ?? this._history?.retention_limit ?? 100),
+      renderJournal: () => renderActivityPanel(this, "history"),
       t: (key, replacements) => this._t(key, replacements),
     });
 }
@@ -121,7 +90,7 @@ export async function handleHistoryAction(action, button) {
   }
   if (action === "toggle-history-statistics") {
     this._historyStatisticsOpen = !this._historyStatisticsOpen;
-    if (!this._historyStatisticsOpen && !this._historyTable && this._activityAlertsStale) void this._refreshAlerts();
+    if (!this._historyStatisticsOpen && !this._activityArchive && this._activityAlertsStale) void this._refreshAlerts();
     this._render();
     void this._refreshHistory();
     return true;
@@ -159,8 +128,6 @@ export async function handleHistoryAction(action, button) {
         if (this._alertDetailsDialog === dialog) this._closeAlertDetailsDialog();
         this._pageNotice = { kind: "success", text: this._t("history.deleted") };
       }
-      const tablePage = this.shadowRoot?.querySelector?.('[data-alert-table-page="history"]');
-      tablePage?.shadowRoot?.querySelector?.("ha-data-table")?.select?.([...this._selectedHistoryIds], false);
       this._selectedHistoryIds.clear();
       this._refreshHistoryData();
       if (this._historyRefreshPromise || this._historyStatisticsOpen) await this._refreshHistory();
@@ -230,8 +197,11 @@ export function openHistoryStatisticsGroup(context, kind, id) {
   state.filters.activeFrom = statistics.from;
   state.filters.activeTo = statistics.to;
   context._selectedHistoryIds.clear();
+  context._historySelectionMode = false;
   context._historyStatisticsOpen = false;
-  context._historyTable = true;
+  context._activityArchive = true;
+  context._activityLimit = 50;
+  context._filterPaneKind = "";
   context._render();
 }
 

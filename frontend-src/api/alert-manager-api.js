@@ -1,5 +1,5 @@
 import { refreshHistoryOccurrenceDetails } from "../components/alert-table.js";
-import { usesActivity } from "../utils/alert-activity.js";
+import { usesActivity, usesLiveAlerts } from "../utils/alert-activity.js";
 import { syncRuntimeMetadata } from "../utils/formatting.js";
 import { integrationEntityId, integrationStates } from "../utils/integration-entities.js";
 
@@ -86,7 +86,7 @@ export function setHass(value) {
     this._language = language;
     if (!this._config) this._restorePanelState();
     const alertsChanged = this._syncSensor();
-    const refreshAlerts = identitiesChanged || ((this._activeTab === "overview" || usesActivity(this)) && alertsChanged);
+    const refreshAlerts = identitiesChanged || (usesLiveAlerts(this) && alertsChanged);
     // The journal needs current incidents, while the archive and rankings only
     // need history. Catch up once when returning from a non-live view.
     if (alertsChanged && !refreshAlerts) this._activityAlertsStale = true;
@@ -123,7 +123,7 @@ export function setHass(value) {
 export function refreshTabData(tab) {
     if (!this._hass || !this._config || (this._readOnly && !["overview", "history"].includes(tab))) return;
     if (tab === "history") {
-      if (!this._loadPromise && usesActivity(this) && this._activityAlertsStale) void this._refreshAlerts();
+      if (!this._loadPromise && usesLiveAlerts(this) && this._activityAlertsStale) void this._refreshAlerts();
       void this._refreshHistory();
     } else if (tab === "coherence") {
       void this._refreshCoherence();
@@ -253,7 +253,7 @@ async function refreshPanelData(panel, kind) {
             panel._syncSensor?.();
             panel._rememberPanelState();
             panel._openAlertDeepLink();
-            if (panel.isConnected && (panel._activeTab === "overview" || (usesActivity(panel) && panel._historyLoaded))) {
+            if (panel.isConnected && (panel._activeTab === "overview" || (usesLiveAlerts(panel) && panel._historyLoaded))) {
               panel._refreshOverviewData();
             }
           }

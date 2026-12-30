@@ -1,8 +1,40 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { activityCardRows, activityGroups, activityIntervals, activityWave, usesActivity } from "../frontend-src/utils/alert-activity.js";
-import { handleActivityAction, renderActivityPanel } from "../frontend-src/views/alert-activity.js";
+import { handleActivityAction, hydrateActivity, renderActivityPanel } from "../frontend-src/views/alert-activity.js";
 import { canUsePanelAction } from "../frontend-src/utils/permissions.js";
+import { activityStyles } from "../frontend-src/styles/activity-styles.js";
+import { responsiveStyles } from "../frontend-src/styles/responsive-styles.js";
+
+test("live alerts reserve both desktop columns even when a filter leaves a single card", () => {
+  assert.match(activityStyles, /\.am-cards\s*\{[^}]*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/);
+  assert.match(responsiveStyles, /@container \(max-width: 720px\)\s*\{\s*\.am-cards\s*\{[^}]*grid-template-columns: minmax\(0, 1fr\)/);
+});
+
+test("keyboard focus frames the card or wave and leaves space around journal content", () => {
+  assert.doesNotMatch(activityStyles, /\.am-activity\s+:focus-visible/);
+  for (const selector of [
+    '.am-card:has(> [role="button"]:focus-visible)', ".am-analysis:has(> .am-wave:focus-visible)", ".am-entry:focus-visible",
+  ]) {
+    const rule = activityStyles.split("}").find((block) => block.includes(selector));
+    assert.match(rule, /outline: 2px solid var\(--primary-color\)/, selector);
+  }
+  assert.match(activityStyles, /\.am-entry\s*\{[^}]*padding: 10px 8px/);
+});
+
+test("analysis uses a plain dropdown trigger with the selected scope and retains all three choices", () => {
+  for (const filter of ["all", "open", "resolved"]) {
+    const markup = renderActivityPanel({
+      _activeTab: "history", _activityFilter: filter, _tableRows: () => [], _t: (key) => key,
+    });
+    assert.doesNotMatch(markup, /<ha-select/);
+    assert.match(markup, /<ha-dropdown id="activity-filter" placement="bottom-start">/);
+    assert.ok(markup.includes(`slot="trigger" type="button" appearance="plain">activity.${filter}<ha-icon icon="mdi:chevron-down"`));
+    assert.deepEqual([...markup.matchAll(/<ha-dropdown-item value="([^"]+)"/g)].map((item) => item[1]), ["all", "open", "resolved"]);
+    assert.ok(markup.includes(`value="${filter}" aria-current="true" selected`));
+    assert.equal(markup.match(/aria-current="true"/g).length, 1);
+  }
+});
 
 const instant = (ms) => new Date(ms).toISOString();
 const occurrence = (id, start, end, extra = {}) => ({
@@ -70,18 +102,70 @@ test("cards escape metadata, show the measured battery threshold and pause pendi
   assert.match(renderActivityPanel({ ...panel, _readOnly: false }), /data-action="activity-ack"/);
 });
 
-test("read-only users can explore the journal and tables but cannot acknowledge from a card", async () => {
-  for (const action of ["activity-layout", "activity-status", "activity-details", "activity-search",
+test("read-only users can explore both journals but cannot select or acknowledge", async () => {
+  for (const action of ["activity-archive", "activity-filters", "activity-details", "activity-reset",
     "activity-period", "activity-group", "activity-point", "activity-more"]) {
-    assert.equal(canUsePanelAction(true, action), true);
+    assert.equal(canUsePanelAction(true, action), true, action);
   }
-  assert.equal(canUsePanelAction(true, "activity-ack"), false);
-  const panel = { _activeTab: "history", _readOnly: true, _render() {} };
+  for (const action of ["activity-selection", "activity-check", "activity-ack"]) {
+    assert.equal(canUsePanelAction(true, action), false, action);
+  }
+  const panel = { _activeTab: "history", _readOnly: true, _selectedHistoryIds: new Set(), _resetTableFilters() {} };
   await handleActivityAction.call(panel, "activity-ack", { dataset: { service: "acknowledge", id: "a" } });
   assert.equal(usesActivity(panel), true);
-  await handleActivityAction.call(panel, "activity-layout", { dataset: {} });
-  assert.equal(usesActivity(panel), false);
+  await handleActivityAction.call(panel, "activity-archive", { dataset: {} });
+  assert.equal(panel._activityArchive, true);
+  assert.equal(usesActivity(panel), true);
   assert.equal(usesActivity({ ...panel, _activeTab: "overview" }), true);
-  assert.equal(usesActivity({ ...panel, _historyTable: false, _historyConfig: { retention_limit: 0 } }), false);
-  assert.equal(usesActivity({ ...panel, _historyTable: false, _historyStatisticsOpen: true }), false);
+  assert.equal(usesActivity({ ...panel, _historyConfig: { retention_limit: 0 } }), false);
+  assert.equal(usesActivity({ ...panel, _historyStatisticsOpen: true }), false);
+});
+
+for (const kind of ["overview", "history"]) {
+  test(`${kind} keeps native search visible and clears without rebuilding the panel`, () => {
+    const now = Date.now();
+    const rows = [occurrence("valve", now - 9000, now - 8000),
+      occurrence("other", now - 5000, now - 3000, { search: "hue", entityName: "Hue" })];
+    const state = { search: "hue", filters: {} };
+    const panel = {
+      _activeTab: kind, _history: { events: rows }, _activityArchive: kind === "history",
+      _tableState: { [kind]: state }, _configuredControls: new WeakSet(),
+      _alerts: {}, _durationText: String, _filterCount: () => 0, _t: (key) => key,
+      _tableRows: () => rows, _updateCountdowns() {}, _readOnly: true,
+    };
+    const markup = renderActivityPanel(panel);
+    assert.match(markup, /<ha-input-search[^>]+appearance="outlined"[^>]+value="hue"/);
+    assert.doesNotMatch(markup, /activity-layout|data-action="activity-search"|hass-tabs-subpage-data-table/);
+    const search = new EventTarget();
+    const list = {};
+    const page = {
+      dataset: { activity: kind }, querySelectorAll: () => [],
+      querySelector: (key) => ({ "#activity-search": search, "[data-activity-list]": list })[key],
+    };
+    hydrateActivity({ querySelector: () => page }, panel);
+    assert.equal(search.value, "hue");
+    assert.equal(search.accessibleLabel, "table.search");
+    search.value = " VALVE ";
+    search.oninput();
+    assert.match(list.innerHTML, /data-id="valve"/);
+    assert.doesNotMatch(list.innerHTML, /data-id="other"/);
+    assert.equal(state.search, " VALVE ");
+    search.dispatchEvent(new Event("wa-clear"));
+    assert.equal(state.search, "");
+    assert.match(list.innerHTML, /data-id="valve"/);
+    assert.match(list.innerHTML, /data-id="other"/);
+  });
+}
+
+test("old occurrences stay searchable when switching from the wave to full history", () => {
+  const events = [occurrence("old", 100, 500)];
+  const panel = {
+    _activeTab: "history", _history: { events }, _tableRows: (kind, rows) => rows ?? [],
+    _durationText: String, _t: (key) => key,
+  };
+  assert.doesNotMatch(renderActivityPanel(panel), /data-id="old"/);
+  panel._activityArchive = true;
+  const archive = renderActivityPanel(panel);
+  assert.match(archive, /data-id="old"/);
+  assert.doesNotMatch(archive, /am-wave|hass-tabs-subpage-data-table/);
 });

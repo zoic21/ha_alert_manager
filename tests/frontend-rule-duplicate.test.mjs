@@ -141,11 +141,9 @@ test("the native bottom sheet never keeps the desktop drawer nested inside", () 
   assert.match(styles, /:host\(\[narrow\]\) \.side-drawer-backdrop \+ ha-card\.side-drawer\{inset:auto 0 0;width:100%;max-width:none/);
 });
 
-test("narrow native table action rows stay gray on every table page", () => {
+test("narrow native table action rows stay gray on rules and coherence", () => {
   const panel = new AlertManagerPanel();
   const selectors = [
-    '[data-alert-table-page="overview"]',
-    '[data-alert-table-page="history"]',
     "[data-rules-table-page]",
     "[data-coherence-table-page]",
   ];

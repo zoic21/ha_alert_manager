@@ -1,3 +1,4 @@
+import { hydrateAlertFilters } from "../components/alert-table.js";
 import { esc } from "../utils/escaping.js";
 import { alertAppearance, alertThemeColor } from "../utils/constants.js";
 import { activityCardRows, activityGroups, activityIntervals, activityWave, usesActivity } from "../utils/alert-activity.js";
@@ -35,11 +36,11 @@ function liveSummary({ alerts, status, t, number, monitoring }) {
   const tracked = alerts.startup?.in_progress ? t("overview.summary_tracked_calculating")
     : t("activity.tracked", { count: number(alerts.tracked_count ?? 0) });
   const quiet = !active && monitoring && !alerts.startup?.in_progress;
-  const control = (key) => `role="button" tabindex="0" data-action="activity-status" data-status="${key}" data-summary="${key}" aria-pressed="${key === status}"`;
+  const control = (key) => `role="button" tabindex="0" data-action="filter-summary-status" data-status="${key}" data-summary="${key}" aria-pressed="${key === status}"`;
   return `<ha-card outlined class="am-live ${active ? "" : quiet ? "am-quiet" : "am-idle"}">
     <div class="am-primary" ${control("active")}>
       <span class="am-symbol">${activityIcon(active ? "bell-ring-outline" : quiet ? "bell-check-outline" : "bell-outline")}</span>
-      <span><strong>${esc(primary)}</strong><small title="${esc(t("overview.summary_tracked_help"))}">${esc(tracked)}</small></span>
+      <span><strong>${esc(primary)}</strong><small data-summary="tracked" aria-label="${esc(t("overview.summary_tracked"))}" aria-description="${esc(t("overview.summary_tracked_help"))}" title="${esc(t("overview.summary_tracked_help"))}">${esc(tracked)}</small></span>
     </div>
     ${liveSignature(active)}
     <div class="am-count pending" ${control("pending")}>
@@ -80,7 +81,8 @@ function liveCard(row, context) {
   const when = due ? row.due : row.activated || row.detected;
   const time = due ? t("activity.due", { time: stamp(when) })
     : t("activity.since", { time: stamp(when) });
-  const details = `data-action="activity-details" data-id="${esc(row.id)}" data-kind="overview"`;
+  const select = context.selecting && !pending;
+  const details = select ? `${activitySelection(row, context)} data-id="${esc(row.id)}"` : `data-action="activity-details" data-id="${esc(row.id)}" data-kind="overview"`;
   return `<ha-card outlined class="am-card">
     <div role="button" tabindex="0" ${details}>
       <div class="am-row">${activityIdentity(row)}
@@ -89,7 +91,8 @@ function liveCard(row, context) {
       ${liveMeasure(row, context)}
     </div>
     <footer><small>${activityIcon("clock-outline")}${esc(time)}</small>
-      ${pending || readOnly
+      ${select ? `<ha-button size="s" appearance="plain" variant="brand" ${details}>${activityIcon(context.selectedIds.has(row.id) ? "checkbox-marked" : "checkbox-blank-outline", "start")}${esc(t("table.selection.select"))}</ha-button>`
+        : pending || readOnly
         ? `<ha-button size="s" appearance="plain" variant="brand" ${details}>${esc(t("activity.details"))}${activityIcon("chevron-right", "end")}</ha-button>`
         : `<ha-button size="s" appearance="plain" variant="brand" data-action="activity-ack" data-service="${service}" data-id="${esc(row.id)}" ${busy ? "disabled" : ""}>${activityIcon(row.acknowledged ? "undo" : "check-all", "start")}${esc(t(`overview.${service}`))}</ha-button>`}
     </footer>
@@ -104,22 +107,39 @@ function liveList(context) {
   const { live, status, search, language, limit, t } = context;
   const rows = activityCardRows(live, status, search, language);
   const empty = { active: "overview.empty_active", pending: "overview.empty_upcoming", acknowledged: "overview.empty_acknowledged" };
-  if (!rows.length) return `<div class="am-empty">${esc(t(search ? "activity.no_match" : empty[status] || "activity.quiet"))}</div>`;
+  if (!rows.length) return `<div class="am-empty">${esc(t(search || context.filterCount ? "activity.no_match" : empty[status] || "activity.quiet"))}</div>`;
   return `<div class="am-cards">${rows.slice(0, limit).map((row) => liveCard(row, context)).join("")}</div>${activityMore(rows.length, limit, t)}`;
 }
 
-function liveContent(context) {
-  const { status, search, searchOpen, t } = context;
-  return `<div data-startup-banner></div>${liveSummary(context)}
-    <div class="am-toolbar">
-      <h2>${esc(t(status ? `overview.summary_${status}` : "activity.now"))}</h2>
-      ${status ? activityTool("activity-status", t("activity.now"), "close") : ""}
-      <span class="am-spacer"></span>
-      ${activityTool("activity-search", t("table.search"), "magnify", searchOpen)}
-      ${activityTool("activity-layout", t("activity.table"), "table-large")}
+function activitySelection(row, context) {
+  return `data-action="activity-check" aria-pressed="${context.selectedIds.has(row.id)}"`;
+}
+
+function activityToolbar(context, title) {
+  const { t, search, kind, archive, readOnly, selecting, selectionActions, filters, filterCount, busy, historyCount } = context;
+  const journal = kind === "history" && !archive;
+  return `<div class="am-toolbar am-list-tools">
+    <h2>${esc(title)}</h2>
+    ${kind === "history" ? `<ha-button size="s" variant="brand" appearance="plain" data-action="toggle-history-statistics">${activityIcon("chart-box-outline", "start")}${esc(t("history.statistics.title"))}</ha-button>` : ""}
+    <div class="am-search">
+      <ha-input-search id="activity-search" appearance="outlined" type="search" value="${esc(search)}" placeholder="${esc(t("activity.search"))}" aria-label="${esc(t("table.search"))}"></ha-input-search>
+      ${journal ? "" : activityTool("activity-filters", t("table.filters.title"), "tune", Boolean(filters || filterCount))}
+      ${journal || readOnly ? "" : activityTool("activity-selection", t(selecting ? "table.selection.close" : "table.selection.open"), selecting ? "close" : "checkbox-multiple-marked-outline", selecting)}
+      ${kind === "history" ? activityTool("activity-archive", t(archive ? "tabs.history" : "activity.archive"), archive ? "arrow-left" : "history") : ""}
     </div>
-    ${searchOpen ? `<ha-input id="activity-search" type="search" value="${esc(search)}" placeholder="${esc(t("table.search"))}" aria-label="${esc(t("table.search"))}"></ha-input>` : ""}
-    <div data-live-list>${liveList(context)}</div>`;
+  </div>
+  ${filterCount ? `<ha-button size="s" appearance="plain" data-action="activity-reset">${activityIcon("filter-remove-outline", "start")}${esc(t("table.filters.reset"))} (${filterCount})</ha-button>` : ""}
+  ${filters ? `<ha-card outlined class="am-filters">${filters}</ha-card>` : ""}
+  ${selecting ? `<div class="am-bulk">${selectionActions}
+    ${archive ? `<ha-button appearance="plain" size="s" variant="danger" data-action="clear-history" ${busy || !historyCount ? "disabled" : ""}>${esc(t("settings.history_clear"))}</ha-button>` : ""}
+  </div>` : ""}`;
+}
+
+function liveContent(context) {
+  const { status, t } = context;
+  return `<div data-startup-banner></div>${liveSummary(context)}
+    ${activityToolbar(context, t(status ? `overview.summary_${status}` : "activity.now"))}
+    <div data-activity-list>${liveList(context)}</div>`;
 }
 
 function journalRow(group, context) {
@@ -130,7 +150,8 @@ function journalRow(group, context) {
   const open = end === Infinity;
   const multiple = group.length > 1;
   const isExpanded = multiple && expanded.has(row.id);
-  const trigger = multiple
+  const select = context.selecting && !multiple;
+  const trigger = select ? activitySelection(row, context) : multiple
     ? `data-action="activity-group" aria-expanded="${isExpanded}"`
     : `data-action="activity-details" data-kind="${open ? "overview" : "history"}"`;
   const label = multiple ? t("activity.group", { count: group.length, rule: row.rule }) : "";
@@ -142,39 +163,74 @@ function journalRow(group, context) {
       ${identity}
       <small class="am-duration">${activityIcon("timer-outline")}${esc(duration(((open ? now : end) - first) / 1000))}</small>
       <span class="am-badge ${open ? "active" : "resolved"}">${activityIcon(open ? "clock-outline" : "check-circle-outline")}${esc(t(open ? "activity.ongoing" : multiple ? "activity.resolved" : "history.resolved"))}</span>
-      ${activityIcon(multiple ? isExpanded ? "chevron-up" : "chevron-down" : "chevron-right")}
+      ${activityIcon(select ? context.selectedIds.has(row.id) ? "checkbox-marked" : "checkbox-blank-outline" : multiple ? isExpanded ? "chevron-up" : "chevron-down" : "chevron-right")}
     </div>
     ${isExpanded ? `<div class="am-children">${group.map((entry) => journalRow([entry], context)).join("")}</div>` : ""}`;
 }
 
 function activityJournal(intervals, context) {
   const { day, t, limit } = context;
-  const groups = activityGroups(intervals);
+  const term = context.search.trim().toLocaleLowerCase(context.language);
+  const matching = term ? intervals.filter(({ row }) => row.search.includes(term)) : intervals;
+  const groups = activityGroups(matching);
   const days = new Map();
   for (const group of groups.slice(0, limit)) {
     const key = day(group[0].start);
     if (!days.has(key)) days.set(key, []);
     days.get(key).push(group);
   }
-  if (!groups.length) return `<div class="am-empty">${esc(t("activity.no_events"))}</div>`;
+  if (!groups.length) return `<div class="am-empty">${esc(t(term || context.filterCount ? "activity.no_match" : context.archive ? "history.empty" : "activity.no_events"))}</div>`;
   return [...days].map(([label, entries]) => `<h2 class="am-date">${esc(label)}</h2>
     <ha-card outlined class="am-journal">${entries.map((group) => journalRow(group, context)).join("")}</ha-card>`).join("") + activityMore(groups.length, limit, t);
 }
 
-function analysisContent(context) {
-  const { now, hours, history, live, filter, stamp, time, t, selected, truncated } = context;
+const ACTIVITY_FILTERS = [
+  { value: "all", icon: "bell-outline" },
+  { value: "open", icon: "clock-outline" },
+  { value: "resolved", icon: "check-circle-outline" },
+];
+
+function activityFilterMenu(filter, t) {
+  const items = ACTIVITY_FILTERS.map(({ value, icon }) => {
+    const selected = value === filter;
+    return `<ha-dropdown-item value="${value}" aria-current="${selected}"${selected ? " selected" : ""}>
+      ${activityIcon(icon, "icon")}${esc(t(`activity.${value}`))}
+      ${selected ? activityIcon("check", "details") : ""}
+    </ha-dropdown-item>`;
+  });
+  return `<ha-dropdown id="activity-filter" placement="bottom-start">
+    <ha-button slot="trigger" type="button" appearance="plain">${esc(t(`activity.${filter}`))}${activityIcon("chevron-down", "end")}</ha-button>
+    ${items.join("")}
+  </ha-dropdown>`;
+}
+
+function journalIntervals({ history, live, hours, now, archive, filter }) {
+  if (archive) return activityIntervals(history, [], -Infinity, now);
   const from = now - hours * 3600000;
-  const intervals = activityIntervals(history, live, from, now, filter);
+  return activityIntervals(history, live, from, now, filter);
+}
+
+function atActivityPoint(intervals, point) {
+  return point == null ? intervals : intervals.filter(({ start, end }) => start <= point && point < end);
+}
+
+function analysisContent(context) {
+  const { now, hours, filter, stamp, time, t, selected: point, truncated } = context;
+  const from = now - hours * 3600000;
+  const intervals = journalIntervals(context);
+  if (context.archive) {
+    return `${activityToolbar(context, t("history.title"))}
+      <div data-activity-list>${activityJournal(intervals, context)}</div>`;
+  }
   const open = intervals.filter((entry) => entry.end === Infinity).length;
   const { bars, peak } = activityWave(intervals, from, now);
-  const point = selected >= from && selected <= now ? selected : null;
-  const visible = point == null ? intervals : intervals.filter(({ start, end }) => start <= point && point < end);
+  const visible = atActivityPoint(intervals, point);
   const sample = (at, count) => t("activity.sample", { time: stamp(at), count });
   const position = point == null ? 100 : (point - from) * 100 / (now - from);
   const marker = point == null ? bars.length - 1 : Math.min(bars.length - 1, Math.floor((point - from + 1) * bars.length / (now - from)));
   const period = t(intervals.length === 1 ? "activity.one_period" : "activity.period", { count: intervals.length });
   return `<div class="am-toolbar am-period">
-      <ha-select id="activity-filter" aria-label="${esc(t("activity.all"))}"></ha-select>
+      ${activityFilterMenu(filter, t)}
       <div class="am-range">${[6, 24, 48].map((h) => `<ha-button size="s" appearance="plain" data-action="activity-period" data-hours="${h}" aria-pressed="${hours === h}">${esc(t("duration.hours", { count: h }))}</ha-button>`).join("")}</div>
     </div>
     <ha-card outlined class="am-analysis">
@@ -193,27 +249,37 @@ function analysisContent(context) {
       </div>
       <div class="am-axis"><span>${esc(stamp(from))}</span><span>${esc(stamp((from + now) / 2))}</span><span>${esc(t("activity.present", { time: time(now) }))}</span></div>
     </ha-card>
-    <div class="am-toolbar am-journal-tools">
-      <h2>${esc(t("activity.journal"))}</h2>
-      <span class="am-spacer"></span>
-      <ha-button size="s" variant="brand" appearance="plain" data-action="toggle-history-statistics">${activityIcon("chart-box-outline", "start")}${esc(t("history.statistics.title"))}</ha-button>
-      ${activityTool("activity-layout", t("activity.archive"), "table-large")}
-    </div>
+    ${activityToolbar(context, t("activity.journal"))}
     ${truncated ? `<p class="am-limit">${esc(t("activity.limited"))}</p>` : ""}
     ${point == null ? "" : `<ha-button class="am-point" appearance="outlined" size="s" data-action="activity-point">${esc(sample(point, visible.length))}${activityIcon("close", "end")}</ha-button>`}
-    ${activityJournal(visible, context)}`;
+    <div data-activity-list>${activityJournal(visible, context)}</div>`;
 }
 
-function activityContext(panel, now = Date.now()) {
+function activityContext(panel, now = Date.now(), kind = panel._activeTab) {
   const language = panel._language;
   const format = (options) => new Intl.DateTimeFormat(language, { timeZone: panel._hass?.config?.time_zone, ...options }).format;
   const shortTime = { hour: "2-digit", minute: "2-digit" };
   const full = format({ day: "numeric", month: "short", ...shortTime });
   const hours = panel._activityHours ?? 48;
-  const events = panel._activeTab === "history" ? panel._history?.events ?? [] : [];
+  const archive = kind === "history" && Boolean(panel._activityArchive);
+  const state = panel._tableState?.[kind];
+  const status = kind === "overview" ? state?.filters.status?.[0] : "";
+  const events = kind === "history" ? panel._history?.events ?? [] : [];
   // Avoid formatting metadata for the entire archive on every interaction.
   const from = now - hours * 3600000;
-  const recent = events.filter((event) => Date.parse(event.resolved_at) > from);
+  const recent = archive ? events : events.filter((event) => Date.parse(event.resolved_at) > from);
+  const live = archive ? [] : panel._tableRows("overview");
+  const history = recent.length ? panel._tableRows("history", recent) : [];
+  const source = archive ? history : live;
+  const tools = archive || kind === "overview";
+  const selecting = tools && !panel._readOnly && (archive ? panel._historySelectionMode : panel._selectionMode);
+  const filterCount = tools && state ? panel._filterCount(kind) - (status ? 1 : 0) : 0;
+  const rows = filterCount ? panel._filteredTableRows(kind, source, false) : source;
+  const selectedIds = archive ? panel._selectedHistoryIds : panel._selectedAlertIds;
+  if (selecting && selectedIds.size) {
+    const available = new Set((archive ? rows : activityCardRows(rows, status, state.search, language)).map((row) => row.id));
+    for (const id of selectedIds) if (!available.has(id)) selectedIds.delete(id);
+  }
   return {
     t: (key, values) => panel._t(key, values), language,
     stamp: (value) => Number.isFinite(new Date(value).getTime()) ? full(new Date(value)) : "—",
@@ -222,20 +288,23 @@ function activityContext(panel, now = Date.now()) {
     duration: (seconds) => panel._durationText(seconds, 2),
     remaining: (due) => panel._remaining(due),
     monitoring: panel._monitoringEnabled, readOnly: panel._readOnly, busy: panel._busy,
-    alerts: panel._alerts, live: panel._tableRows("overview"),
-    history: recent.length ? panel._tableRows("history", recent) : [],
+    alerts: panel._alerts, live: archive ? [] : rows, history: archive ? rows : history,
+    kind, archive, selecting, filterCount, historyCount: events.length,
+    filters: tools && panel._filterPaneKind === kind ? panel._renderFilterPane(kind, source, false) : "",
+    selectedIds,
+    selectionActions: selecting ? panel._renderSelectionActions(kind, source) : "",
     truncated: events.length >= (panel._historyConfig?.retention_limit ?? 100),
-    search: panel._activitySearch ?? "", searchOpen: Boolean(panel._activitySearchOpen),
-    status: panel._activityStatus, limit: panel._activityLimit ?? 50,
+    search: state?.search ?? "", status, limit: panel._activityLimit ?? 50,
     hours, filter: panel._activityFilter ?? "all",
-    selected: panel._activityPoint, expanded: panel._activityExpanded ?? new Set(), now,
+    selected: !archive && panel._activityPoint >= from && panel._activityPoint <= now ? panel._activityPoint : null,
+    expanded: panel._activityExpanded ?? new Set(), now,
   };
 }
 
-export function renderActivityPanel(panel) {
-  const context = activityContext(panel);
-  const content = panel._activeTab === "overview" ? liveContent(context) : analysisContent(context);
-  return `<section class="am-activity" data-activity="${panel._activeTab}">${content}</section>`;
+export function renderActivityPanel(panel, kind = panel._activeTab) {
+  const context = activityContext(panel, Date.now(), kind);
+  const content = kind === "overview" ? liveContent(context) : analysisContent(context);
+  return `<section class="am-activity" data-activity="${kind}">${content}</section>`;
 }
 
 function selectActivityPoint(panel, at) {
@@ -283,21 +352,51 @@ export function hydrateActivity(root, panel) {
   for (const button of page.querySelectorAll("ha-icon-button[aria-label]")) {
     button.label = button.getAttribute("aria-label");
   }
+  const filters = page.querySelector(".am-filters");
+  if (filters) hydrateAlertFilters(panel, filters, panel._activeTab);
   const search = page.querySelector("#activity-search");
-  if (search) search.oninput = () => {
-    panel._activitySearch = search.value;
-    panel._activityLimit = 50;
-    page.querySelector("[data-live-list]").innerHTML = liveList(activityContext(panel));
-    panel._updateCountdowns();
-  };
+  if (search) {
+    const state = panel._tableState[panel._activeTab];
+    search.accessibleLabel = panel._t("table.search");
+    if (search.value !== state.search) search.value = state.search;
+    if (!panel._configuredControls.has(search)) {
+      search.addEventListener("wa-clear", () => {
+        search.value = "";
+        search.oninput();
+      });
+      panel._configuredControls.add(search);
+    }
+    // Index the rows once per refresh, not on every keystroke.
+    let context;
+    let entries;
+    search.oninput = () => {
+      if (state.search === search.value) return;
+      state.search = search.value;
+      const selectedIds = panel._activeTab === "history" ? panel._selectedHistoryIds : panel._selectedAlertIds;
+      if (selectedIds?.size) {
+        selectedIds.clear();
+        // Clear bulk actions when their targets may be hidden by the new search.
+        page.querySelector(".am-selection-actions")?.replaceChildren();
+      }
+      panel._activityLimit = 50;
+      context ??= activityContext(panel, panel._activitySnapshot ?? Date.now());
+      context.search = state.search;
+      context.limit = 50;
+      const list = page.querySelector("[data-activity-list]");
+      if (panel._activeTab === "overview") {
+        list.innerHTML = liveList(context);
+        panel._updateCountdowns();
+      } else {
+        entries ??= atActivityPoint(journalIntervals(context), context.selected);
+        list.innerHTML = activityJournal(entries, context);
+      }
+    };
+  }
   const wave = page.querySelector(".am-wave");
+  panel._activitySnapshot = wave ? Number(wave.dataset.snapshot) : null;
   if (!wave) return;
-  panel._activitySnapshot = Number(wave.dataset.snapshot);
   hydrateActivityWave(wave, panel);
-  panel._configureSelect("activity-filter", ["all", "open", "resolved"].map((value) => ({
-    value, label: panel._t(`activity.${value}`),
-  })), panel._activityFilter ?? "all", (value) => {
-    if (!["all", "open", "resolved"].includes(value) || value === (panel._activityFilter ?? "all")) return;
+  panel._configureSelect("activity-filter", ACTIVITY_FILTERS, panel._activityFilter ?? "all", (value) => {
     panel._activityFilter = value;
     selectActivityPoint(panel, null);
   });
@@ -314,13 +413,13 @@ export function refreshActivity(panel, advance = false) {
   const root = panel.shadowRoot;
   const page = root?.querySelector?.("[data-activity]");
   if (!page?.dataset?.activity || page.dataset.activity !== panel._activeTab || !usesActivity(panel)) return false;
-  const focus = root.activeElement;
-  const controls = (node) => [...node.querySelectorAll("[tabindex], [data-action], ha-input, ha-select")];
+  const focus = root.activeElement?.closest?.("#activity-filter")?.querySelector('[slot="trigger"]') ?? root.activeElement;
+  const controls = (node) => [...node.querySelectorAll('[tabindex], [data-action], ha-input-search, #activity-filter [slot="trigger"]')];
   const focused = focus && page.contains(focus);
-  const context = activityContext(panel, advance || panel._activeTab !== "history" ? Date.now() : panel._activitySnapshot);
+  const context = activityContext(panel, advance ? Date.now() : panel._activitySnapshot ?? Date.now());
   const search = page.querySelector("#activity-search");
   page.innerHTML = panel._activeTab === "overview" ? liveContent(context) : analysisContent(context);
-  if (search && context.searchOpen) page.querySelector("#activity-search").replaceWith(search);
+  if (search) page.querySelector("#activity-search").replaceWith(search);
   hydrateActivity(root, panel);
   if (focused) controls(page).find((element) => element.className === focus.className
     && element.localName === focus.localName && element.id === focus.id
@@ -332,13 +431,39 @@ export function refreshActivity(panel, advance = false) {
 
 export async function handleActivityAction(action, button) {
   if (!action?.startsWith("activity-")) return false;
-  const { id, kind, status, service, hours, at } = button.dataset;
-  if (action === "activity-layout") {
-    const history = this._activeTab === "history";
-    if (history) this._historyTable = !this._historyTable;
-    else this._overviewTable = !this._overviewTable;
-    this._render();
-    if (history && !this._historyTable && this._activityAlertsStale) void this._refreshAlerts();
+  const { id, kind, service, hours, at } = button.dataset;
+  const tab = this._activeTab;
+  if (action === "activity-archive" && tab === "history") {
+    this._activityArchive = !this._activityArchive;
+    this._historySelectionMode = false;
+    this._selectedHistoryIds.clear();
+    this._resetTableFilters(tab);
+    this._filterPaneKind = "";
+    this._activityPoint = null;
+    this._activityLimit = 50;
+    refreshActivity(this, true);
+    if (!this._activityArchive && this._activityAlertsStale) void this._refreshAlerts();
+    return true;
+  }
+  if (action === "activity-filters" || action === "activity-reset") {
+    if (action === "activity-reset") {
+      this._resetTableFilters(tab);
+      this._activityLimit = 50;
+    }
+    this._filterPaneKind = action === "activity-filters" && this._filterPaneKind !== tab ? tab : "";
+    refreshActivity(this);
+    return true;
+  }
+  if (action === "activity-selection" || action === "activity-check") {
+    if (this._readOnly || this._busy) return true;
+    const history = tab === "history";
+    const ids = history ? this._selectedHistoryIds : this._selectedAlertIds;
+    const mode = history ? "_historySelectionMode" : "_selectionMode";
+    if (action === "activity-selection") {
+      this[mode] = !this[mode];
+      ids.clear();
+    } else if (this[mode] && !ids.delete(id)) ids.add(id);
+    refreshActivity(this);
     return true;
   }
   if (action === "activity-details") {
@@ -365,14 +490,8 @@ export async function handleActivityAction(action, button) {
     if (action === "activity-period" && [6, 24, 48].includes(Number(hours))) {
       this._activityHours = Number(hours);
       this._activityPoint = null;
-    } else if (action === "activity-status") {
-      this._activityStatus = this._activityStatus === status ? "" : status;
-    } else if (action === "activity-search") {
-      this._activitySearchOpen = !this._activitySearchOpen;
-      this._activitySearch = "";
     } else return false;
   }
   refreshActivity(this);
-  if (action === "activity-search") this.shadowRoot.querySelector("#activity-search")?.focus();
   return true;
 }

@@ -24,8 +24,7 @@
       "quiet": "Aucune alerte active ou à venir.",
       "no_match": "Aucun résultat pour cette recherche.",
       "details": "Détails",
-      "table": "Tableau et filtres",
-      "cards": "Vue par cartes",
+      "search": "Rechercher…",
       "delay": "Délai de {duration}",
       "paused": "En pause",
       "threshold": "Seuil d’alerte ≤ {value} %",
@@ -42,7 +41,7 @@
       "sample": "{time} · {count} en cours",
       "present": "Maintenant · {time}",
       "journal": "Journal",
-      "archive": "Historique complet et filtres",
+      "archive": "Tout l’historique",
       "no_events": "Aucune alerte sur cette période.",
       "limited": "La limite de conservation est atteinte. Certaines alertes résolues peuvent manquer."
     },

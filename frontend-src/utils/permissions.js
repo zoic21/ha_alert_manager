@@ -3,7 +3,7 @@ import { TABS } from "./constants.js";
 const readOnlyTabs = new Set(["overview", "history"]);
 const readOnlyActions = new Set([
   "retry-panel-load",
-  "activity-layout", "activity-status", "activity-details", "activity-search", "activity-period",
+  "activity-archive", "activity-filters", "activity-reset", "activity-details", "activity-period",
   "activity-more", "activity-point", "activity-group",
   "tab", "filter-summary-status", "clear-filter-section", "toggle-filter-option",
   "open-alert-history", "toggle-alert-timestamp", "copy-alert-id", "toggle-alert-id", "close-alert-details",
@@ -33,7 +33,7 @@ export function observePanelTabs() {
     compact = next;
     const tabs = this._tabs();
     this.shadowRoot.querySelectorAll(
-      "#panel-shell, [data-alert-table-page], [data-coherence-table-page], [data-rules-table-page]",
+      "#panel-shell, [data-coherence-table-page], [data-rules-table-page]",
     ).forEach((page) => { page.tabs = tabs; });
   });
   this._tabObserver.observe(this);
