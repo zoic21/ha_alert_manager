@@ -68,8 +68,10 @@ export const tableStyles = `
     cursor: pointer;
     color: var(--primary-text-color, #212121);
   }
-  .filter-option:hover {
-    background: var(--ha-color-fill-neutral-quiet-hover, var(--secondary-background-color, #f5f5f5));
+  @media (hover: hover) and (pointer: fine) {
+    .filter-option:hover {
+      background: var(--ha-color-fill-neutral-quiet-hover, var(--secondary-background-color, #f5f5f5));
+    }
   }
   .filter-option ha-checkbox {
     flex: none;

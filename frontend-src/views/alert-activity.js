@@ -148,21 +148,29 @@ function journalRow(group, context) {
       <span class="am-badge ${open ? "active" : "resolved"}">${activityIcon(open ? "clock-outline" : "check-circle-outline")}${esc(t(open ? "activity.ongoing" : multiple ? "activity.resolved" : "history.resolved"))}</span>
       ${activityIcon(select ? context.selectedIds.has(row.id) ? "checkbox-marked" : "checkbox-blank-outline" : multiple ? isExpanded ? "chevron-up" : "chevron-down" : "chevron-right")}
     </div>
-    ${isExpanded ? `<div class="am-children">${group.map((entry) => journalRow([entry], context)).join("")}</div>` : ""}`;
+    ${isExpanded ? journalChildren(group, context) : ""}`;
+}
+
+function journalChildren(group, context) {
+  return `<div class="am-children">${group.map((entry) => journalRow([entry], context)).join("")}</div>`;
+}
+
+function journalGroups(intervals, context) {
+  const term = context.search.trim().toLocaleLowerCase(context.language);
+  const matching = term ? intervals.filter(({ row }) => row.search.includes(term)) : intervals;
+  return activityGroups(matching);
 }
 
 function activityJournal(intervals, context) {
   const { day, t, limit } = context;
-  const term = context.search.trim().toLocaleLowerCase(context.language);
-  const matching = term ? intervals.filter(({ row }) => row.search.includes(term)) : intervals;
-  const groups = activityGroups(matching);
+  const groups = journalGroups(intervals, context);
   const days = new Map();
   for (const group of groups.slice(0, limit)) {
     const key = day(group[0].start);
     if (!days.has(key)) days.set(key, []);
     days.get(key).push(group);
   }
-  if (!groups.length) return `<div class="am-empty">${esc(t(term || context.filterCount ? "activity.no_match" : context.archive ? "history.empty" : "activity.no_events"))}</div>`;
+  if (!groups.length) return `<div class="am-empty">${esc(t(context.search.trim() || context.filterCount ? "activity.no_match" : context.archive ? "history.empty" : "activity.no_events"))}</div>`;
   return [...days].map(([label, entries]) => `<h2 class="am-date">${esc(label)}</h2>
     <ha-card outlined class="am-journal">${entries.map((group) => journalRow(group, context)).join("")}</ha-card>`).join("") + activityMore(groups.length, limit, t);
 }
@@ -401,6 +409,8 @@ export function refreshActivity(panel, advance = false) {
   const focused = focus && page.contains(focus);
   const context = activityContext(panel, advance ? Date.now() : panel._activitySnapshot ?? Date.now());
   const search = page.querySelector("#activity-search");
+  const scroller = panel._overviewContentScroller?.();
+  const top = scroller?.scrollTop;
   page.innerHTML = panel._activeTab === "overview" ? liveContent(context) : analysisContent(context);
   if (search) page.querySelector("#activity-search").replaceWith(search);
   hydrateActivity(root, panel);
@@ -409,6 +419,7 @@ export function refreshActivity(panel, advance = false) {
     && ["action", "id", "status", "hours"].every((key) => element.dataset[key] === focus.dataset[key]))?.focus({ preventScroll: true });
   panel._refreshUiState();
   panel._updateCountdowns();
+  if (scroller) scroller.scrollTop = top;
   return true;
 }
 
@@ -465,7 +476,23 @@ export async function handleActivityAction(action, button) {
   }
   if (action === "activity-group") {
     const expanded = this._activityExpanded ??= new Set();
-    if (!expanded.delete(id)) expanded.add(id);
+    // Keep the focused header, the wave and the scroll container mounted.
+    const opening = button.getAttribute("aria-expanded") !== "true";
+    if (opening) {
+      const context = activityContext(this, this._activitySnapshot ?? Date.now());
+      const entries = atActivityPoint(journalIntervals(context), context.selected);
+      const group = journalGroups(entries, context).find(([first]) => first.row.id === id);
+      if (!group || group.length < 2) return true;
+      button.insertAdjacentHTML("afterend", journalChildren(group, context));
+      expanded.add(id);
+    } else {
+      const children = button.nextElementSibling;
+      if (children?.classList.contains("am-children")) children.remove();
+      expanded.delete(id);
+    }
+    button.setAttribute("aria-expanded", String(opening));
+    button.lastElementChild.setAttribute("icon", opening ? "mdi:chevron-up" : "mdi:chevron-down");
+    return true;
   } else if (action === "activity-more") {
     this._activityLimit = (this._activityLimit ?? 50) + 50;
   } else {

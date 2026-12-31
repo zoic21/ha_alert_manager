@@ -2813,7 +2813,7 @@ test("alerts delegate navigation to the standard Home Assistant tabs", () => {
   assert.deepEqual(shell.route, { prefix: "", path: "/alert-manager/overview" });
   assert.deepEqual(shell.tabs.map(({ path, name }) => ({ path, name })), [
     { path: "/alert-manager/overview", name: "Alertes" },
-    { path: "/alert-manager/history", name: "Analyse" },
+    { path: "/alert-manager/history", name: "Historique" },
     { path: "/alert-manager/coherence", name: "Cohérence" },
     { path: "/alert-manager/rules", name: "Règles personnalisées" },
     { path: "/alert-manager/settings", name: "Configuration" },
@@ -4525,7 +4525,7 @@ test("panel renders French and English from backend translation resources", () =
   assert.match(panel._renderAutomatic(), /Unavailable entities/);
   assert.deepEqual(panel._tabs().map((tab) => tab.name), [
     "Alerts",
-    "Analysis",
+    "History",
     "Coherence",
     "Custom rules",
     "Configuration",
@@ -6902,8 +6902,8 @@ for (const language of ["fr", "en"]) {
     assert.match(overview, language === "fr" ? /Surveillances/ : /Monitored checks/);
     panel.clientWidth = 320;
     assert.deepEqual(panel._tabs().map(({ name }) => name), language === "fr"
-      ? ["Alertes", "Analyse", "Contrôle", "Règles", "Config."]
-      : ["Alerts", "Analysis", "Checks", "Rules", "Settings"]);
+      ? ["Alertes", "Historique", "Contrôle", "Règles", "Config."]
+      : ["Alerts", "History", "Checks", "Rules", "Settings"]);
   });
 }
 

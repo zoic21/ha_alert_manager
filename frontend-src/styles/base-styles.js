@@ -44,8 +44,10 @@ export const baseStyles = `
   .summary ha-card[data-action="filter-summary-status"] {
     cursor: pointer;
   }
-  .summary ha-card[data-action="filter-summary-status"]:hover {
-    background: var(--ha-color-fill-neutral-quiet-hover, var(--secondary-background-color, #f5f5f5));
+  @media (hover: hover) and (pointer: fine) {
+    .summary ha-card[data-action="filter-summary-status"]:hover {
+      background: var(--ha-color-fill-neutral-quiet-hover, var(--secondary-background-color, #f5f5f5));
+    }
   }
   .summary ha-card[data-action="filter-summary-status"]:focus-visible {
     outline: var(--wa-focus-ring, 2px solid var(--primary-color, #03a9f4));

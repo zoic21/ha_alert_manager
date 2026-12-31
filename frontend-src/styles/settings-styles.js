@@ -94,7 +94,9 @@ export const settingsStyles = `
   .settings-item strong { font-weight: var(--ha-font-weight-medium, 500); }
   .am-activity.settings-page .settings-item { border-radius: 0; }
   .settings-page .settings-item:focus-visible { outline: 2px solid var(--primary-color); outline-offset: -2px; }
-  .am-activity.settings-page .settings-item:hover { background: color-mix(in srgb, var(--coral) 7%, transparent); }
+  @media (hover: hover) and (pointer: fine) {
+    .am-activity.settings-page .settings-item:hover { background: color-mix(in srgb, var(--coral) 7%, transparent); }
+  }
   .settings-item > ha-icon, .settings-page [data-enabled="false"] { color: var(--secondary-text-color); }
   .settings-page [data-enabled="false"], .settings-page .maintenance-list { --symbol: var(--secondary-text-color); }
   .settings-page .am-symbol { width: 38px; height: 38px; }

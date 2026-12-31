@@ -169,3 +169,36 @@ test("old occurrences stay searchable when switching from the wave to full histo
   assert.match(archive, /data-id="old"/);
   assert.doesNotMatch(archive, /am-wave|hass-tabs-subpage-data-table/);
 });
+
+test("journal toggles only the children of the focused group, including in the archive", async () => {
+  for (const archive of [false, true]) {
+    const events = [1000, 1100].map((start) => ({
+      ...occurrence(String(start), start, 5000), resolved_at: instant(5000),
+    }));
+    const panel = {
+      _activeTab: "history", _activityArchive: archive, _activitySnapshot: 8000,
+      _history: { events }, _tableRows: (kind, rows) => rows ?? [],
+      _durationText: String, _t: (key) => key,
+      shadowRoot: { querySelector: () => assert.fail("unexpected full refresh") },
+    };
+    let html = "";
+    const button = {
+      dataset: { id: "1100" }, "aria-expanded": "false",
+      getAttribute(key) { return this[key]; },
+      setAttribute(key, value) { this[key] = value; },
+      lastElementChild: { setAttribute(key, value) { this[key] = value; } },
+      insertAdjacentHTML(where, value) { assert.equal(where, "afterend"); html = value; },
+      nextElementSibling: { classList: { contains: (name) => name === "am-children" }, remove() { html = ""; } },
+    };
+    await handleActivityAction.call(panel, "activity-group", button);
+    assert.equal(button["aria-expanded"], "true");
+    assert.equal(button.lastElementChild.icon, "mdi:chevron-up");
+    assert.match(html, /data-id="1000"/);
+    assert.match(html, /data-id="1100"/);
+    await handleActivityAction.call(panel, "activity-group", button);
+    assert.equal(button["aria-expanded"], "false");
+    assert.equal(button.lastElementChild.icon, "mdi:chevron-down");
+    assert.equal(panel._activityExpanded.size, 0);
+    assert.equal(html, "");
+  }
+});

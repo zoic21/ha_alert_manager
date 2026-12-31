@@ -19,7 +19,7 @@ export const activityStyles = `
   }
   .am-activity h2 { font-size: var(--ha-font-size-l, 16px); font-weight: 600; margin: 0; }
   .am-activity small { display: block; font-size: var(--ha-font-size-s, 13px); color: var(--secondary-text-color); line-height: 1.4; }
-  .am-activity [role="button"] { cursor: pointer; border-radius: 12px; }
+  .am-activity [role="button"] { cursor: pointer; border-radius: 12px; -webkit-tap-highlight-color: transparent; }
   /* Keep the keyboard ring clear of the meter and wave. HA controls draw their own. */
   .am-live [role="button"]:focus-visible,
   .am-entry:focus-visible,
@@ -31,8 +31,16 @@ export const activityStyles = `
   @supports selector(:has(*)) {
     .am-card > [role="button"]:focus-visible, .am-wave:focus-visible { outline: none; }
   }
-  .am-activity [role="button"][aria-pressed="true"], .am-activity [role="button"]:hover {
+  .am-activity [role="button"][aria-pressed="true"] {
     background: color-mix(in srgb, var(--primary-color) 9%, transparent);
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .am-activity [role="button"]:hover:where(:not(.rule-main)) {
+      background-color: color-mix(in srgb, var(--primary-color) 9%, transparent);
+    }
+    .am-rules .rule-item:not(.is-editing):has(.rule-main:hover) {
+      background-color: color-mix(in srgb, var(--primary-color) 9%, transparent);
+    }
   }
   .am-activity ha-icon { --mdc-icon-size: 19px; flex: none; }
   .am-activity ha-icon-button { --ha-icon-button-size: 40px; }

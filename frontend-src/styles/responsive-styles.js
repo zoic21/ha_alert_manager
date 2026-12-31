@@ -237,9 +237,13 @@ export const responsiveStyles = `
     .selection-actions {
       gap: var(--ha-space-1, 4px);
     }
+    .selection-actions ha-button::part(start),
+    .selection-actions ha-button > [slot="start"] { margin: 0; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
     .selection-actions ha-button::part(base) {
       width: 40px;
-      padding-inline: 0;
+      padding: 0;
+      gap: 0;
+      justify-content: center;
     }
     .selection-actions ha-icon {
       margin-inline-end: 0;
@@ -295,11 +299,14 @@ export const responsiveStyles = `
   }
 
   @container settings-header (max-width: 440px) {
+    .configuration-drawer ha-button[slot="actionItems"]::part(start),
+    .configuration-drawer ha-button[slot="actionItems"] > [slot="start"] { margin: 0; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
     .configuration-drawer ha-button[slot="actionItems"]::part(base) {
       width: 40px;
       height: 40px;
-      padding-inline: 0;
+      padding: 0;
       gap: 0;
+      justify-content: center;
     }
     .configuration-drawer ha-button[slot="actionItems"]::part(label) { display: none; }
   }
@@ -337,7 +344,9 @@ export const responsiveStyles = `
     .am-banner .am-signature { grid-column: 1/-1; grid-row: 2; height: 22px; transform: scale(.8,.62); }
     .am-banner .am-primary { min-height: 52px; gap: 8px; }
     .am-banner ha-button { grid-column: 2; grid-row: 1; }
-    .am-banner ha-button::part(base) { width: 42px; height: 42px; padding: 0; gap: 0; }
+    .am-banner ha-button::part(start),
+    .am-banner ha-button > [slot="start"] { margin: 0; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+    .am-banner ha-button::part(base) { width: 42px; height: 42px; padding: 0; gap: 0; justify-content: center; }
     .am-banner ha-button::part(label) { display: none; }
     .am-rules .rule-main { grid-template-columns: auto minmax(0, 1fr); gap: 4px 10px; padding: 12px; }
     .rule-main .am-symbol { align-self: start; }

@@ -7711,21 +7711,29 @@ function journalRow(group, context) {
       <span class="am-badge ${open ? "active" : "resolved"}">${activityIcon(open ? "clock-outline" : "check-circle-outline")}${esc(t(open ? "activity.ongoing" : multiple ? "activity.resolved" : "history.resolved"))}</span>
       ${activityIcon(select ? context.selectedIds.has(row.id) ? "checkbox-marked" : "checkbox-blank-outline" : multiple ? isExpanded ? "chevron-up" : "chevron-down" : "chevron-right")}
     </div>
-    ${isExpanded ? `<div class="am-children">${group.map((entry) => journalRow([entry], context)).join("")}</div>` : ""}`;
+    ${isExpanded ? journalChildren(group, context) : ""}`;
+}
+
+function journalChildren(group, context) {
+  return `<div class="am-children">${group.map((entry) => journalRow([entry], context)).join("")}</div>`;
+}
+
+function journalGroups(intervals, context) {
+  const term = context.search.trim().toLocaleLowerCase(context.language);
+  const matching = term ? intervals.filter(({ row }) => row.search.includes(term)) : intervals;
+  return activityGroups(matching);
 }
 
 function activityJournal(intervals, context) {
   const { day, t, limit } = context;
-  const term = context.search.trim().toLocaleLowerCase(context.language);
-  const matching = term ? intervals.filter(({ row }) => row.search.includes(term)) : intervals;
-  const groups = activityGroups(matching);
+  const groups = journalGroups(intervals, context);
   const days = new Map();
   for (const group of groups.slice(0, limit)) {
     const key = day(group[0].start);
     if (!days.has(key)) days.set(key, []);
     days.get(key).push(group);
   }
-  if (!groups.length) return `<div class="am-empty">${esc(t(term || context.filterCount ? "activity.no_match" : context.archive ? "history.empty" : "activity.no_events"))}</div>`;
+  if (!groups.length) return `<div class="am-empty">${esc(t(context.search.trim() || context.filterCount ? "activity.no_match" : context.archive ? "history.empty" : "activity.no_events"))}</div>`;
   return [...days].map(([label, entries]) => `<h2 class="am-date">${esc(label)}</h2>
     <ha-card outlined class="am-journal">${entries.map((group) => journalRow(group, context)).join("")}</ha-card>`).join("") + activityMore(groups.length, limit, t);
 }
@@ -7964,6 +7972,8 @@ function refreshActivity(panel, advance = false) {
   const focused = focus && page.contains(focus);
   const context = activityContext(panel, advance ? Date.now() : panel._activitySnapshot ?? Date.now());
   const search = page.querySelector("#activity-search");
+  const scroller = panel._overviewContentScroller?.();
+  const top = scroller?.scrollTop;
   page.innerHTML = panel._activeTab === "overview" ? liveContent(context) : analysisContent(context);
   if (search) page.querySelector("#activity-search").replaceWith(search);
   hydrateActivity(root, panel);
@@ -7972,6 +7982,7 @@ function refreshActivity(panel, advance = false) {
     && ["action", "id", "status", "hours"].every((key) => element.dataset[key] === focus.dataset[key]))?.focus({ preventScroll: true });
   panel._refreshUiState();
   panel._updateCountdowns();
+  if (scroller) scroller.scrollTop = top;
   return true;
 }
 
@@ -8028,7 +8039,23 @@ async function handleActivityAction(action, button) {
   }
   if (action === "activity-group") {
     const expanded = this._activityExpanded ??= new Set();
-    if (!expanded.delete(id)) expanded.add(id);
+    // Keep the focused header, the wave and the scroll container mounted.
+    const opening = button.getAttribute("aria-expanded") !== "true";
+    if (opening) {
+      const context = activityContext(this, this._activitySnapshot ?? Date.now());
+      const entries = atActivityPoint(journalIntervals(context), context.selected);
+      const group = journalGroups(entries, context).find(([first]) => first.row.id === id);
+      if (!group || group.length < 2) return true;
+      button.insertAdjacentHTML("afterend", journalChildren(group, context));
+      expanded.add(id);
+    } else {
+      const children = button.nextElementSibling;
+      if (children?.classList.contains("am-children")) children.remove();
+      expanded.delete(id);
+    }
+    button.setAttribute("aria-expanded", String(opening));
+    button.lastElementChild.setAttribute("icon", opening ? "mdi:chevron-up" : "mdi:chevron-down");
+    return true;
   } else if (action === "activity-more") {
     this._activityLimit = (this._activityLimit ?? 50) + 50;
   } else {
@@ -9154,9 +9181,12 @@ function refreshCoherenceData() {
   const context = coherenceContext(this);
   const search = page.querySelector("#coherence-search");
   const focused = search && this.shadowRoot.activeElement === search;
+  const scroller = this._overviewContentScroller?.();
+  const top = scroller?.scrollTop;
   page.innerHTML = coherenceOverview(context);
   this._hydrateCoherence(context);
-  if (focused) page.querySelector("#coherence-search")?.focus();
+  if (focused) page.querySelector("#coherence-search")?.focus({ preventScroll: true });
+  if (scroller) scroller.scrollTop = top;
   if (this._configurationDrawer?.kind === "coherence-report") this._refreshCoherenceDrawer();
   this._refreshUiState();
 }
@@ -9731,11 +9761,14 @@ function refreshRulesData() {
     this._render();
     return;
   }
+  const scroller = this._overviewContentScroller?.();
+  const top = scroller?.scrollTop;
   const filtersTop = page.querySelector(".am-filters")?.scrollTop;
   page.innerHTML = rulePage(rulesContext(this, this._ensureRulesTableState()));
   this._hydrateRulesPanel();
   const filters = page.querySelector(".am-filters");
   if (filters && filtersTop) filters.scrollTop = filtersTop;
+  if (scroller) scroller.scrollTop = top;
   this._refreshUiState();
 }
 
@@ -11426,8 +11459,10 @@ const baseStyles = `
   .summary ha-card[data-action="filter-summary-status"] {
     cursor: pointer;
   }
-  .summary ha-card[data-action="filter-summary-status"]:hover {
-    background: var(--ha-color-fill-neutral-quiet-hover, var(--secondary-background-color, #f5f5f5));
+  @media (hover: hover) and (pointer: fine) {
+    .summary ha-card[data-action="filter-summary-status"]:hover {
+      background: var(--ha-color-fill-neutral-quiet-hover, var(--secondary-background-color, #f5f5f5));
+    }
   }
   .summary ha-card[data-action="filter-summary-status"]:focus-visible {
     outline: var(--wa-focus-ring, 2px solid var(--primary-color, #03a9f4));
@@ -11549,8 +11584,10 @@ const tableStyles = `
     cursor: pointer;
     color: var(--primary-text-color, #212121);
   }
-  .filter-option:hover {
-    background: var(--ha-color-fill-neutral-quiet-hover, var(--secondary-background-color, #f5f5f5));
+  @media (hover: hover) and (pointer: fine) {
+    .filter-option:hover {
+      background: var(--ha-color-fill-neutral-quiet-hover, var(--secondary-background-color, #f5f5f5));
+    }
   }
   .filter-option ha-checkbox {
     flex: none;
@@ -12085,7 +12122,9 @@ const settingsStyles = `
   .settings-item strong { font-weight: var(--ha-font-weight-medium, 500); }
   .am-activity.settings-page .settings-item { border-radius: 0; }
   .settings-page .settings-item:focus-visible { outline: 2px solid var(--primary-color); outline-offset: -2px; }
-  .am-activity.settings-page .settings-item:hover { background: color-mix(in srgb, var(--coral) 7%, transparent); }
+  @media (hover: hover) and (pointer: fine) {
+    .am-activity.settings-page .settings-item:hover { background: color-mix(in srgb, var(--coral) 7%, transparent); }
+  }
   .settings-item > ha-icon, .settings-page [data-enabled="false"] { color: var(--secondary-text-color); }
   .settings-page [data-enabled="false"], .settings-page .maintenance-list { --symbol: var(--secondary-text-color); }
   .settings-page .am-symbol { width: 38px; height: 38px; }
@@ -13900,7 +13939,7 @@ const activityStyles = `
   }
   .am-activity h2 { font-size: var(--ha-font-size-l, 16px); font-weight: 600; margin: 0; }
   .am-activity small { display: block; font-size: var(--ha-font-size-s, 13px); color: var(--secondary-text-color); line-height: 1.4; }
-  .am-activity [role="button"] { cursor: pointer; border-radius: 12px; }
+  .am-activity [role="button"] { cursor: pointer; border-radius: 12px; -webkit-tap-highlight-color: transparent; }
   /* Keep the keyboard ring clear of the meter and wave. HA controls draw their own. */
   .am-live [role="button"]:focus-visible,
   .am-entry:focus-visible,
@@ -13912,8 +13951,16 @@ const activityStyles = `
   @supports selector(:has(*)) {
     .am-card > [role="button"]:focus-visible, .am-wave:focus-visible { outline: none; }
   }
-  .am-activity [role="button"][aria-pressed="true"], .am-activity [role="button"]:hover {
+  .am-activity [role="button"][aria-pressed="true"] {
     background: color-mix(in srgb, var(--primary-color) 9%, transparent);
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .am-activity [role="button"]:hover:where(:not(.rule-main)) {
+      background-color: color-mix(in srgb, var(--primary-color) 9%, transparent);
+    }
+    .am-rules .rule-item:not(.is-editing):has(.rule-main:hover) {
+      background-color: color-mix(in srgb, var(--primary-color) 9%, transparent);
+    }
   }
   .am-activity ha-icon { --mdc-icon-size: 19px; flex: none; }
   .am-activity ha-icon-button { --ha-icon-button-size: 40px; }
@@ -14395,9 +14442,13 @@ const responsiveStyles = `
     .selection-actions {
       gap: var(--ha-space-1, 4px);
     }
+    .selection-actions ha-button::part(start),
+    .selection-actions ha-button > [slot="start"] { margin: 0; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
     .selection-actions ha-button::part(base) {
       width: 40px;
-      padding-inline: 0;
+      padding: 0;
+      gap: 0;
+      justify-content: center;
     }
     .selection-actions ha-icon {
       margin-inline-end: 0;
@@ -14453,11 +14504,14 @@ const responsiveStyles = `
   }
 
   @container settings-header (max-width: 440px) {
+    .configuration-drawer ha-button[slot="actionItems"]::part(start),
+    .configuration-drawer ha-button[slot="actionItems"] > [slot="start"] { margin: 0; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
     .configuration-drawer ha-button[slot="actionItems"]::part(base) {
       width: 40px;
       height: 40px;
-      padding-inline: 0;
+      padding: 0;
       gap: 0;
+      justify-content: center;
     }
     .configuration-drawer ha-button[slot="actionItems"]::part(label) { display: none; }
   }
@@ -14495,7 +14549,9 @@ const responsiveStyles = `
     .am-banner .am-signature { grid-column: 1/-1; grid-row: 2; height: 22px; transform: scale(.8,.62); }
     .am-banner .am-primary { min-height: 52px; gap: 8px; }
     .am-banner ha-button { grid-column: 2; grid-row: 1; }
-    .am-banner ha-button::part(base) { width: 42px; height: 42px; padding: 0; gap: 0; }
+    .am-banner ha-button::part(start),
+    .am-banner ha-button > [slot="start"] { margin: 0; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+    .am-banner ha-button::part(base) { width: 42px; height: 42px; padding: 0; gap: 0; justify-content: center; }
     .am-banner ha-button::part(label) { display: none; }
     .am-rules .rule-main { grid-template-columns: auto minmax(0, 1fr); gap: 4px 10px; padding: 12px; }
     .rule-main .am-symbol { align-self: start; }

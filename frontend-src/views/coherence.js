@@ -320,9 +320,12 @@ export function refreshCoherenceData() {
   const context = coherenceContext(this);
   const search = page.querySelector("#coherence-search");
   const focused = search && this.shadowRoot.activeElement === search;
+  const scroller = this._overviewContentScroller?.();
+  const top = scroller?.scrollTop;
   page.innerHTML = coherenceOverview(context);
   this._hydrateCoherence(context);
-  if (focused) page.querySelector("#coherence-search")?.focus();
+  if (focused) page.querySelector("#coherence-search")?.focus({ preventScroll: true });
+  if (scroller) scroller.scrollTop = top;
   if (this._configurationDrawer?.kind === "coherence-report") this._refreshCoherenceDrawer();
   this._refreshUiState();
 }

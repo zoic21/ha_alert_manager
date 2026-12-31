@@ -396,11 +396,14 @@ export function refreshRulesData() {
     this._render();
     return;
   }
+  const scroller = this._overviewContentScroller?.();
+  const top = scroller?.scrollTop;
   const filtersTop = page.querySelector(".am-filters")?.scrollTop;
   page.innerHTML = rulePage(rulesContext(this, this._ensureRulesTableState()));
   this._hydrateRulesPanel();
   const filters = page.querySelector(".am-filters");
   if (filters && filtersTop) filters.scrollTop = filtersTop;
+  if (scroller) scroller.scrollTop = top;
   this._refreshUiState();
 }
 

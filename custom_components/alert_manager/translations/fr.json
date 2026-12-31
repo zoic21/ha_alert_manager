@@ -1491,12 +1491,12 @@
     "tabs": {
       "automatic": "Surveillance automatique",
       "coherence": "Cohérence",
-      "history": "Analyse",
+      "history": "Historique",
       "overview": "Alertes",
       "rules": "Règles personnalisées",
       "settings": "Configuration",
       "short_overview": "Alertes",
-      "short_history": "Analyse",
+      "short_history": "Historique",
       "short_coherence": "Contrôle",
       "short_rules": "Règles",
       "short_settings": "Config."
