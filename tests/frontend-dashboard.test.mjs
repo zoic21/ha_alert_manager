@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { connectDashboard } from "../frontend-src/api/dashboard.js";
+import { ALERT_APPEARANCE } from "../frontend-src/utils/constants.js";
 import { dashboardLayout } from "../frontend-src/dashboard/layout.js";
 import { dashboardGroups, dashboardTarget } from "../frontend-src/dashboard/groups.js";
 import { openAlertDeepLink, filteredTableRows, filterCount, filterValues, historyFacetOptions, renderFilterPane, renderFacetFilter } from "../frontend-src/components/alert-table.js";
@@ -549,9 +550,9 @@ test("legacy single-row styles cannot clip strip text or squeeze tile names behi
   card._value = { status: "ready", snapshot: { alerts } };
   card.setConfig({ alert_styles: css });
   const [styles, band] = card.shadowRoot.innerHTML.split("</style>");
-  assert.match(styles, /\.tiles \.alert-tile\s*\{[^}]*height: auto;/);
+  assert.match(styles, /\.tiles \.alert-tile, \.tile-tail > \.overflow\s*\{[^}]*height: 56px;/);
   assert.match(styles, /\.tiles a\s*\{[^}]*height: 100%;/);
-  assert.match(styles, /\.band :where\(\.tiles:has\(\.alert-reading\)\) \.tile\s*\{[^}]*display: grid/);
+  assert.match(styles, /\.alert-tile \.tile\s*\{[^}]*grid-template-columns: auto minmax\(0, 1fr\);/);
   assert.match(band, /class="band"/);
   assert.equal((band.match(/class="name alert-title"/g) ?? []).length, 5);
   assert.equal((band.match(/class="message alert-message"/g) ?? []).length, 5);
@@ -562,7 +563,9 @@ test("legacy single-row styles cannot clip strip text or squeeze tile names behi
   card._render();
   const [tileStyles, tiles] = card.shadowRoot.innerHTML.split("</style>");
   assert.match(tileStyles, /\.alert-tile \.tile\s*\{[^}]*display: grid;/);
-  assert.match(tileStyles, /\.tile \.am-signature\s*\{[^}]*grid-area: 2 \//);
+  assert.match(tileStyles, /\.tile-meta\s*\{[^}]*display: flex;/);
+  assert.match(tileStyles, /\.tile \.am-signature\s*\{[^}]*max-width: 76px;/);
+  assert.match(tileStyles, /\.tile \.name,[^{]*\{[^}]*white-space: nowrap;/);
   assert.doesNotMatch(tiles, /class="band"/);
   assert.match(tiles, />Valve 0<\/div>/);
   assert.match(tiles, /class="alert-reading"[^>]*>5<small> %<\/small>/);
@@ -1284,7 +1287,21 @@ test("dashboard readings use HA formatting, escape units and skip binary and unk
   assert.doesNotMatch(markup, /<W>|42<small>/);
 });
 
-test("dashboard battery tiles and strips share the recorded threshold and retain the device name", () => {
+test("every alert type uses the compact tile with optional age and a wave beside the message", () => {
+  const card = new AlertManagerCard();
+  card._width = 340;
+  for (const type of Object.keys(ALERT_APPEARANCE)) {
+    const item = alert(type, { type, value: 5, condition: "Device needs attention" });
+    card._value = { status: "ready", snapshot: { alerts: [item] } };
+    card.setConfig({ show_age: true });
+    const markup = card.shadowRoot.innerHTML.split("</style>")[1];
+    assert.match(markup, /class="alert-tile"[^>]*><a class="tile alert-link"/, type);
+    assert.match(markup, /class="name alert-title"[^>]*>[^<]+<\/div>\s*<div class="tile-meta">/, type);
+    assert.match(markup, /class="message alert-message with-age"[^>]*>.*<ha-relative-time .*<\/div>\s*<span class="am-bars am-signature"/, type);
+  }
+});
+
+test("battery tiles and strips put the level beside the icon and the recorded threshold in a tooltip", () => {
   const card = new AlertManagerCard();
   card.hass = { locale: { language: "fr" } };
   const cell = alert("switch", { device_name: "Chambre Hue dimmer switch 2", value: 5, unit: "%",
@@ -1295,22 +1312,21 @@ test("dashboard battery tiles and strips share the recorded threshold and retain
   const markup = () => card.shadowRoot.innerHTML.split("</style>")[1];
   function checkLevel() {
     assert.match(markup(), />Chambre Hue dimmer switch 2<\/div>/);
-    assert.match(markup(), />5<small> %<\/small>/);
-    assert.equal(markup().match(/class="am-meter/g)?.length, 1);
-    assert.match(markup(), /am-battery has-threshold" aria-hidden="true" style="--filled:5%;--threshold:5%"/);
-    assert.match(markup(), /Seuil ≤ 5 %/);
+    assert.equal(markup().match(/class="alert-icons battery-badge"/g)?.length, 1);
+    assert.match(markup(), /class="alert-icons battery-badge"[^>]*>\s*<ha-icon [^>]+><\/ha-icon>\s*<span class="alert-reading" title="5 % · Seuil ≤ 5 %">5<small> %<\/small>/);
+    assert.match(markup(), />Batterie faible<\/div>/);
+    assert.doesNotMatch(markup(), /am-meter|battery-summary|battery-gauge/);
   }
   checkLevel();
-  assert.match(markup(), /class="battery-summary"/);
   assert.equal(markup().match(/class="am-bars am-signature"/g)?.length, 2);
   card._width = 390;
   card._render();
   checkLevel();
   assert.match(markup(), /class="band-wave"/);
-  assert.doesNotMatch(markup(), /class="battery-summary"/);
+  assert.doesNotMatch(markup().split('id="dashboard-items"')[1], /am-signature/);
 });
 
-test("battery meters require a single valid percentage and never invent a threshold", () => {
+test("battery badges require a single valid percentage and never invent a threshold", () => {
   const card = new AlertManagerCard();
   card.hass = { locale: { language: "en" } };
   const render = (value, threshold, extra = {}, others = []) => {
@@ -1320,20 +1336,23 @@ test("battery meters require a single valid percentage and never invent a thresh
     card.setConfig({});
     return card.shadowRoot.innerHTML.split("</style>")[1];
   };
-  assert.match(render("0", 0), /--filled:0%;--threshold:0%/);
-  assert.match(render(100, 100), /--filled:100%;--threshold:100%/);
+  assert.match(render("0", 0), /title="0 % · Threshold ≤ 0%">0<small> %<\/small>/);
+  assert.match(render(100, 100), /title="100 % · Threshold ≤ 100%">100<small> %<\/small>/);
   assert.match(render(3.2, "12.5"), /Threshold ≤ 12\.5%/);
   for (const invalid of [undefined, null, "", " ", false, -1, 101, "5%;color:red"]) {
     const missing = render(5, invalid);
-    assert.match(missing, /--filled:5%"/);
+    assert.match(missing, /class="alert-icons battery-badge"/);
+    assert.match(missing, /title="5 %">5<small> %<\/small>/);
     assert.doesNotMatch(missing, /has-threshold|--threshold:|Threshold ≤/);
-    assert.doesNotMatch(render(invalid, 15), /battery-gauge|class="alert-reading"/);
+    assert.doesNotMatch(render(invalid, 15), /battery-badge|class="alert-reading"/);
   }
-  assert.doesNotMatch(render(1, 15, { condition_key: "automatic.battery_low" }), /battery-gauge|class="alert-reading"/);
-  assert.doesNotMatch(render(3, 5, { unit: "V" }), /battery-gauge/);
+  assert.doesNotMatch(render(1, 15, { condition_key: "automatic.battery_low" }), /battery-badge|class="alert-reading"/);
+  const voltage = render(3, 5, { unit: "V" });
+  assert.doesNotMatch(voltage, /battery-badge|Threshold ≤/);
+  assert.match(voltage, />3<small> V<\/small>/);
   const grouped = render(5, 15, {}, [alert("other", { device_id: "one", value: 12 })]);
   assert.match(grouped, />2<small> alerts<\/small>/);
-  assert.doesNotMatch(grouped, /battery-gauge|battery-summary/);
+  assert.doesNotMatch(grouped, /battery-badge|Threshold ≤/);
 });
 
 test("keyboard focus moves to +N after native slots render when a tile no longer fits", (t) => {

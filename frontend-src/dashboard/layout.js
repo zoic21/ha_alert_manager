@@ -1,5 +1,6 @@
 // The measured width is the host's content box, independent of the current
 // layout. Switching to the band must never change the threshold back.
+export const TILE_HEIGHT = 56;
 export const TILE_GAP = 12;
 export const STACK_WIDTH = 520;
 export const OVERFLOW_WIDTH = 64;

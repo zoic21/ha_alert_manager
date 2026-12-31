@@ -1,7 +1,7 @@
 import "./frontend-ready.js";
 import { navigate } from "../utils/navigation.js";
 import { connectDashboard } from "../api/dashboard.js";
-import { batteryMeter } from "../components/battery-meter.js";
+import { batteryPercent } from "../components/battery-meter.js";
 import { liveSignature } from "../components/alert-signature.js";
 import { ALERT_APPEARANCE, AUTOMATIC_ALERT_APPEARANCE } from "../utils/constants.js";
 import { esc } from "../utils/escaping.js";
@@ -9,7 +9,7 @@ import { conditionText, date, displayValue, durationText, entityDisplayName } fr
 import { DASHBOARD_MOBILE_QUERY, dashboardStyles } from "../styles/dashboard-styles.js";
 import { dashboardText } from "./translations.js";
 import { dashboardGroups, dashboardName, dashboardTarget } from "./groups.js";
-import { dashboardLayout } from "./layout.js";
+import { dashboardLayout, TILE_HEIGHT } from "./layout.js";
 import { AlertManagerCardEditor, dashboardIconColor, validateDashboardConfig } from "./editor.js";
 
 const dashboardSignature = liveSignature(true);
@@ -77,7 +77,7 @@ export class AlertManagerCard extends HTMLElement {
   get preview() { return this._preview; }
   set editMode(value) { this.preview = value; }
   getCardSize() {
-    return this.hidden ? 0 : Math.max(1, Math.ceil((this.getBoundingClientRect?.().height || 80) / 50));
+    return this.hidden ? 0 : Math.max(1, Math.ceil((this.getBoundingClientRect?.().height || TILE_HEIGHT) / 50));
   }
   getGridOptions() { return { columns: 12, min_columns: 3 }; }
   connectedCallback() {
@@ -138,7 +138,7 @@ export class AlertManagerCard extends HTMLElement {
     const alertType = Object.hasOwn(ALERT_APPEARANCE, type) ? type : "alert";
     return `<ha-icon class="alert-icon" icon="${ALERT_APPEARANCE[alertType].icon}" data-alert-type="${alertType}" role="img" aria-label="${name}" title="${name}"></ha-icon>`;
   }
-  _reading(group) {
+  _reading(group, percentage) {
     if (group.alerts.length > 1) {
       const count = group.alerts.length;
       return `<span class="alert-reading">${count}<small> ${esc(this._t("dashboard.alerts"))}</small></span>`;
@@ -146,14 +146,18 @@ export class AlertManagerCard extends HTMLElement {
     const [alert] = group.alerts;
     const params = alert.condition_params ?? {};
     const analysis = ["period", "anomaly"].includes(alert.source) && Number.isFinite(params.value);
-    const value = analysis ? params.value : alert.value;
+    const value = percentage ? batteryPercent(alert.value) : analysis ? params.value : alert.value;
     if (!["battery", "rule"].includes(alert.type) || alert.condition_key === "automatic.battery_low"
       || !["number", "string"].includes(typeof value)
       || !String(value).trim() || !Number.isFinite(Number(value))) return "";
     const unit = analysis ? params.unit : alert.unit || (alert.type === "battery" ? "%" : "");
     const text = displayValue.call(this, value, unit, alert.entity_id);
     const number = unit && text.endsWith(unit) ? text.slice(0, -unit.length).trimEnd() : text;
-    return `<span class="alert-reading" title="${esc(text)}">${esc(number)}${number !== text ? `<small> ${esc(unit)}</small>` : ""}</span>`;
+    const threshold = percentage ? batteryPercent(params.threshold) : null;
+    const title = threshold === null ? text : text + " · " + this._t("dashboard.battery_threshold", {
+      value: threshold.toLocaleString(this._language),
+    });
+    return `<span class="alert-reading" title="${esc(title)}">${esc(number)}${number !== text ? `<small> ${esc(unit)}</small>` : ""}</span>`;
   }
   _summary(groups) {
     const count = groups.reduce((sum, group) => sum + group.alerts.length, 0);
@@ -177,14 +181,9 @@ export class AlertManagerCard extends HTMLElement {
       : entityDisplayName(this._hass, alert.entity_id, alert.name || alert.device_name || alert.rule_name || alert.entity_id || this._t("dashboard.alert"));
     const count = alert.condition_params?.count ?? alert.value;
     const fullMessage = (alert.type === "rule" && alert.message) || conditionText.call(this, alert) || alert.message || this._typeName(alert.type);
-    const rawReading = this._reading(group);
-    const batteryLevel = !multiple && alert.type === "battery" && rawReading && (!alert.unit || alert.unit === "%");
-    const meter = batteryLevel ? batteryMeter(alert.value, alert.condition_params?.threshold) : null;
-    const reading = batteryLevel && !meter ? "" : rawReading;
-    const threshold = meter?.threshold == null ? "" : esc(this._t("dashboard.battery_threshold", {
-      value: meter.threshold.toLocaleString(this._language),
-    }));
-    const gauge = meter ? `<div class="battery-gauge">${meter.markup}${threshold ? `<span>${threshold}</span>` : ""}</div>` : "";
+    const percentage = !multiple && alert.type === "battery" && (!alert.unit || alert.unit === "%");
+    const reading = this._reading(group, percentage);
+    const batteryBadge = percentage && !!reading;
     let message = fullMessage;
     if (multiple) {
       message = group.types.map((type) => type === "battery" ? this._t("dashboard.low_battery")
@@ -196,12 +195,10 @@ export class AlertManagerCard extends HTMLElement {
     }
     const age = this._config.show_age && group.oldest !== null && Number.isFinite(group.oldest)
       ? `<span class="age alert-age"><ha-relative-time data-age="${esc(new Date(group.oldest).toISOString())}"></ha-relative-time></span>` : "";
-    const icon = `<div class="alert-icons${multiple ? " types" : ""}" title="${esc(group.types.map((type) => this._typeName(type)).join(" · "))}">
+    const icon = `<div class="alert-icons${multiple ? " types" : batteryBadge ? " battery-badge" : ""}" title="${esc(group.types.map((type) => this._typeName(type)).join(" · "))}">
       ${multiple ? group.types.map((type) => this._icon(type)).join("") : this._icon(alert.type)}
+      ${batteryBadge ? reading : ""}
       ${multiple ? `<span class="alert-count" aria-hidden="true">${group.alerts.length}</span>` : ""}</div>`;
-    const measure = meter && !band
-      ? `<div class="battery-summary">${reading}${gauge}${dashboardSignature}</div>`
-      : reading + (band ? "" : dashboardSignature);
     const type = group.types[0];
     const tileType = group.types.length === 1 && Object.hasOwn(ALERT_APPEARANCE, type)
       ? ` data-alert-type="${type}"` : "";
@@ -209,9 +206,12 @@ export class AlertManagerCard extends HTMLElement {
       <ha-ripple></ha-ripple>
       ${icon}
       <div class="content alert-content"><div class="name alert-title" title="${esc(fullName)}">${esc(name)}</div>
-      ${message || age ? `<div class="message alert-message${age ? " with-age" : ""}" title="${esc(multiple ? message : fullMessage)}">${age ? `${message ? `<span class="message-text">${esc(message)}</span>` : ""}${age}` : esc(message)}</div>` : ""}
-        ${band ? gauge : ""}</div>
-      ${measure}
+        <div class="tile-meta">
+          ${message || age ? `<div class="message alert-message${age ? " with-age" : ""}" title="${esc(multiple ? message : fullMessage)}">${age ? `${message ? `<span class="message-text">${esc(message)}</span>` : ""}${age}` : esc(message)}</div>` : ""}
+          ${band ? "" : dashboardSignature}
+        </div>
+      </div>
+      ${batteryBadge ? "" : reading}
       ${band ? "" : `<ha-icon class="tile-chevron" icon="mdi:chevron-right" aria-hidden="true"></ha-icon>`}
     </a></ha-card>`;
   }

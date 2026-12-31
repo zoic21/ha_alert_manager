@@ -1,4 +1,4 @@
-import { batteryMeter } from "./battery-meter.js";
+import { batteryPercent } from "./battery-meter.js";
 import { esc } from "../utils/escaping.js";
 
 export function renderAlertMeter(row, { t, number, monitoring, remaining, duration, archived }, value = row.rawValue) {
@@ -13,11 +13,11 @@ export function renderAlertMeter(row, { t, number, monitoring, remaining, durati
       ${timed ? '<div aria-hidden="true" class="am-meter am-delay"></div>' : ""}`;
   }
   if (row.alertType !== "battery" || row.source?.condition_key !== "automatic.battery") return "";
-  const meter = batteryMeter(value, row.source.condition_params?.threshold);
-  if (meter && meter.threshold !== null) {
-    const { level, threshold } = meter;
+  const level = batteryPercent(value);
+  const threshold = batteryPercent(row.source.condition_params?.threshold);
+  if (level !== null && threshold !== null) {
     return `${archived ? `<small class="alert-details-recorded">${esc(t("alert_details.trigger_value"))}</small>` : ""}<div class="am-value"><strong>${esc(number(level))}<small> %</small></strong><small>${esc(t("activity.threshold", { value: number(threshold) }))}</small></div>
-      ${meter.markup}`;
+      <div class="am-meter am-battery" aria-hidden="true" style="--filled:${level}%;--threshold:${threshold}%"></div>`;
   }
   return "";
 }

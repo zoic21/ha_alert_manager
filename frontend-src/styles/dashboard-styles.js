@@ -1,6 +1,6 @@
-import { alertMeterStyles, signatureCardStyles } from "./signature-styles.js";
+import { signatureCardStyles } from "./signature-styles.js";
 import { ALERT_MANAGER_CORAL, ALERT_APPEARANCE, alertThemeColor } from "../utils/constants.js";
-import { OVERFLOW_WIDTH, STACK_WIDTH, TILE_GAP } from "../dashboard/layout.js";
+import { OVERFLOW_WIDTH, STACK_WIDTH, TILE_GAP, TILE_HEIGHT } from "../dashboard/layout.js";
 
 export const DASHBOARD_MOBILE_QUERY = "(max-width: 600px)";
 
@@ -44,42 +44,61 @@ export const dashboardStyles = `
     outline-offset: -3px;
     border-radius: var(--ha-card-border-radius, 12px);
   }
-  /* Legacy alert_styles can fix both the card and the link to one row.
-     Keep the layout intrinsic so the label and wave cannot be clipped. */
-  .tiles .alert-tile { height: auto; }
-  .tiles a { height: 100%; }
-  .alert-tile .tile { display: grid; padding-block: var(--am-tile-padding-block, 14px); }
-  .tile {
-    grid-template-columns: auto minmax(0, 1fr) 18px;
-    grid-template-rows: 1fr auto;
-    gap: 14px 10px;
-    padding-inline: 16px;
-    min-height: 124px;
+  /* Size the surface including its border. The same row also fits legacy
+     alert_styles with a 54px link and a 1px card border. */
+  .tiles .alert-tile, .tile-tail > .overflow { height: ${TILE_HEIGHT}px; }
+  .tiles a { height: 100%; min-height: 0; }
+  .alert-tile .tile {
+    display: grid; grid-auto-flow: column; grid-template-columns: auto minmax(0, 1fr);
+    gap: 8px; padding: 0 9px;
   }
-  .content { flex: 1; min-width: 0; }
-  .name, .message, .age, .alert-reading { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .name { font-size: var(--signature-name-font-size, 15px); font-weight: 600; line-height: 1.3; }
-  .message { color: var(--secondary-text-color); font-size: 13px; line-height: 1.4; margin-top: 2px; }
-  [data-grouped="true"] .message { font-size: 12px; }
-  .message-text, .age { display: block; overflow: hidden; text-overflow: ellipsis; }
+  .content { min-width: 0; }
+  .tile .name, .message, .age, .alert-reading, .message-text {
+    display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .name {
+    font-size: var(--signature-name-font-size, 14px); font-weight: var(--signature-font-weight-semibold, 600);
+    letter-spacing: -.2px; line-height: 1.3;
+  }
+  .tile-meta { display: flex; align-items: center; gap: 10px; margin-top: 1px; }
+  .message { color: var(--secondary-text-color); font-size: var(--signature-secondary-font-size, 13px); line-height: 1.25; }
+  .tile .with-age { font-size: 12px; line-height: 15px; }
+  .age { font-size: var(--signature-caption-font-size, 12px); }
   .alert-reading {
     color: var(--primary-text-color);
-    font-size: 28px; font-weight: 600; line-height: 1.2;
-    min-width: 0; max-width: calc(60cqi - 40px); grid-area: 2 / 1 / 3 / 3;
+    font-size: 17px; font-weight: 600; line-height: 1.2;
+    max-width: 33cqi;
   }
-  .alert-reading small { font-size: 15px; font-weight: 500; }
-  .tile-chevron { grid-area: 1 / 3; color: var(--secondary-text-color); --mdc-icon-size: 18px; }
+  .alert-reading small { font-size: 12px; font-weight: 500; }
+  .tile-chevron { color: var(--secondary-text-color); --mdc-icon-size: 16px; }
   .alert-icons {
-    display: flex; align-items: center; justify-content: center; flex: none;
-    position: relative; width: 40px; min-height: 40px;
-    border-radius: var(--signature-icon-border-radius, 11px); background: color-mix(in srgb, var(--alert-icon-color) 12%, transparent);
+    display: flex; align-items: center; justify-content: center;
+    position: relative; width: 36px; height: 36px;
+    border-radius: var(--signature-icon-border-radius, 12px); background: color-mix(in srgb, var(--alert-icon-color) 14%, transparent);
   }
-  .alert-count { display: none; }
   .alert-icon { color: var(--alert-icon-color); --mdc-icon-size: 22px; }
+  .tile .battery-badge {
+    display: flex; width: auto; gap: 2px; padding: 0 9px 0 6px; box-sizing: border-box;
+    background: color-mix(in srgb, var(--alert-icon-color) 16%, transparent);
+  }
+  .battery-badge .alert-icon { --mdc-icon-size: 18px; }
+  .battery-badge .alert-reading { font-size: 21px; font-weight: 700; letter-spacing: -.4px; }
+  [data-automatic-colors] .battery-badge :is(.alert-icon, .alert-reading) {
+    color: color-mix(in srgb, var(--alert-icon-color) 38%, var(--primary-text-color));
+  }
   .types { flex-wrap: wrap; }
-  .types:has(.alert-icon + .alert-icon) .alert-icon { --mdc-icon-size: 18px; }
-  .types:has(ha-icon:nth-of-type(2):last-of-type) .alert-icon:first-child { align-self: flex-start; margin-top: 3px; }
-  .types ha-icon:nth-of-type(2):last-of-type { align-self: flex-end; margin-bottom: 3px; }
+  .types:has(.alert-icon + .alert-icon) .alert-icon { --mdc-icon-size: 16px; }
+  .types .alert-icon:nth-of-type(n+5) { display: none; }
+  .alert-count {
+    position: absolute; top: -4px; inset-inline-end: -4px;
+    padding: 0 4px; min-width: 17px; box-sizing: border-box; border-radius: 10px;
+    font-size: 11px; font-weight: 600; line-height: 17px; text-align: center;
+    color: var(--card-background-color); background: var(--primary-text-color);
+  }
+  /* The badge shows the count. Keep the localized count for assistive technology. */
+  [data-grouped="true"] .alert-reading {
+    position: absolute; width: 1px; height: 1px; clip-path: inset(50%);
+  }
   ${Object.entries(ALERT_APPEARANCE).map(([type, { color }]) => (
     `:where([data-automatic-colors]) [data-alert-type="${type}"] { --alert-icon-color: ${alertThemeColor(color)}; }`
   )).join("\n  ")}
@@ -90,16 +109,24 @@ export const dashboardStyles = `
     background: linear-gradient(color-mix(in srgb, var(--coral) 74%, var(--primary-text-color)), var(--coral));
     box-shadow: 0 0 8px color-mix(in srgb, var(--coral) 34%, transparent);
   }
-  .tile .am-signature { grid-area: 2 / 2 / 3 / 4; width: min(104px, 58%); justify-self: end; transform: scaleY(.8); }
-  .tile:has(.alert-reading) .am-signature { max-width: 40cqi; }
-  .tile:not(:has(.alert-reading)) .am-signature { grid-column: 1 / -1; width: 70%; justify-self: center; }
-  @container tile (max-width: 268px) {
-    .tile { grid-template-columns: auto minmax(0, 1fr); gap: 12px 9px; --am-tile-padding-block: 12px; padding-inline: 12px; }
-    .tile .am-signature { grid-column: 2; width: 53%; }
+  .tile .am-signature {
+    flex: 1 0 34px; max-width: 76px; height: 16px; transform: scaleY(.46); opacity: .72;
+  }
+  @container tile (max-width: 300px) {
     .tile-chevron { display: none; }
-    .alert-reading { font-size: 24px; }
-    .name { font-size: var(--signature-name-font-size, 14px); }
-    .message { font-size: 12px; }
+    .alert-tile .tile { gap: 6px; padding-inline: 8px; }
+    .tile .name { font-size: var(--signature-name-font-size, 13px); }
+    .tile .message { font-size: 12px; }
+    .tile-meta { gap: 6px; }
+  }
+  @container tile (max-width: 240px) {
+    .tile .battery-badge { padding-inline: 4px 6px; }
+    .battery-badge .alert-reading { font-size: 18px; }
+    .tile > .alert-reading { font-size: 14px; }
+    .tile .am-signature { flex-basis: 26px; max-width: 40%; }
+  }
+  @container tile (max-width: 198px) {
+    .tile .am-signature { display: none; }
   }
 
   .band-toggle { display: block; width: 100%; --primary-color: var(--coral); }
@@ -123,19 +150,8 @@ export const dashboardStyles = `
   .band-wave .am-signature:last-child { mask-image: linear-gradient(to left, #0003, black); }
   .band .tiles { gap: 0; border-top: 1px solid var(--divider-color); }
   .band .alert-tile { max-width: none; background: none; border: none; border-radius: 0; box-shadow: none; }
-  .band .tile { display: flex; min-height: 74px; gap: 10px; padding: 12px 14px; }
-  .band .alert-reading { font-size: 21px; max-width: 40%; }
-  .band .alert-reading small { font-size: 13px; }
   .band .tiles > :not(:first-child) .tile::before, .band .more::before {
     content: ""; position: absolute; inset: 18% auto 18% 0; width: 1px; background: var(--divider-color);
-  }
-  @container tile (max-width: 294px) {
-    /* Only reserve a second row if a visible item needs room for a reading. */
-    .band :where(.tiles:has(.alert-reading)) .tile {
-      display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px; padding: 12px;
-    }
-    .band .content { grid-area: 2 / 1 / 3 / 3; }
-    .band .alert-reading { grid-area: 1 / 2; max-width: 100%; text-align: end; }
   }
   .tile-tail > .overflow {
     flex: 0 0 ${OVERFLOW_WIDTH}px; align-self: stretch;
@@ -151,8 +167,6 @@ export const dashboardStyles = `
     .band-wave .am-signature:not(:nth-child(2)) { display: none; }
     .band .tiles { flex-direction: column; }
     .band .alert-tile, .band .tile-tail > .overflow { flex: auto; }
-    .band .tile { display: flex; min-height: 66px; padding: 10px 12px; gap: 9px; }
-    .band .alert-reading { max-width: 35%; font-size: 19px; }
     .band .tiles > :not(:first-child) .tile::before, .band .more::before {
       inset: 0 14px auto 61px; width: auto; height: 1px;
     }
@@ -160,17 +174,6 @@ export const dashboardStyles = `
   }
   @container dashboard (max-width: 451px) {
     .alert-tile { max-width: 390px; }
-    .tile {
-      min-height: 80px; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-rows: auto auto;
-      --am-tile-padding-block: 10px; padding-inline: 12px; gap: 2px 9px;
-    }
-    .tile-chevron { display: none; }
-    .alert-icons, .content { grid-row: 1 / 3; }
-    .alert-reading { grid-area: 1 / 3; font-size: 20px; text-align: end; max-width: 30cqi; }
-    .tile .am-signature, .tile:not(:has(.alert-reading)) .am-signature { grid-area: 2 / 3; height: 22px; width: min(76px, 25cqi); transform: scaleY(.6); }
-    .tile:not(:has(.alert-reading)) .am-signature { grid-row: 1 / 3; }
-    .name { font-size: var(--signature-name-font-size, 14px); }
-    .message { font-size: 12px; }
   }
   @container dashboard (max-width: 409px) {
     .total { display: none; }
@@ -178,48 +181,5 @@ export const dashboardStyles = `
   }
   @container dashboard (max-width: 319px) {
     .band-heading small { display: none; }
-  }
-  @container tile (max-width: 198px) {
-    .tile { --am-tile-padding-block: 8px; padding-inline: 8px; grid-template-columns: auto minmax(0, 1fr); }
-    .content, .alert-icons { grid-row: 1; }
-    .alert-reading { grid-area: 2 / 1 / 3 / 3; text-align: start; max-width: 50%; }
-    .tile .am-signature, .tile:not(:has(.alert-reading)) .am-signature { grid-area: 2 / 2; width: min(64px, 38cqi); }
-  }
-
-  ${alertMeterStyles}
-  .tile:has(.battery-gauge) .name {
-    white-space: normal; overflow-wrap: anywhere;
-    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
-  }
-  .battery-gauge { min-width: 0; color: var(--secondary-text-color); font-size: 12px; }
-  .battery-summary {
-    display: grid; grid-area: 2 / 1 / 3 / -1; align-items: center;
-    grid-template-columns: auto minmax(0, 1fr) auto; gap: 6px 12px;
-  }
-  .tile:has(.battery-summary) { row-gap: 8px; grid-template-rows: 1fr auto; }
-  .tile:has(.battery-summary) .alert-icons, .tile:has(.battery-summary) .content { grid-row: 1; }
-  .tile:has(.battery-summary) .content { grid-column: 2 / -2; }
-  .battery-summary .alert-reading {
-    grid-area: 1 / 1; max-width: none; font-size: clamp(26px, 10cqi, 32px); font-weight: 700; line-height: 1.05;
-  }
-  .battery-summary .alert-reading small { font-size: .6em; }
-  .tile .battery-summary .am-signature {
-    grid-area: 1 / 2; justify-self: center; width: min(100%, 74px); height: 24px;
-    transform: scaleY(.48); opacity: .6;
-  }
-  .battery-summary .battery-gauge { display: contents; }
-  .battery-summary .battery-gauge span { grid-area: 1 / 3; text-align: end; }
-  .battery-summary .am-meter { grid-area: 2 / 1 / 3 / -1; }
-  .band .battery-gauge { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
-  .band .am-meter { flex: 1; min-width: 0; }
-  .band .tile:has(.battery-gauge) .alert-reading { font-size: 25px; font-weight: 700; }
-  @container tile (max-width: 268px) {
-    .tile:has(.battery-summary) .content { grid-column: 2 / -1; }
-    .battery-summary { column-gap: 6px; }
-  }
-  @container tile (max-width: 200px) {
-    .tile .battery-summary .am-signature { display: none; }
-    .battery-summary { grid-template-columns: auto minmax(0, 1fr); }
-    .battery-summary .battery-gauge span { grid-column: 2; }
   }
 `;

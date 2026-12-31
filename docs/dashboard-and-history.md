@@ -114,7 +114,7 @@ alignment: left
 | `labels` | Include alerts matching any selected label ID; an empty list includes all labels. |
 | `exclude_labels` | Exclude alerts matching any selected label ID; exclusion takes precedence. |
 | `exclude_packs` | Hide alerts from the selected automatic rules before grouping. Use **Automatic rules to hide** in the visual editor. The YAML values are `unavailable`, `connectivity`, `unifi`, `battery`, `execution_errors`, `integration_errors`, `backups`, `system_health`, `flapping` and `update_available`. |
-| `show_age` | Show localized relative activation time next to the message; default `false`. |
+| `show_age` | Show localized relative activation time below the message; default `false`. |
 | `group_by_device` | Group matching alerts by device; default `true`. Without a device, each alert remains separate. |
 | `alignment` | `left`, `center` or `right`; default `left`. |
 | `alert_styles` | Optional CSS string applied after the default styles, inside this card only. Available as **Custom CSS** in the editor; see the selectors and Bubble example below. |
@@ -127,23 +127,27 @@ These settings belong to each card and are also available in the native visual e
 
 Backup alerts use a blue backup icon. System health alerts use a red heart with a pulse. Administrators can open the corresponding Home Assistant page from the alert details.
 
-The card measures its own width after filtering and grouping. Individual tiles
-share a single row when each has at least 220 px with 12 px gaps. A lone tile
-also fits in a narrower column. Individual tiles use a coral wave and one
-icon per alert type. When a tile groups several alerts, it shows their count.
+Each alert tile is **56 px high**, including its border. The same height
+applies to grouped alerts and items in the shared strip. The card measures
+the available width after filtering and grouping. Individual tiles share a
+row when each has at least 220 px with 12 px gaps. A lone tile also fits
+in a narrower column.
 
-In both tiles and the strip, a single battery alert shows the percentage
-and an orange gauge with a marker at the recorded alert threshold, if known.
-Devices that only report a low battery show a message without a percentage.
-On very narrow tiles, the wave gives way to the battery reading. A single
-rule alert shows its numeric value when available.
+The device name occupies the first line. The message and coral wave share
+the second line. The wave shrinks or disappears on narrow tiles to keep
+the text legible. Enabling `show_age` adds a compact third line within
+the same height. A grouped tile shows its alert count over the icons.
+
+A single battery alert shows the battery icon and percentage together.
+Hover over the percentage to see the recorded threshold, or open the
+details to see the gauge when both values are available. Devices that only
+report a low battery show a message without a percentage. A single rule
+alert shows its numeric value when available.
 
 When the row no longer fits, a single strip shares the wave across all items.
 Its header counts all matching active alerts, including those behind **+N**.
 It also shows the device count when all alerts are grouped by device and space
-allows. On narrow desktop tiles, the strip keeps text next to the icon when
-there are no readings. If a visible tile shows a value or a group count,
-the strip moves labels below the icons to make room.
+allows. Each item keeps its text next to the icon.
 Select the header to collapse or expand the strip. The card returns to
 tiles automatically as alerts clear or the dashboard column grows.
 
@@ -164,8 +168,9 @@ The panel and dashboard card use the same optional theme settings as Climate
 Manager and Wine Manager. Set `signature-card-border-radius`,
 `signature-card-border-color`, `signature-card-box-shadow`,
 `signature-icon-border-radius` and `signature-name-font-size` in your
-Home Assistant theme. No card configuration is required. The battery level
-uses the theme’s primary text color even when you customize the icon color.
+Home Assistant theme. No card configuration is required. The automatic
+battery badge mixes amber with the theme’s primary text color for contrast.
+When you customize the icon color, the percentage uses the primary text color.
 
 ### Custom CSS
 
@@ -174,10 +179,9 @@ alert tile backgrounds, borders, icons, text and spacing. Leave it empty to rest
 the default appearance. Each card has its own isolated stylesheet, applied after
 the default rules; it does not affect other cards or the Alert Manager panel.
 
-For compact tiles, use `min-height` and `padding-inline` on `.alert-link`.
-Leave the height and layout flexible so names, readings and waves can fit.
-The card takes precedence over single-class rules that set a fixed height on
-`.alert-tile` or `.alert-link`, or change the display mode of `.alert-link`.
+Keep the 56 px height and adjust horizontal spacing with `padding-inline`
+and `gap` on `.alert-tile .alert-link`. The built-in layout takes precedence
+over single-class rules that set the tile height or link layout.
 
 CSS specificity still applies. These selectors are the supported styling interface:
 
@@ -185,15 +189,17 @@ CSS specificity still applies. These selectors are the supported styling interfa
 | --- | --- |
 | `.alert-tile` | Alert tile surface (`ha-card`): background, border, rounding. |
 | `.alert-tile[data-grouped="true"]` | A tile containing more than one matching alert. |
-| `.alert-link` | Clickable tile content: padding, gap, minimum height. |
+| `.alert-link` | Clickable tile content. |
 | `.alert-icons` | Icon container; its tooltip lists the alert types. |
 | `.alert-icon` | Each alert type icon; use `.alert-icons .alert-icon` to override grouped icon sizing. |
-| `.alert-count` | Number of matching alerts in a grouped tile, hidden by default. |
+| `.alert-count` | Visible count of matching alerts on the grouped icon. |
+| `.battery-badge` | Battery icon and numeric percentage. |
 | `.alert-content` | Text container. |
+| `.tile-meta` | Message, optional age and individual wave. |
 | `.alert-title` | Device or alert name. |
 | `.alert-message` | Secondary text, including optional age. |
 | `.alert-age` | Relative time, when `show_age: true`. |
-| `.alert-reading` | Numeric value, unit or grouped alert count. |
+| `.alert-reading` | Numeric value and unit, or the localized group count for screen readers. |
 | `.band`, `.band-toggle`, `.band-wave` | Shared strip, header button and shared wave. |
 | `.dashboard`, `.tile-tail` | Card style scope and the last tile/overflow pair. |
 | `.overflow`, `.more`, `.overflow-chevron` | Overflow surface, link and chevron; also used with the startup hourglass. |
@@ -246,13 +252,12 @@ alert_styles: |
     border: none;
     box-shadow: none;
   }
-  .alert-link {
-    min-height: 62px;
-    padding: 8px;
+  .alert-tile .alert-link {
+    padding: 0 8px;
     gap: 10px;
     border-radius: inherit;
   }
-  .alert-icons {
+  .alert-icons:not(.battery-badge) {
     position: relative;
     display: grid;
     place-items: center;
@@ -262,7 +267,7 @@ alert_styles: |
     border-radius: 50%;
     background: color-mix(in srgb, var(--alert-icon-color) 6%, var(--bubble-base-color));
   }
-  .alert-icons .alert-icon {
+  .alert-icons:not(.battery-badge) .alert-icon {
     --mdc-icon-size: 24px;
     padding: 0;
     background: none;
@@ -305,14 +310,14 @@ alert_styles: |
 ```
 
 The example preserves tile limits, mobile wrapping, filtering, sorting, age,
-visibility, focus and navigation. Grouped tiles keep their textual alert count;
-the badge is decorative, and the icon container's tooltip lists all retained types.
+visibility, focus and navigation. Screen readers announce the group count once.
+The icon container's tooltip lists all retained types.
 
 ### Visibility, startup and mobile layout
 
 With no matching alerts, the card and its wrapper hide in standard Sections and Masonry views; custom layouts may behave differently.
 
-During startup, known active alerts remain visible with an **hourglass** while they are reevaluated. The hourglass shares the overflow bubble and opens the filtered **Alerts** view. On mobile, the bubble stays beside the last visible alert, which narrows to make room. Startup with no matching alerts displays nothing.
+During startup, known active alerts remain visible with an **hourglass** while they are reevaluated. The hourglass shares the overflow bubble and opens the filtered **Alerts** view. In a stacked strip, the bubble appears below the last visible alert. Startup with no matching alerts displays nothing.
 
 Loading, disabled monitoring and unavailability remain visible. Example alerts are displayed only in the editor, outside startup.
 

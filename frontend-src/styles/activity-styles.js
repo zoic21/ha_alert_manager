@@ -1,4 +1,4 @@
-import { alertMeterStyles, signatureCardStyles } from "./signature-styles.js";
+import { signatureCardStyles } from "./signature-styles.js";
 
 export const activityStyles = `
   .am-activity {
@@ -127,7 +127,9 @@ export const activityStyles = `
   .am-text { flex-wrap: wrap; }
   .am-text strong, .am-text small { text-align: start; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .am-text strong { font-size: var(--ha-font-size-xl, 20px); }
-  ${alertMeterStyles}
+  .am-meter { background: var(--am-line, var(--divider-color)); height: 7px; border-radius: 5px; position: relative; }
+  .am-meter::before { content: ""; display: block; width: var(--filled, 0%); height: 100%; background: var(--warning-color); border-radius: inherit; }
+  .am-battery::after { content: ""; position: absolute; left: min(var(--threshold), calc(100% - 2px)); height: 13px; top: -3px; border-left: 2px solid var(--primary-text-color); }
   .am-delay { mask-image: repeating-linear-gradient(to right, black 0 calc(6.6667% - 3px), transparent calc(6.6667% - 3px) 6.6667%); }
   .am-card footer { padding-top: 6px; border-top: 1px solid var(--am-line); flex-wrap: wrap; gap: 2px; }
   .am-card footer small, .am-activity .am-duration { display: flex; align-items: center; gap: 5px; }
