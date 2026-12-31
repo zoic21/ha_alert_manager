@@ -525,17 +525,22 @@ export const ruleEditorStyles = `
   .analysis-value span { font-size: var(--ha-font-size-m, 14px); }
   .analysis-summary span, .analysis-status, .analysis-reference { --mdc-icon-size: 16px; }
   .analysis-status {
+    color: var(--reading-color);
     font-size: var(--ha-font-size-s, 13px);
     font-weight: var(--ha-font-weight-medium, 500);
   }
-  .analysis-status.in-range { color: color-mix(in srgb, var(--success-color) 74%, var(--primary-text-color)); }
+  .analysis-reading:has(.analysis-status.in-range) {
+    --range-color: var(--success-color);
+    --reading-color: color-mix(in srgb, var(--range-color) 74%, var(--primary-text-color));
+  }
+  .analysis-reading:has(.analysis-status.in-range) .analysis-value { color: var(--primary-text-color); }
   .analysis-track {
     position: relative;
     margin: 10px 0;
     height: 9px;
     border-radius: 6px;
     background: linear-gradient(to right, var(--divider-color) 15%,
-      color-mix(in srgb, var(--success-color) 48%, var(--card-background-color)) 15% 85%,
+      color-mix(in srgb, var(--range-color, var(--secondary-text-color)) 48%, var(--card-background-color)) 15% 85%,
       var(--divider-color) 85%);
   }
   .analysis-track span {

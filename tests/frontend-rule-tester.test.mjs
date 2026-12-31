@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { renderRulePreview } from "../frontend-src/components/rule-preview.js";
+import { ruleEditorStyles } from "../frontend-src/styles/rule-editor-styles.js";
 
 globalThis.HTMLElement = class {
   constructor() { this.isConnected = true; }
@@ -890,11 +891,13 @@ test("the gauge compares the reading, not the alert state, and handles flat or m
     const markup = display(value);
     assert.match(markup, /No simulated alerts.*Last 24 hours/);
     assert.match(markup, /Within the usual range/);
+    assert.match(markup, /class="analysis-status in-range"/);
     assert.ok(markup.includes(`--analysis-position: ${position}%`));
     assert.doesNotMatch(markup, /analysis-coverage|rules\.analysis\./);
   }
   assert.match(display(-100), /Below the usual range[\s\S]*--analysis-position: 0%/);
   assert.match(display(100), /Above the usual range[\s\S]*--analysis-position: 100%/);
+  for (const value of [-100, 100]) assert.doesNotMatch(display(value), /analysis-status in-range/);
   const flat = display(0, { band: [0, 0, 0] });
   assert.match(flat, /Within the usual range[\s\S]*Median · 0 °C/);
   assert.doesNotMatch(flat, /analysis-track|NaN|Infinity/);
@@ -902,6 +905,16 @@ test("the gauge compares the reading, not the alert state, and handles flat or m
   assert.match(skipped, /Check not evaluated/);
   assert.doesNotMatch(skipped, /analysis-track|Within the usual range/);
   assert.doesNotMatch(display(0, { band: null }), /analysis-track|analysis-status/);
+});
+
+test("the simulation marker follows the range status and normal readings use the theme text color", () => {
+  const styles = ruleEditorStyles.replace(/\s+/g, " ");
+  const normal = ".analysis-reading:has(.analysis-status.in-range)";
+  assert.ok(styles.includes(normal + " { --range-color: var(--success-color); --reading-color: color-mix("));
+  assert.ok(styles.includes(normal + " .analysis-value { color: var(--primary-text-color);"));
+  assert.match(styles, /\.analysis-status \{[^}]*color: var\(--reading-color\)/);
+  assert.match(styles, /\.analysis-track span \{[^}]*background: var\(--reading-color\)/);
+  assert.match(styles, /\.analysis-track \{[^}]*var\(--range-color, var\(--secondary-text-color\)\)/);
 });
 
 test("multi-entity replay keeps each history, errors and limited episode list separate", () => {
