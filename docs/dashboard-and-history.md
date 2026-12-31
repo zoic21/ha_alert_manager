@@ -136,7 +136,10 @@ or the alert count for a group.
 When the row no longer fits, a single strip shares the wave across all items.
 Its header counts all matching active alerts, including those behind **+N**.
 It also shows the device count when all alerts are grouped by device and space
-allows. Select the header to collapse or expand the strip. The card returns to
+allows. On narrow desktop tiles, the strip keeps text next to the icon when
+there are no readings. If a visible tile shows a value or a group count,
+the strip moves labels below the icons to make room.
+Select the header to collapse or expand the strip. The card returns to
 tiles automatically as alerts clear or the dashboard column grows.
 
 Sorting runs before the tile limit. Grouped cards use the newest or oldest retained activation time for date sorting; equal values are ordered by stable identifiers. Updating an alert message does not change its activation date. Alphabetical sorting follows the Home Assistant language and the displayed name.
@@ -165,8 +168,13 @@ Use **Custom CSS** in the visual editor, or `alert_styles: |` in YAML, to change
 alert tile backgrounds, borders, icons, text and spacing. Leave it empty to restore
 the default appearance. Each card has its own isolated stylesheet, applied after
 the default rules; it does not affect other cards or the Alert Manager panel.
-CSS specificity still applies. Use the documented classes rather than relying on
-the internal element structure. These selectors are the supported styling interface:
+
+For compact tiles, use `min-height` and `padding-inline` on `.alert-link`.
+Leave the height and layout flexible so names, readings and waves can fit.
+The card takes precedence over single-class rules that set a fixed height on
+`.alert-tile` or `.alert-link`, or change the display mode of `.alert-link`.
+
+CSS specificity still applies. These selectors are the supported styling interface:
 
 | Selector / variable | Target |
 | --- | --- |

@@ -1077,7 +1077,6 @@ const dashboardStyles = `
     align-items: center;
     box-sizing: border-box;
     position: relative;
-    height: 100%;
     color: var(--primary-text-color);
     text-decoration: none;
     --ha-ripple-color: var(--alert-icon-color);
@@ -1089,12 +1088,16 @@ const dashboardStyles = `
     outline-offset: -3px;
     border-radius: var(--ha-card-border-radius, 12px);
   }
+  /* Legacy alert_styles can fix both the card and the link to one row.
+     Keep the layout intrinsic so the label and wave cannot be clipped. */
+  .tiles .alert-tile { height: auto; }
+  .tiles a { height: 100%; }
+  .alert-tile .tile { display: grid; padding-block: var(--am-tile-padding-block, 14px); }
   .tile {
-    display: grid;
     grid-template-columns: auto minmax(0, 1fr) 18px;
     grid-template-rows: 1fr auto;
     gap: 14px 10px;
-    padding: 14px 16px;
+    padding-inline: 16px;
     min-height: 124px;
   }
   .content { flex: 1; min-width: 0; }
@@ -1135,7 +1138,7 @@ const dashboardStyles = `
   .tile:has(.alert-reading) .am-signature { max-width: 40cqi; }
   .tile:not(:has(.alert-reading)) .am-signature { grid-column: 1 / -1; width: 70%; justify-self: center; }
   @container tile (max-width: 268px) {
-    .tile { grid-template-columns: auto minmax(0, 1fr); gap: 12px 9px; padding: 12px; }
+    .tile { grid-template-columns: auto minmax(0, 1fr); gap: 12px 9px; --am-tile-padding-block: 12px; padding-inline: 12px; }
     .tile .am-signature { grid-column: 2; width: 53%; }
     .tile-chevron { display: none; }
     .alert-reading { font-size: 24px; }
@@ -1171,7 +1174,10 @@ const dashboardStyles = `
     content: ""; position: absolute; inset: 18% auto 18% 0; width: 1px; background: var(--divider-color);
   }
   @container tile (max-width: 294px) {
-    .band .tile { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px; padding: 12px; }
+    /* Only reserve a second row if a visible item needs room for a reading. */
+    .band :where(.tiles:has(.alert-reading)) .tile {
+      display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px; padding: 12px;
+    }
     .band .content { grid-area: 2 / 1 / 3 / 3; }
     .band .alert-reading { grid-area: 1 / 2; max-width: 100%; text-align: end; }
   }
@@ -1198,7 +1204,10 @@ const dashboardStyles = `
   }
   @container dashboard (max-width: 451px) {
     .alert-tile { max-width: 390px; }
-    .tile { min-height: 80px; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-rows: auto auto; padding: 10px 12px; gap: 2px 9px; }
+    .tile {
+      min-height: 80px; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-rows: auto auto;
+      --am-tile-padding-block: 10px; padding-inline: 12px; gap: 2px 9px;
+    }
     .tile-chevron { display: none; }
     .alert-icons, .content { grid-row: 1 / 3; }
     .alert-reading { grid-area: 1 / 3; font-size: 20px; text-align: end; max-width: 30cqi; }
@@ -1215,7 +1224,7 @@ const dashboardStyles = `
     .band-heading small { display: none; }
   }
   @container tile (max-width: 198px) {
-    .tile { padding: 8px; grid-template-columns: auto minmax(0, 1fr); }
+    .tile { --am-tile-padding-block: 8px; padding-inline: 8px; grid-template-columns: auto minmax(0, 1fr); }
     .content, .alert-icons { grid-row: 1; }
     .alert-reading { grid-area: 2 / 1 / 3 / 3; text-align: start; max-width: 50%; }
     .tile .am-signature, .tile:not(:has(.alert-reading)) .am-signature { grid-area: 2 / 2; width: min(64px, 38cqi); }

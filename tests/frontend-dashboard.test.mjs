@@ -540,6 +540,35 @@ test("custom CSS is text in a card-local stylesheet and updates, survives render
   assert.match(card.shadowRoot.innerHTML, /class="alert-tile"/);
 });
 
+test("legacy single-row styles cannot clip strip text or squeeze tile names behind the wave", () => {
+  const card = new AlertManagerCard();
+  const css = ".alert-tile { height: 56px; } .alert-link { height: 54px; display: flex; padding: 0 9px; }";
+  const alerts = Array.from({ length: 10 }, (_, index) =>
+    alert("valve" + index, { device_name: "Valve " + index, type: "flapping", condition: "Unstable" }));
+  card._width = 1040;
+  card._value = { status: "ready", snapshot: { alerts } };
+  card.setConfig({ alert_styles: css });
+  const [styles, band] = card.shadowRoot.innerHTML.split("</style>");
+  assert.match(styles, /\.tiles \.alert-tile\s*\{[^}]*height: auto;/);
+  assert.match(styles, /\.tiles a\s*\{[^}]*height: 100%;/);
+  assert.match(styles, /\.band :where\(\.tiles:has\(\.alert-reading\)\) \.tile\s*\{[^}]*display: grid/);
+  assert.match(band, /class="band"/);
+  assert.equal((band.match(/class="name alert-title"/g) ?? []).length, 5);
+  assert.equal((band.match(/class="message alert-message"/g) ?? []).length, 5);
+  assert.match(band, /\+5<\/span>/);
+  assert.doesNotMatch(band, /class="alert-reading"/);
+
+  card._value.snapshot.alerts = [alerts[0], alert("switch", { value: 5, unit: "%" })];
+  card._render();
+  const [tileStyles, tiles] = card.shadowRoot.innerHTML.split("</style>");
+  assert.match(tileStyles, /\.alert-tile \.tile\s*\{[^}]*display: grid;/);
+  assert.match(tileStyles, /\.tile \.am-signature\s*\{[^}]*grid-area: 2 \//);
+  assert.doesNotMatch(tiles, /class="band"/);
+  assert.match(tiles, />Valve 0<\/div>/);
+  assert.match(tiles, /class="alert-reading"[^>]*>5<small> %<\/small>/);
+  assert.equal(card.shadowRoot.lastAppended.textContent, css);
+});
+
 test("custom styling keeps grouping, navigation, age, limits and startup with stable selectors", () => {
   const card = new AlertManagerCard();
   card.hass = { locale: { language: "fr" } };
