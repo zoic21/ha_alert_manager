@@ -135,13 +135,6 @@ export const responsiveStyles = `
     width: 100%;
     padding: 16px;
   }
-  :host([narrow]) .history-statistics-period {
-    gap: 4px;
-    font-size: 14px;
-  }
-  :host([narrow]) .history-statistics-toolbar ha-button::part(base) {
-    padding-inline: 8px;
-  }
 
   /* The companion app already provides the panel toolbar. Its native tabs
    * subpage still reserves another one in narrow mode, so only cancel that
@@ -353,7 +346,6 @@ export const responsiveStyles = `
     .rule-comparison, .rule-delay { grid-column: 2; font-size: var(--ha-font-size-s, 13px); }
     .rule-item { gap: 2px; padding-inline-end: 2px; }
     .am-rules .am-list-tools { margin: 12px 0 4px; gap: 4px; }
-    .am-rules .am-search { min-width: 0; }
     .am-rules .rule-group-heading { margin-top: 4px; }
     .co-top { grid-template-columns: minmax(0, 1fr) auto; gap: 4px; padding-block: 10px; }
     .co-top .am-signature { grid-column: 1/-1; grid-row: 2; height: 22px; transform: scale(.8,.62); }
@@ -406,17 +398,20 @@ export const responsiveStyles = `
     .am-list-tools { margin: 10px 0; }
     .am-search { flex-basis: 100%; gap: 5px; --toolbar-height: 42px; }
     #activity-filter ha-button::part(base) { font-size: 16px; gap: 1px; }
-    .am-range { grid-template-columns: repeat(3, 44px); gap: 0; }
+    .am-range { --am-period-width: 44px; gap: 0; }
     .am-range ha-button::part(base) { min-height: 33px; font-size: 12px; }
+  }
+  @container (max-width: 400px) {
+    .history-statistics-toolbar > ha-button::part(label) { display: none; }
+    .history-statistics-toolbar > ha-button::part(base) { padding-inline: 10px; }
   }
   @container (max-width: 445px) {
     .am-activity .am-card, .am-activity .am-journal { padding-inline: 12px; }
     .am-activity .am-card { padding-top: 12px; }
     .am-activity .am-row { gap: 7px; }
     .am-activity .am-primary strong, .am-activity .am-analysis strong { font-size: var(--ha-font-size-l, 16px); }
-    .am-activity .am-card .am-identity strong { font-size: var(--ha-font-size-m, 14px); }
+    .am-activity .am-card .am-identity strong { font-size: var(--signature-name-font-size, var(--ha-font-size-m, 14px)); }
     .am-activity .am-symbol { width: 35px; height: 35px; }
-    .am-activity .am-badge, .am-activity small { font-size: var(--ha-font-size-xs, 12px); }
     .am-card .am-badge { padding: 4px 6px; }
     .am-value strong { font-size: var(--ha-font-size-xl, 20px); }
     .am-activity .am-cards { gap: 10px; }

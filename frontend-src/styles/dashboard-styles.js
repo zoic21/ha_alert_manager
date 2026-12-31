@@ -1,3 +1,4 @@
+import { signatureCardStyles } from "./signature-styles.js";
 import { ALERT_MANAGER_CORAL, ALERT_APPEARANCE, alertThemeColor } from "../utils/constants.js";
 import { OVERFLOW_WIDTH, STACK_WIDTH, TILE_GAP } from "../dashboard/layout.js";
 
@@ -19,7 +20,8 @@ export const dashboardStyles = `
   [data-alignment="right"] .tiles { justify-content: flex-end; }
   .tile-tail { display: contents; }
   ha-card { display: block; overflow: hidden; box-sizing: border-box; min-width: 0; }
-  .alert-tile, .band { --ha-card-border-radius: var(--ha-border-radius-2xl, 20px); }
+  .alert-tile, .band {${signatureCardStyles}
+  }
   .alert-tile {
     container: tile / inline-size;
     flex: 1 1 0;
@@ -53,21 +55,21 @@ export const dashboardStyles = `
   }
   .content { flex: 1; min-width: 0; }
   .name, .message, .age, .alert-reading { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .name { font-size: 15px; font-weight: 600; line-height: 1.3; }
+  .name { font-size: var(--signature-name-font-size, 15px); font-weight: 600; line-height: 1.3; }
   .message { color: var(--secondary-text-color); font-size: 13px; line-height: 1.4; margin-top: 2px; }
   [data-grouped="true"] .message { font-size: 12px; }
   .message-text, .age { display: block; overflow: hidden; text-overflow: ellipsis; }
   .alert-reading {
+    color: var(--primary-text-color);
     font-size: 28px; font-weight: 600; line-height: 1.2;
     min-width: 0; max-width: calc(60cqi - 40px); grid-area: 2 / 1 / 3 / 3;
   }
   .alert-reading small { font-size: 15px; font-weight: 500; }
-  [data-alert-type="battery"] .alert-reading { color: var(--alert-icon-color); }
   .tile-chevron { grid-area: 1 / 3; color: var(--secondary-text-color); --mdc-icon-size: 18px; }
   .alert-icons {
     display: flex; align-items: center; justify-content: center; flex: none;
     position: relative; width: 40px; min-height: 40px;
-    border-radius: 13px; background: color-mix(in srgb, var(--alert-icon-color) 12%, transparent);
+    border-radius: var(--signature-icon-border-radius, 11px); background: color-mix(in srgb, var(--alert-icon-color) 12%, transparent);
   }
   .alert-count { display: none; }
   .alert-icon { color: var(--alert-icon-color); --mdc-icon-size: 22px; }
@@ -93,7 +95,7 @@ export const dashboardStyles = `
     .tile .am-signature { grid-column: 2; width: 53%; }
     .tile-chevron { display: none; }
     .alert-reading { font-size: 24px; }
-    .name { font-size: 14px; }
+    .name { font-size: var(--signature-name-font-size, 14px); }
     .message { font-size: 12px; }
   }
 
@@ -158,7 +160,7 @@ export const dashboardStyles = `
     .alert-reading { grid-area: 1 / 3; font-size: 20px; text-align: end; max-width: 30cqi; }
     .tile .am-signature, .tile:not(:has(.alert-reading)) .am-signature { grid-area: 2 / 3; height: 22px; width: min(76px, 25cqi); transform: scaleY(.6); }
     .tile:not(:has(.alert-reading)) .am-signature { grid-row: 1 / 3; }
-    .name { font-size: 14px; }
+    .name { font-size: var(--signature-name-font-size, 14px); }
     .message { font-size: 12px; }
   }
   @container dashboard (max-width: 409px) {

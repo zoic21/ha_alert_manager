@@ -12,7 +12,37 @@ export const baseStyles = `
   /* Keep the native navigation and overlays local to this panel. */
   :host > * {
     --primary-color: var(--coral);
-    --ha-color-fill-primary-quiet-resting: color-mix(in srgb, var(--coral) 10%, transparent);
+    /* HA and Web Awesome resolve their aliases before inheriting the panel accent. */
+    --am-soft: color-mix(in srgb, var(--coral) 10%, var(--card-background-color));
+    --am-hover: color-mix(in srgb, var(--coral) 16%, var(--card-background-color));
+    --mdc-theme-primary: var(--coral);
+    --mdc-theme-on-primary: var(--card-background-color);
+    --ha-color-text-link: var(--coral);
+    --ha-color-on-primary-loud: var(--card-background-color);
+    --ha-color-on-primary-normal: var(--coral);
+    --ha-color-on-primary-quiet: var(--coral);
+    --ha-color-border-primary-loud: var(--coral);
+    --ha-color-border-primary-normal: var(--coral);
+    --ha-color-border-primary-quiet: var(--am-soft);
+    --ha-color-fill-primary-loud-resting: var(--coral);
+    --ha-color-fill-primary-loud-hover: color-mix(in srgb, var(--coral) 85%, var(--primary-text-color));
+    --ha-color-fill-primary-loud-active: var(--coral);
+    --ha-color-fill-primary-normal-resting: var(--am-soft);
+    --ha-color-fill-primary-normal-hover: var(--am-hover);
+    --ha-color-fill-primary-normal-active: var(--am-soft);
+    --ha-color-fill-primary-quiet-resting: var(--am-soft);
+    --ha-color-fill-primary-quiet-hover: var(--am-hover);
+    --ha-color-fill-primary-quiet-active: var(--am-soft);
+    --wa-color-brand-on-loud: var(--card-background-color);
+    --wa-color-brand-on-normal: var(--coral);
+    --wa-color-brand-on-quiet: var(--coral);
+    --wa-color-brand-border-loud: var(--coral);
+    --wa-color-brand-border-normal: var(--coral);
+    --wa-color-brand-border-quiet: var(--am-soft);
+    --wa-color-brand-fill-loud: var(--coral);
+    --wa-color-brand-fill-normal: var(--am-soft);
+    --wa-color-brand-fill-quiet: var(--am-soft);
+    accent-color: var(--coral);
   }
   ha-label { --primary-color: var(--am-theme-primary); }
 

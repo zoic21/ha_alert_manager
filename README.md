@@ -75,6 +75,10 @@ The card shows one tile per device while the tiles fit on a single row.
 When space runs out, they share a collapsible strip with a coral wave.
 Individual tiles return as soon as they fit again.
 
+The panel and dashboard card honor optional Signature theme settings for
+rounded corners, borders, shadows and name size. Controls use coral accents.
+Icons keep their alert type color or the color you chose.
+
 ## Documentation
 
 The detailed guides are maintained **in English**:

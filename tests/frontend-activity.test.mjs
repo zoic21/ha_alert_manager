@@ -216,3 +216,42 @@ test("the panel and card share coral accents without replacing label and status 
   assert.match(styles, /\.am-badge\.resolved \{ --symbol: var\(--success-color\)/);
   assert.match(styles, /\.am-badge\.acknowledged \{ --symbol: var\(--info-color\)/);
 });
+
+test("the shared search row can shrink beside all archive tools and mobile captions stay readable", () => {
+  assert.match(activityStyles, /\.am-search\s*\{[^}]*min-width: 0;/);
+  assert.match(activityStyles, /\.am-search ha-input-search\s*\{[^}]*min-width: 0;/);
+  for (const selector of [".am-activity small", ".am-badge"]) {
+    const declaration = activityStyles.split(selector + " {")[1].split("}")[0];
+    assert.match(declaration, /font-size: var\(--ha-font-size-s,/);
+    assert.ok(!responsiveStyles.split("}").some((rule) =>
+      rule.includes(selector) && rule.includes("--ha-font-size-xs,")));
+  }
+});
+
+test("the panel and both dashboard layouts honor the same optional Signature theme", () => {
+  for (const styles of [activityStyles, dashboardStyles]) {
+    for (const key of ["card-border-radius", "icon-border-radius", "card-border-color", "card-box-shadow", "name-font-size"]) {
+      assert.ok(styles.includes(`var(--signature-${key},`), key);
+    }
+  }
+  assert.match(activityStyles, /\.am-activity ha-card\s*\{[^}]*--signature-card-border-radius/);
+  assert.match(dashboardStyles, /\.alert-tile, \.band\s*\{[^}]*--signature-card-border-radius/);
+  assert.match(dashboardStyles, /\.band \.alert-tile\s*\{[^}]*border: none;[^}]*box-shadow: none;/);
+});
+
+test("battery measurements use the theme text while icons keep their alert color", () => {
+  assert.match(dashboardStyles, /\.alert-reading\s*\{[^}]*color: var\(--primary-text-color\)/);
+  assert.doesNotMatch(dashboardStyles, /\[data-alert-type="battery"\] \.alert-reading/);
+  assert.match(dashboardStyles, /\.alert-icon\s*\{[^}]*color: var\(--alert-icon-color\)/);
+});
+
+test("HA and Web Awesome use local coral hover fills and all desktop drawers share a border", () => {
+  const styles = panelStyles();
+  const palette = styles.split(":host > * {")[1].split("}")[0];
+  assert.match(palette, /--am-soft: color-mix\(in srgb, var\(--coral\) 10%,/);
+  assert.match(palette, /--wa-color-brand-fill-quiet: var\(--am-soft\)/);
+  assert.match(palette, /--ha-color-fill-primary-quiet-hover: var\(--am-hover\)/);
+  assert.match(palette, /--ha-color-fill-primary-quiet-active: var\(--am-soft\)/);
+  assert.match(styles, /ha-card\.side-drawer\s*\{[^}]*border-color: var\(--primary-color/);
+  assert.doesNotMatch(styles, /\.side-drawer\.configuration-drawer\s*\{[^}]*border-color:/);
+});

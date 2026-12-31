@@ -40,7 +40,6 @@ export const settingsStyles = `
   @container (min-width: 741px) {
     .settings-page .settings-banner ha-button::part(base) { padding-inline: 14px; gap: 6px; }
   }
-  ha-card.side-drawer.configuration-drawer { border-color: var(--divider-color); }
   .configuration-drawer ha-dialog-header { container: settings-header / inline-size; }
   .configuration-drawer ha-button[slot="actionItems"] { margin-inline-end: 8px; }
   .configuration-drawer ha-button[slot="actionItems"]::part(base) {
@@ -403,7 +402,7 @@ export const settingsStyles = `
     white-space: pre-line;
   }
 
-  /* Coherence */
+  /* History */
   .history-panel {
     padding: 20px;
   }
@@ -418,12 +417,9 @@ export const settingsStyles = `
     flex: none;
     margin-inline-start: auto;
   }
-  .history-statistics-period {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 8px;
-    margin: 0;
+  .am-range.history-statistics-period {
+    --am-period-count: 2;
+    --am-period-width: 78px;
   }
   .history-statistics-cards, .history-statistics-leaders {
     display: flex;
@@ -439,12 +435,11 @@ export const settingsStyles = `
   }
   .history-statistics-summary {
     width: 100%;
-    margin-top: 24px;
+    margin-top: 16px;
   }
   .history-statistics-ranking {
     width: 360px;
     max-width: 100%;
-    padding: 20px;
   }
   .history-statistics-summary dl {
     display: grid;
@@ -517,8 +512,6 @@ export const settingsStyles = `
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     column-gap: 16px;
-    max-width: 1400px;
-    margin-inline: auto;
   }
   :host(:not([narrow])) .history-statistics-cards {
     display: contents;

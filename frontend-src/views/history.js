@@ -17,18 +17,17 @@ export function refreshHistoryData() {
 export function renderHistory(context) {
     const { readOnly = false, limit, t, statisticsOpen = false, statisticsDays = 7 } = context;
     if (limit === 0) {
-      return `<ha-card outlined class="history-empty"><div class="empty"><h2>${esc(t("history.disabled_title"))}</h2>${readOnly ? "" : `<p>${esc(t("history.disabled_help"))}</p>`}${readOnly ? "" : `<ha-button appearance="accent" variant="brand" data-action="open-history-settings">${esc(t("history.open_settings"))}</ha-button>`}</div></ha-card>`;
+      return `<section class="am-activity"><ha-card outlined class="history-empty"><div class="empty"><h2>${esc(t("history.disabled_title"))}</h2>${readOnly ? "" : `<p>${esc(t("history.disabled_help"))}</p>`}${readOnly ? "" : `<ha-button appearance="accent" variant="brand" data-action="open-history-settings">${esc(t("history.open_settings"))}</ha-button>`}</div></ha-card></section>`;
     }
-    const statisticsControls = statisticsOpen ? `
-      <div class="history-statistics-period" role="group" aria-label="${esc(t("history.statistics.period"))}">
-        <span>${esc(t("history.statistics.period"))}</span>
-        ${[7, 30].map((days) => `<ha-button size="s" appearance="${days === statisticsDays ? "accent" : "outlined"}" variant="brand" aria-pressed="${days === statisticsDays}" data-action="history-statistics-period" data-days="${days}">${esc(t("history.statistics.short_days", { days }))}</ha-button>`).join("")}
-      </div>` : "";
-    if (statisticsOpen) return `<section data-history-statistics-page aria-label="${esc(t("history.statistics.title"))}">
-      <ha-card outlined class="panel history-statistics-banner">
+    if (!statisticsOpen) return context.renderJournal();
+    const back = esc(t("history.statistics.back"));
+    return `<section class="am-activity" data-history-statistics-page aria-label="${esc(t("history.statistics.title"))}">
+      <ha-card outlined class="history-statistics-banner">
         <div class="history-statistics-toolbar">
-          ${statisticsControls}
-          <ha-button size="s" appearance="outlined" data-action="toggle-history-statistics"><ha-icon slot="start" icon="mdi:arrow-left" aria-hidden="true"></ha-icon>${esc(t("history.statistics.back"))}</ha-button>
+          <div class="am-range history-statistics-period" role="group" aria-label="${esc(t("history.statistics.period"))}">
+            ${[7, 30].map((days) => `<ha-button size="s" appearance="plain" aria-pressed="${days === statisticsDays}" data-action="history-statistics-period" data-days="${days}">${esc(t("history.statistics.short_days", { days }))}</ha-button>`).join("")}
+          </div>
+          <ha-button size="s" appearance="plain" data-action="toggle-history-statistics" title="${back}" aria-label="${back}"><ha-icon slot="start" icon="mdi:arrow-left" aria-hidden="true"></ha-icon>${back}</ha-button>
         </div>
         <div class="history-statistics-summary" data-history-statistics-summary></div>
       </ha-card>
@@ -36,7 +35,6 @@ export function renderHistory(context) {
         <div class="history-statistics-leaders" data-history-statistics-leaders></div>
       </div>
     </section>`;
-    return context.renderJournal();
 }
 
 export function renderHistoryPanel() {
@@ -153,7 +151,6 @@ export function hydrateHistoryStatistics(root, context) {
   for (const button of root.querySelectorAll?.('[data-action="history-statistics-period"]') ?? []) {
     const selected = Number(button.dataset.days) === days;
     button.setAttribute("aria-pressed", String(selected));
-    button.setAttribute("appearance", selected ? "accent" : "plain");
   }
   const statistics = context._history?.statistics;
   const ready = statistics?.days === days;

@@ -142,7 +142,6 @@ const ACTION_ICONS = Object.freeze({
   "save-notification-profile": "mdi:content-save",
   "enable-monitoring": "mdi:play",
   "open-history-settings": "mdi:cog",
-  "history-statistics-period": "mdi:calendar-range",
   "clear-history": "mdi:delete-sweep-outline",
   "delete-history": "mdi:delete-outline",
   "bulk-acknowledge": "mdi:check-all",
@@ -8276,18 +8275,17 @@ function refreshHistoryData() {
 function renderHistory(context) {
     const { readOnly = false, limit, t, statisticsOpen = false, statisticsDays = 7 } = context;
     if (limit === 0) {
-      return `<ha-card outlined class="history-empty"><div class="empty"><h2>${esc(t("history.disabled_title"))}</h2>${readOnly ? "" : `<p>${esc(t("history.disabled_help"))}</p>`}${readOnly ? "" : `<ha-button appearance="accent" variant="brand" data-action="open-history-settings">${esc(t("history.open_settings"))}</ha-button>`}</div></ha-card>`;
+      return `<section class="am-activity"><ha-card outlined class="history-empty"><div class="empty"><h2>${esc(t("history.disabled_title"))}</h2>${readOnly ? "" : `<p>${esc(t("history.disabled_help"))}</p>`}${readOnly ? "" : `<ha-button appearance="accent" variant="brand" data-action="open-history-settings">${esc(t("history.open_settings"))}</ha-button>`}</div></ha-card></section>`;
     }
-    const statisticsControls = statisticsOpen ? `
-      <div class="history-statistics-period" role="group" aria-label="${esc(t("history.statistics.period"))}">
-        <span>${esc(t("history.statistics.period"))}</span>
-        ${[7, 30].map((days) => `<ha-button size="s" appearance="${days === statisticsDays ? "accent" : "outlined"}" variant="brand" aria-pressed="${days === statisticsDays}" data-action="history-statistics-period" data-days="${days}">${esc(t("history.statistics.short_days", { days }))}</ha-button>`).join("")}
-      </div>` : "";
-    if (statisticsOpen) return `<section data-history-statistics-page aria-label="${esc(t("history.statistics.title"))}">
-      <ha-card outlined class="panel history-statistics-banner">
+    if (!statisticsOpen) return context.renderJournal();
+    const back = esc(t("history.statistics.back"));
+    return `<section class="am-activity" data-history-statistics-page aria-label="${esc(t("history.statistics.title"))}">
+      <ha-card outlined class="history-statistics-banner">
         <div class="history-statistics-toolbar">
-          ${statisticsControls}
-          <ha-button size="s" appearance="outlined" data-action="toggle-history-statistics"><ha-icon slot="start" icon="mdi:arrow-left" aria-hidden="true"></ha-icon>${esc(t("history.statistics.back"))}</ha-button>
+          <div class="am-range history-statistics-period" role="group" aria-label="${esc(t("history.statistics.period"))}">
+            ${[7, 30].map((days) => `<ha-button size="s" appearance="plain" aria-pressed="${days === statisticsDays}" data-action="history-statistics-period" data-days="${days}">${esc(t("history.statistics.short_days", { days }))}</ha-button>`).join("")}
+          </div>
+          <ha-button size="s" appearance="plain" data-action="toggle-history-statistics" title="${back}" aria-label="${back}"><ha-icon slot="start" icon="mdi:arrow-left" aria-hidden="true"></ha-icon>${back}</ha-button>
         </div>
         <div class="history-statistics-summary" data-history-statistics-summary></div>
       </ha-card>
@@ -8295,7 +8293,6 @@ function renderHistory(context) {
         <div class="history-statistics-leaders" data-history-statistics-leaders></div>
       </div>
     </section>`;
-    return context.renderJournal();
 }
 
 function renderHistoryPanel() {
@@ -8412,7 +8409,6 @@ function hydrateHistoryStatistics(root, context) {
   for (const button of root.querySelectorAll?.('[data-action="history-statistics-period"]') ?? []) {
     const selected = Number(button.dataset.days) === days;
     button.setAttribute("aria-pressed", String(selected));
-    button.setAttribute("appearance", selected ? "accent" : "plain");
   }
   const statistics = context._history?.statistics;
   const ready = statistics?.days === days;
@@ -11415,6 +11411,15 @@ async function handleSettingsAction(action, button) {
   return false;
 }
 
+// Source: frontend-src/styles/signature-styles.js
+// Shared by the panel and the standalone dashboard bundle. Keep HA themes usable
+// when the optional Signature properties are absent.
+const signatureCardStyles = `
+    --ha-card-border-radius: var(--signature-card-border-radius, 22px);
+    border-radius: var(--ha-card-border-radius);
+    border: 1px solid var(--signature-card-border-color, color-mix(in srgb, var(--primary-text-color) 5%, transparent));
+    box-shadow: var(--signature-card-box-shadow, var(--ha-card-box-shadow, 0 2px 10px #00000009));`;
+
 // Source: frontend-src/styles/base-styles.js
 const baseStyles = `
   /* Host */
@@ -11428,7 +11433,37 @@ const baseStyles = `
   /* Keep the native navigation and overlays local to this panel. */
   :host > * {
     --primary-color: var(--coral);
-    --ha-color-fill-primary-quiet-resting: color-mix(in srgb, var(--coral) 10%, transparent);
+    /* HA and Web Awesome resolve their aliases before inheriting the panel accent. */
+    --am-soft: color-mix(in srgb, var(--coral) 10%, var(--card-background-color));
+    --am-hover: color-mix(in srgb, var(--coral) 16%, var(--card-background-color));
+    --mdc-theme-primary: var(--coral);
+    --mdc-theme-on-primary: var(--card-background-color);
+    --ha-color-text-link: var(--coral);
+    --ha-color-on-primary-loud: var(--card-background-color);
+    --ha-color-on-primary-normal: var(--coral);
+    --ha-color-on-primary-quiet: var(--coral);
+    --ha-color-border-primary-loud: var(--coral);
+    --ha-color-border-primary-normal: var(--coral);
+    --ha-color-border-primary-quiet: var(--am-soft);
+    --ha-color-fill-primary-loud-resting: var(--coral);
+    --ha-color-fill-primary-loud-hover: color-mix(in srgb, var(--coral) 85%, var(--primary-text-color));
+    --ha-color-fill-primary-loud-active: var(--coral);
+    --ha-color-fill-primary-normal-resting: var(--am-soft);
+    --ha-color-fill-primary-normal-hover: var(--am-hover);
+    --ha-color-fill-primary-normal-active: var(--am-soft);
+    --ha-color-fill-primary-quiet-resting: var(--am-soft);
+    --ha-color-fill-primary-quiet-hover: var(--am-hover);
+    --ha-color-fill-primary-quiet-active: var(--am-soft);
+    --wa-color-brand-on-loud: var(--card-background-color);
+    --wa-color-brand-on-normal: var(--coral);
+    --wa-color-brand-on-quiet: var(--coral);
+    --wa-color-brand-border-loud: var(--coral);
+    --wa-color-brand-border-normal: var(--coral);
+    --wa-color-brand-border-quiet: var(--am-soft);
+    --wa-color-brand-fill-loud: var(--coral);
+    --wa-color-brand-fill-normal: var(--am-soft);
+    --wa-color-brand-fill-quiet: var(--am-soft);
+    accent-color: var(--coral);
   }
   ha-label { --primary-color: var(--am-theme-primary); }
 
@@ -12110,7 +12145,6 @@ const settingsStyles = `
   @container (min-width: 741px) {
     .settings-page .settings-banner ha-button::part(base) { padding-inline: 14px; gap: 6px; }
   }
-  ha-card.side-drawer.configuration-drawer { border-color: var(--divider-color); }
   .configuration-drawer ha-dialog-header { container: settings-header / inline-size; }
   .configuration-drawer ha-button[slot="actionItems"] { margin-inline-end: 8px; }
   .configuration-drawer ha-button[slot="actionItems"]::part(base) {
@@ -12473,7 +12507,7 @@ const settingsStyles = `
     white-space: pre-line;
   }
 
-  /* Coherence */
+  /* History */
   .history-panel {
     padding: 20px;
   }
@@ -12488,12 +12522,9 @@ const settingsStyles = `
     flex: none;
     margin-inline-start: auto;
   }
-  .history-statistics-period {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 8px;
-    margin: 0;
+  .am-range.history-statistics-period {
+    --am-period-count: 2;
+    --am-period-width: 78px;
   }
   .history-statistics-cards, .history-statistics-leaders {
     display: flex;
@@ -12509,12 +12540,11 @@ const settingsStyles = `
   }
   .history-statistics-summary {
     width: 100%;
-    margin-top: 24px;
+    margin-top: 16px;
   }
   .history-statistics-ranking {
     width: 360px;
     max-width: 100%;
-    padding: 20px;
   }
   .history-statistics-summary dl {
     display: grid;
@@ -12587,8 +12617,6 @@ const settingsStyles = `
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     column-gap: 16px;
-    max-width: 1400px;
-    margin-inline: auto;
   }
   :host(:not([narrow])) .history-statistics-cards {
     display: contents;
@@ -13961,10 +13989,9 @@ const activityStyles = `
     font-variant-numeric: tabular-nums;
     color: var(--primary-text-color);
   }
-  .am-activity ha-card {
+  .am-activity ha-card {${signatureCardStyles}
     display: block;
     overflow: hidden;
-    border-radius: var(--ha-border-radius-2xl, 20px);
     background-color: var(--ha-card-background, var(--card-background-color));
     padding: var(--am-gap);
   }
@@ -14002,6 +14029,7 @@ const activityStyles = `
   }
   .am-toolbar { margin: 16px 0 8px; gap: 4px; }
   .am-identity { flex: 1; min-width: 0; }
+  .am-identity > strong { font-size: var(--signature-name-font-size, inherit); }
   .am-identity, .am-value { overflow-wrap: anywhere; }
   .am-identity small, .am-primary small { margin-top: 4px; }
   .am-symbol, .am-count ha-icon {
@@ -14011,7 +14039,7 @@ const activityStyles = `
     width: 40px;
     height: 40px;
     flex: none;
-    border-radius: 13px;
+    border-radius: var(--signature-icon-border-radius, 11px);
     color: var(--symbol);
     background: color-mix(in srgb, currentColor 12%, transparent);
   }
@@ -14056,14 +14084,14 @@ const activityStyles = `
   .am-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
   .am-activity .am-card { display: flex; flex-direction: column; padding-bottom: 8px; }
   .am-card > [role="button"] { flex: 1; margin: -8px -8px 0; padding: 8px 8px 14px; }
-  .am-card strong { font-size: var(--ha-font-size-l, 16px); }
+  .am-card .am-identity > strong { font-size: var(--signature-name-font-size, var(--ha-font-size-l, 16px)); }
   .am-badge {
     display: inline-flex;
     align-items: center;
     gap: 4px;
     padding: 5px 9px;
     border-radius: 18px;
-    font-size: var(--ha-font-size-xs, 12px);
+    font-size: var(--ha-font-size-s, 12px);
     color: var(--symbol);
     background: color-mix(in srgb, currentColor 10%, transparent);
   }
@@ -14089,7 +14117,7 @@ const activityStyles = `
     display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
   }
   .am-list-tools { margin: 16px 0; justify-content: space-between; }
-  .am-search { flex: 1 1 290px; flex-wrap: nowrap; --toolbar-height: 44px; }
+  .am-search { min-width: 0; flex: 1 1 290px; flex-wrap: nowrap; --toolbar-height: 44px; }
   .am-search ha-input-search {
     min-width: 0; flex: 1; --ha-input-search-height: var(--toolbar-height); --ha-input-search-border-radius: 12px;
   }
@@ -14112,7 +14140,7 @@ const activityStyles = `
   #activity-filter ha-button::part(end) { flex: none; }
   #activity-filter ha-dropdown-item { padding: 10px 16px; }
   .am-range {
-    flex: none; display: grid; grid-template-columns: repeat(3, 60px); gap: 2px; padding: 3px; border-radius: 14px;
+    flex: none; display: grid; grid-template-columns: repeat(var(--am-period-count, 3), var(--am-period-width, 60px)); gap: 2px; padding: 3px; border-radius: 14px;
     background: color-mix(in srgb, var(--primary-text-color) 9%, var(--card-background-color));
   }
   .am-range ha-button { min-width: 0; }
@@ -14172,7 +14200,7 @@ const coherenceStyles = `
     overflow: visible;
     padding: 8px 18px 4px;
     background-image: radial-gradient(ellipse 75% 180% at 24% 26%, color-mix(in srgb, var(--symbol) 11%, transparent), transparent);
-    border-color: color-mix(in srgb, var(--symbol) 12%, var(--divider-color));
+    border-color: var(--signature-card-border-color, color-mix(in srgb, var(--symbol) 12%, var(--divider-color)));
   }
   .co-clear { --symbol: var(--success-color); }
   .co-recent > ha-icon { color: var(--success-color); }
@@ -14370,13 +14398,6 @@ const responsiveStyles = `
   :host([narrow]) .history-statistics-ranking {
     width: 100%;
     padding: 16px;
-  }
-  :host([narrow]) .history-statistics-period {
-    gap: 4px;
-    font-size: 14px;
-  }
-  :host([narrow]) .history-statistics-toolbar ha-button::part(base) {
-    padding-inline: 8px;
   }
 
   /* The companion app already provides the panel toolbar. Its native tabs
@@ -14589,7 +14610,6 @@ const responsiveStyles = `
     .rule-comparison, .rule-delay { grid-column: 2; font-size: var(--ha-font-size-s, 13px); }
     .rule-item { gap: 2px; padding-inline-end: 2px; }
     .am-rules .am-list-tools { margin: 12px 0 4px; gap: 4px; }
-    .am-rules .am-search { min-width: 0; }
     .am-rules .rule-group-heading { margin-top: 4px; }
     .co-top { grid-template-columns: minmax(0, 1fr) auto; gap: 4px; padding-block: 10px; }
     .co-top .am-signature { grid-column: 1/-1; grid-row: 2; height: 22px; transform: scale(.8,.62); }
@@ -14642,17 +14662,20 @@ const responsiveStyles = `
     .am-list-tools { margin: 10px 0; }
     .am-search { flex-basis: 100%; gap: 5px; --toolbar-height: 42px; }
     #activity-filter ha-button::part(base) { font-size: 16px; gap: 1px; }
-    .am-range { grid-template-columns: repeat(3, 44px); gap: 0; }
+    .am-range { --am-period-width: 44px; gap: 0; }
     .am-range ha-button::part(base) { min-height: 33px; font-size: 12px; }
+  }
+  @container (max-width: 400px) {
+    .history-statistics-toolbar > ha-button::part(label) { display: none; }
+    .history-statistics-toolbar > ha-button::part(base) { padding-inline: 10px; }
   }
   @container (max-width: 445px) {
     .am-activity .am-card, .am-activity .am-journal { padding-inline: 12px; }
     .am-activity .am-card { padding-top: 12px; }
     .am-activity .am-row { gap: 7px; }
     .am-activity .am-primary strong, .am-activity .am-analysis strong { font-size: var(--ha-font-size-l, 16px); }
-    .am-activity .am-card .am-identity strong { font-size: var(--ha-font-size-m, 14px); }
+    .am-activity .am-card .am-identity strong { font-size: var(--signature-name-font-size, var(--ha-font-size-m, 14px)); }
     .am-activity .am-symbol { width: 35px; height: 35px; }
-    .am-activity .am-badge, .am-activity small { font-size: var(--ha-font-size-xs, 12px); }
     .am-card .am-badge { padding: 4px 6px; }
     .am-value strong { font-size: var(--ha-font-size-xl, 20px); }
     .am-activity .am-cards { gap: 10px; }

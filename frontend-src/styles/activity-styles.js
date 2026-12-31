@@ -1,3 +1,5 @@
+import { signatureCardStyles } from "./signature-styles.js";
+
 export const activityStyles = `
   .am-activity {
     --symbol: var(--coral);
@@ -9,10 +11,9 @@ export const activityStyles = `
     font-variant-numeric: tabular-nums;
     color: var(--primary-text-color);
   }
-  .am-activity ha-card {
+  .am-activity ha-card {${signatureCardStyles}
     display: block;
     overflow: hidden;
-    border-radius: var(--ha-border-radius-2xl, 20px);
     background-color: var(--ha-card-background, var(--card-background-color));
     padding: var(--am-gap);
   }
@@ -50,6 +51,7 @@ export const activityStyles = `
   }
   .am-toolbar { margin: 16px 0 8px; gap: 4px; }
   .am-identity { flex: 1; min-width: 0; }
+  .am-identity > strong { font-size: var(--signature-name-font-size, inherit); }
   .am-identity, .am-value { overflow-wrap: anywhere; }
   .am-identity small, .am-primary small { margin-top: 4px; }
   .am-symbol, .am-count ha-icon {
@@ -59,7 +61,7 @@ export const activityStyles = `
     width: 40px;
     height: 40px;
     flex: none;
-    border-radius: 13px;
+    border-radius: var(--signature-icon-border-radius, 11px);
     color: var(--symbol);
     background: color-mix(in srgb, currentColor 12%, transparent);
   }
@@ -104,14 +106,14 @@ export const activityStyles = `
   .am-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
   .am-activity .am-card { display: flex; flex-direction: column; padding-bottom: 8px; }
   .am-card > [role="button"] { flex: 1; margin: -8px -8px 0; padding: 8px 8px 14px; }
-  .am-card strong { font-size: var(--ha-font-size-l, 16px); }
+  .am-card .am-identity > strong { font-size: var(--signature-name-font-size, var(--ha-font-size-l, 16px)); }
   .am-badge {
     display: inline-flex;
     align-items: center;
     gap: 4px;
     padding: 5px 9px;
     border-radius: 18px;
-    font-size: var(--ha-font-size-xs, 12px);
+    font-size: var(--ha-font-size-s, 12px);
     color: var(--symbol);
     background: color-mix(in srgb, currentColor 10%, transparent);
   }
@@ -137,7 +139,7 @@ export const activityStyles = `
     display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
   }
   .am-list-tools { margin: 16px 0; justify-content: space-between; }
-  .am-search { flex: 1 1 290px; flex-wrap: nowrap; --toolbar-height: 44px; }
+  .am-search { min-width: 0; flex: 1 1 290px; flex-wrap: nowrap; --toolbar-height: 44px; }
   .am-search ha-input-search {
     min-width: 0; flex: 1; --ha-input-search-height: var(--toolbar-height); --ha-input-search-border-radius: 12px;
   }
@@ -160,7 +162,7 @@ export const activityStyles = `
   #activity-filter ha-button::part(end) { flex: none; }
   #activity-filter ha-dropdown-item { padding: 10px 16px; }
   .am-range {
-    flex: none; display: grid; grid-template-columns: repeat(3, 60px); gap: 2px; padding: 3px; border-radius: 14px;
+    flex: none; display: grid; grid-template-columns: repeat(var(--am-period-count, 3), var(--am-period-width, 60px)); gap: 2px; padding: 3px; border-radius: 14px;
     background: color-mix(in srgb, var(--primary-text-color) 9%, var(--card-background-color));
   }
   .am-range ha-button { min-width: 0; }

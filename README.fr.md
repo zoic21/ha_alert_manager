@@ -80,6 +80,11 @@ La carte affiche une tuile par appareil tant que tout tient sur une ligne.
 Si la place manque, elle regroupe les alertes dans un bandeau repliable avec
 une onde corail commune. Elle revient aux tuiles dès que la place le permet.
 
+Le panneau et la carte reprennent les réglages du thème Signature pour les
+arrondis, les bordures, les ombres et la taille des noms. Ces réglages sont
+facultatifs. Les commandes restent corail et les icônes conservent leur
+couleur par type d’alerte ou celle que vous avez choisie.
+
 ## Documentation
 
 Les guides détaillés sont maintenus **en anglais** :

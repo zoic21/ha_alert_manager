@@ -5,6 +5,38 @@ Development, beta and release-candidate entries summarize user-facing changes. I
 implementation details, cosmetic adjustments, temporary experiments and changes reverted
 before a stable release are intentionally omitted.
 
+## 2.19.0-dev.10 — December 31, 2026
+
+### English
+
+Development prerelease.
+
+- **Dashboard** shows individual tiles when they fit on one row and a
+  collapsible strip when space runs out. Battery levels are easier to read
+  in light mode.
+- **Alerts and History** keep the search field and actions visible on small
+  screens. Expanding a group keeps your scroll position. Statistics now
+  shares the journal’s width and period selector style.
+- **Appearance** uses coral highlights on buttons and drawers. The panel and
+  dashboard follow the optional Signature theme settings for cards, icons
+  and names. Status and custom icon colors are preserved.
+
+### Français
+
+Préversion de développement.
+
+- **Dashboard**. Les tuiles restent individuelles tant qu’elles tiennent sur
+  une ligne. Sinon, elles se regroupent dans un bandeau dépliable. Le niveau
+  des piles est plus lisible en thème clair.
+- **Alertes et Historique**. La recherche et les actions restent accessibles
+  sur les petits écrans. Déplier un groupe conserve la position de lecture.
+  Les statistiques reprennent la largeur et le style du sélecteur de période
+  du journal.
+- **Apparence**. Les boutons et les volets reprennent le rouge corail.
+  Le panneau et la carte suivent les réglages du thème Signature pour les
+  cartes, les icônes et les noms. Les états et les icônes personnalisées
+  conservent leurs couleurs.
+
 ## 2.19.0-dev.9 — December 30, 2026
 
 ### English

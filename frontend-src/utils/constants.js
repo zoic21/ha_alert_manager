@@ -139,7 +139,6 @@ const ACTION_ICONS = Object.freeze({
   "save-notification-profile": "mdi:content-save",
   "enable-monitoring": "mdi:play",
   "open-history-settings": "mdi:cog",
-  "history-statistics-period": "mdi:calendar-range",
   "clear-history": "mdi:delete-sweep-outline",
   "delete-history": "mdi:delete-outline",
   "bulk-acknowledge": "mdi:check-all",

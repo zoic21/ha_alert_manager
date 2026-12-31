@@ -210,8 +210,14 @@ test("desktop statistics center the dashboard and align ranking sections without
   const { settingsStyles } = await import("../frontend-src/styles/settings-styles.js");
   const rules = [...settingsStyles.matchAll(/([^{}]+)\{([^}]*)\}/g)];
   const desktop = (selector) => rules.find(([, name]) => name.replace(/\/\*[\s\S]*?\*\//g, "").trim() === `:host(:not([narrow])) ${selector}`)?.[2] ?? "";
-  assert.match(desktop("[data-history-statistics-page]"), /max-width: 1400px/);
-  assert.match(desktop("[data-history-statistics-page]"), /margin-inline: auto/);
+  const { activityStyles } = await import("../frontend-src/styles/activity-styles.js");
+  const { renderHistory } = await import("../frontend-src/views/history.js");
+  for (const limit of [100, 0]) {
+    const html = renderHistory({ limit, statisticsOpen: true, t: (key) => key });
+    assert.match(html, /<section class="am-activity"/);
+  }
+  assert.match(activityStyles, /\.am-activity\s*\{[^}]*max-width: 1080px;[^}]*margin-inline: auto/);
+  assert.doesNotMatch(desktop("[data-history-statistics-page]"), /max-width:|margin-inline:/);
   assert.match(desktop("[data-history-statistics-page]"), /repeat\(3, minmax\(0, 1fr\)\)/);
   assert.match(desktop(".history-statistics-summary dl"), /repeat\(4, minmax\(0, 1fr\)\)/);
   assert.match(desktop(".history-statistics-cards"), /display: contents/);
@@ -251,4 +257,25 @@ test("each ranking has one loading or empty explanation and contains long names"
   assert.equal(html.match(/>1d 1h</g).length, 5);
   assert.match(settingsStyles, /\.history-statistics-ranking\s*\{[^}]*grid-template-columns: minmax\(0, 1fr\)/);
   assert.match(settingsStyles, /\.history-statistics-leader-value\s*\{[^}]*flex: none/);
+});
+
+test("statistics use the journal's segmented control and update only the pressed state", async () => {
+  const { renderHistory } = await import("../frontend-src/views/history.js");
+  const { ACTION_ICONS } = await import("../frontend-src/utils/constants.js");
+  const { settingsStyles } = await import("../frontend-src/styles/settings-styles.js");
+  const html = renderHistory({ limit: 100, statisticsOpen: true, t: (key) => key });
+  assert.match(html, /class="am-range history-statistics-period" role="group" aria-label="history.statistics.period"/);
+  assert.match(html, /data-action="toggle-history-statistics"[^>]*aria-label="history.statistics.back"/);
+  assert.match(settingsStyles, /\.am-range\.history-statistics-period\s*\{[^}]*--am-period-count: 2;/);
+  assert.equal(ACTION_ICONS["history-statistics-period"], undefined);
+  const buttons = [...html.matchAll(/<ha-button size="s" appearance="plain" aria-pressed="(true|false)" data-action="history-statistics-period" data-days="(\d+)"/g)]
+    .map(([, pressed, days]) => ({
+      dataset: { days }, pressed,
+      setAttribute(name, value) { assert.equal(name, "aria-pressed"); this.pressed = value; },
+    }));
+  assert.deepEqual(buttons.map((b) => [b.dataset.days, b.pressed]), [["7", "true"], ["30", "false"]]);
+  const { instance } = panel();
+  instance.shadowRoot.querySelectorAll = () => buttons;
+  await handleHistoryAction.call(instance, "history-statistics-period", buttons[1]);
+  assert.deepEqual(buttons.map((b) => b.pressed), ["false", "true"]);
 });

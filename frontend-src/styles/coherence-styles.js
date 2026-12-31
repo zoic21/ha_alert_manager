@@ -3,7 +3,7 @@ export const coherenceStyles = `
     overflow: visible;
     padding: 8px 18px 4px;
     background-image: radial-gradient(ellipse 75% 180% at 24% 26%, color-mix(in srgb, var(--symbol) 11%, transparent), transparent);
-    border-color: color-mix(in srgb, var(--symbol) 12%, var(--divider-color));
+    border-color: var(--signature-card-border-color, color-mix(in srgb, var(--symbol) 12%, var(--divider-color)));
   }
   .co-clear { --symbol: var(--success-color); }
   .co-recent > ha-icon { color: var(--success-color); }

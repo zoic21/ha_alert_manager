@@ -35,6 +35,7 @@ export const sourceNames = [
   "views/rules.js",
   "views/automatic.js",
   "views/settings.js",
+  "styles/signature-styles.js",
   "styles/base-styles.js",
   "styles/table-styles.js",
   "styles/settings-styles.js",
@@ -52,5 +53,5 @@ export const dashboardNames = [
   "utils/constants.js", "utils/integration-entities.js", "utils/escaping.js", "utils/alert-labels.js",
   "utils/navigation.js", "utils/formatting.js", "api/transport.js", "api/dashboard.js",
   "components/alert-signature.js", "dashboard/translations.js", "dashboard/groups.js", "dashboard/editor.js",
-  "dashboard/layout.js", "styles/dashboard-styles.js", "dashboard/card.js",
+  "dashboard/layout.js", "styles/signature-styles.js", "styles/dashboard-styles.js", "dashboard/card.js",
 ];

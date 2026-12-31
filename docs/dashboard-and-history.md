@@ -149,6 +149,15 @@ can show fewer items to fit its column. In a strip up to 520 px wide, it stacks
 up to three items vertically. Wider strips use one row. The overflow bubble
 and startup hourglass share a separate space outside the configured tile limit.
 
+### Signature theme
+
+The panel and dashboard card use the same optional theme settings as Climate
+Manager and Wine Manager. Set `signature-card-border-radius`,
+`signature-card-border-color`, `signature-card-box-shadow`,
+`signature-icon-border-radius` and `signature-name-font-size` in your
+Home Assistant theme. No card configuration is required. The battery level
+uses the theme’s primary text color even when you customize the icon color.
+
 ### Custom CSS
 
 Use **Custom CSS** in the visual editor, or `alert_styles: |` in YAML, to change
