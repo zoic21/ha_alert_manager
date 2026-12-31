@@ -71,6 +71,10 @@ restart Home Assistant, then add **Alert Manager** from **Settings → Devices &
 Choose **Alert Manager** in the dashboard card picker. The card is included with the
 integration; refresh your browser after installing or updating it.
 
+The card shows one tile per device while the tiles fit on a single row.
+When space runs out, they share a collapsible strip with a coral wave.
+Individual tiles return as soon as they fit again.
+
 ## Documentation
 
 The detailed guides are maintained **in English**:

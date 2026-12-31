@@ -76,6 +76,10 @@ Choisissez **Alert Manager** dans le sélecteur de cartes du dashboard. La carte
 incluse avec l’intégration ; actualisez votre navigateur après une installation ou
 une mise à jour.
 
+La carte affiche une tuile par appareil tant que tout tient sur une ligne.
+Si la place manque, elle regroupe les alertes dans un bandeau repliable avec
+une onde corail commune. Elle revient aux tuiles dès que la place le permet.
+
 ## Documentation
 
 Les guides détaillés sont maintenus **en anglais** :

@@ -1,4 +1,5 @@
-import { liveSignature, renderAlertMeter } from "../components/alert-measure.js";
+import { liveSignature } from "../components/alert-signature.js";
+import { renderAlertMeter } from "../components/alert-measure.js";
 import { hydrateAlertFilters } from "../components/alert-table.js";
 import { esc } from "../utils/escaping.js";
 import { alertAppearance, alertThemeColor } from "../utils/constants.js";

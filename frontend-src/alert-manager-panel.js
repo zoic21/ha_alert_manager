@@ -6,7 +6,7 @@ import { AlertManagerApi, call, load, refreshAlerts, refreshCoherence, refreshHi
 import {
   alertDetailsItems, alertRuleName, cancelMoreInfoScrollRestore, closeAlertDetailsDialog,
   compareTableRows, configureDateRangePicker, dateMatches, dateRangeDefaults, dialogEventTarget,
-  disconnectMobileTableLayout, displayValue, entityMetadata, facetOptions, filterCount, filteredTableRows, filterValues,
+  disconnectMobileTableLayout, entityMetadata, facetOptions, filterCount, filteredTableRows, filterValues,
   handleAlertDetailsSelection, handleAlertTableAction, hydrateAlertDetailTimestamps, hydrateDataTables, integrationLabel, loadNativeDateRangePicker,
   nativeDeviceCell, nativeEntityCell, nativeEntityIdCell, nativeGroupColumn,
   nativeRuleCell, nativeSortColumn, nativeStatusCell, nativeTableCell, nativeTableColumns,
@@ -32,7 +32,7 @@ import { hydrateEntityReplacement } from "./views/entity-replacement.js";
 import { panelStyles } from "./styles/panel-styles.js";
 import { ACTION_ICONS, TABS } from "./utils/constants.js";
 import { esc } from "./utils/escaping.js";
-import { conditionText, date, durationText, historyDurationText, lines, newRuleDefaults, remaining, updateCountdowns } from "./utils/formatting.js";
+import { conditionText, date, displayValue, durationText, historyDurationText, lines, newRuleDefaults, remaining, updateCountdowns } from "./utils/formatting.js";
 import {
   ensureRulesTableState, loadTablePreferences, makeTableState,
   saveRulesTableState, saveTablePreferences,

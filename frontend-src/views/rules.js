@@ -3,7 +3,7 @@ import { sortAnalysisEpisodes } from "../components/history-rule.js";
 import { revealAddedRow } from "../components/configuration-drawer.js";
 import { confirmDiscard } from "../components/confirmation-dialog.js";
 import { filterValues, hydrateAlertFilters, labelMetadata, loadNativeLabels } from "../components/alert-table.js";
-import { liveSignature } from "../components/alert-measure.js";
+import { liveSignature } from "../components/alert-signature.js";
 import { entityDisplayIcon, entityDisplayName, normalizeRuleTarget } from "../utils/formatting.js";
 import { activityIcon, activityTool } from "./alert-activity.js";
 import { esc } from "../utils/escaping.js";

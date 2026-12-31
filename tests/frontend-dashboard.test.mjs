@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { connectDashboard } from "../frontend-src/api/dashboard.js";
+import { dashboardLayout } from "../frontend-src/dashboard/layout.js";
 import { dashboardGroups, dashboardTarget } from "../frontend-src/dashboard/groups.js";
 import { openAlertDeepLink, filteredTableRows, filterCount, filterValues, historyFacetOptions, renderFilterPane, renderFacetFilter } from "../frontend-src/components/alert-table.js";
 
@@ -1111,11 +1112,170 @@ test("group and overflow links preserve label and automatic rule filters in Over
 });
 
 
-test("grouped tiles display five alerts only in the icon badge", () => {
+test("grouped tiles show a single readable count and retain the CSS badge hook", () => {
   const card = new AlertManagerCard();
   card._value = { status: "ready", snapshot: { alerts: Array.from({ length: 5 }, (_, i) =>
     alert(String(i), { device_id: "d", device_name: "Device" })) } };
   card.setConfig({});
-  assert.match(card.shadowRoot.innerHTML, /class="alert-count"[^>]*>5<\/span>/);
-  assert.doesNotMatch(card.shadowRoot.innerHTML, /5 alerts|class="message alert-message/);
+  assert.match(card.shadowRoot.innerHTML, /class="alert-count" aria-hidden="true">5<\/span>/);
+  assert.match(card.shadowRoot.innerHTML, /class="alert-reading">5<small> alerts<\/small>/);
+  assert.match(card.shadowRoot.innerHTML, /class="message alert-message"[^>]*>Low battery<\/div>/);
+  assert.doesNotMatch(card.shadowRoot.innerHTML, /class="message alert-message"[^>]*>5 alerts/);
+});
+
+test("the dashboard uses one row up to the exact tile, gap and startup boundaries", () => {
+  assert.deepEqual(dashboardLayout(0, 4, 3), { band: false, visible: 3 });
+  assert.deepEqual(dashboardLayout(180, 1, 5), { band: false, visible: 1 });
+  for (const [width, count] of [[452, 2], [684, 3], [916, 4]]) {
+    assert.deepEqual(dashboardLayout(width, count, 5), { band: false, visible: count });
+    assert.deepEqual(dashboardLayout(width - 1, count, 5), { band: true, visible: count });
+    assert.equal(dashboardLayout(width, count, 5, true).band, true);
+    assert.equal(dashboardLayout(width + 76, count, 5, true).band, false);
+  }
+  assert.deepEqual(dashboardLayout(840, 4, 5), { band: true, visible: 4 });
+  assert.deepEqual(dashboardLayout(840, 6, 5), { band: true, visible: 4 });
+  assert.deepEqual(dashboardLayout(390, 6, 5), { band: true, visible: 3 });
+  assert.deepEqual(dashboardLayout(390, 6, 2), { band: true, visible: 2 });
+  assert.deepEqual(dashboardLayout(840, 4, 1), { band: true, visible: 1 });
+  assert.deepEqual(dashboardLayout(732, 4, 5, true), { band: true, visible: 3 });
+  assert.deepEqual(dashboardLayout(732, 4, 5), { band: true, visible: 4 });
+});
+
+test("card width and filtered groups drive the shared wave without subscribing again", async (t) => {
+  const { hass, requests, revise } = fixture();
+  const card = new AlertManagerCard();
+  const original = globalThis.ResizeObserver;
+  t.after(() => {
+    if (original) globalThis.ResizeObserver = original;
+    else delete globalThis.ResizeObserver;
+  });
+  let resize, disconnected = false;
+  globalThis.ResizeObserver = class {
+    constructor(callback) { resize = (width) => callback([{ contentRect: { width } }]); }
+    observe(element) { assert.equal(element, card); }
+    disconnect() { disconnected = true; }
+  };
+  card.setConfig({ exclude_packs: ["update_available"] });
+  card.isConnected = true;
+  card.hass = hass;
+  card.connectedCallback();
+  resize(840);
+  const items = [
+    alert("a", { device_id: "one", value: 5 }),
+    alert("b", { device_id: "two" }),
+    alert("c", { device_id: "three" }),
+    alert("d", { device_id: "three", type: "unavailable" }),
+    alert("ignored", { type: "update_available" }), alert("ack", { acknowledged: true }),
+  ];
+  requests[0].resolve({ alerts: items });
+  await tick();
+  const markup = () => card.shadowRoot.innerHTML.split("</style>")[1];
+  assert.equal((markup().match(/class="am-bars am-signature"/g) ?? []).length, 3);
+  assert.doesNotMatch(markup(), /class="band"/);
+  resize(683);
+  assert.match(markup(), /class="band-wave"/);
+  assert.match(markup(), /4 alertes actives/);
+  assert.match(markup(), /3 appareils/);
+  assert.doesNotMatch(markup().split('id="dashboard-items"')[1], /am-signature/);
+  assert.match(markup(), /device=three&amp;exclude_pack=update_available/);
+  resize(840);
+  assert.doesNotMatch(markup(), /class="band"/);
+  revise(2);
+  card.hass = hass;
+  requests[1].resolve({ alerts: [...items, alert("e", { device_id: "four" })] });
+  await tick();
+  assert.match(markup(), /5 alertes actives/);
+  assert.equal(card._tileCount, 4);
+  const previous = card._render.bind(card);
+  let renders = 0;
+  card._render = () => { renders++; previous(); };
+  resize(841);
+  resize(841);
+  resize(0);
+  assert.equal(renders, 0);
+  resize(390);
+  assert.equal(card._tileCount, 3);
+  assert.match(markup(), /\+1<\/span>/);
+  assert.match(markup(), /dashboard=1&amp;exclude_pack=update_available/);
+  assert.equal(requests.length, 2);
+  card.setConfig({ group_by_device: false, exclude_packs: ["update_available"] });
+  assert.doesNotMatch(markup(), /appareils|device=three/);
+  assert.match(markup(), /\+2<\/span>/);
+  card.disconnectedCallback();
+  assert.equal(disconnected, true);
+});
+
+test("the band disclosure keeps its state on refresh and resets when tiles fit", () => {
+  const card = new AlertManagerCard();
+  card._width = 345;
+  card._value = { status: "ready", snapshot: { alerts: [alert("a"), alert("b")] } };
+  card.setConfig({});
+  const list = { hidden: false };
+  card.shadowRoot.querySelector = (selector) => {
+    assert.equal(selector, "#dashboard-items");
+    return list;
+  };
+  const button = { dataset: { key: "summary" }, setAttribute(key, value) { this[key] = value; } };
+  const click = new Event("click");
+  click.composedPath = () => [button];
+  card.shadowRoot.dispatchEvent(click);
+  assert.equal(list.hidden, true);
+  assert.equal(button["aria-expanded"], "false");
+  card._render();
+  assert.match(card.shadowRoot.innerHTML, /id="dashboard-items" hidden/);
+  card.shadowRoot.dispatchEvent(click);
+  assert.equal(list.hidden, false);
+  assert.equal(button["aria-expanded"], "true");
+  card.shadowRoot.dispatchEvent(click);
+  card._value.snapshot.alerts.pop();
+  card._render();
+  assert.doesNotMatch(card.shadowRoot.innerHTML, /class="band"|id="dashboard-items" hidden/);
+  card._value.snapshot.alerts.push(alert("b"));
+  card._render();
+  assert.match(card.shadowRoot.innerHTML, /aria-expanded="true"/);
+});
+
+test("dashboard readings use HA formatting, escape units and skip binary and unknown values", () => {
+  const card = new AlertManagerCard();
+  card.hass = { locale: { language: "fr" }, states: {
+    "sensor.temp": { attributes: { unit_of_measurement: "°C" } },
+  }, formatEntityState: (_, value) => value.replace(".", ",") + " °C" };
+  card._value = { status: "ready", snapshot: { alerts: [
+    alert("temp", { type: "rule", value: "34.2", unit: "°C" }),
+    alert("battery", { value: 0 }), alert("unknown", { value: "unknown" }),
+    alert("binary", { condition_key: "automatic.battery_low", value: 1 }),
+    alert("period", { type: "rule", source: "period", value: 42, condition_params: { value: 25, unit: "<W>" } }),
+  ] } };
+  card.setConfig({});
+  const markup = card.shadowRoot.innerHTML.split("</style>")[1];
+  assert.equal((markup.match(/class="alert-reading"/g) ?? []).length, 3);
+  assert.match(markup, /34,2<small> °C<\/small>/);
+  assert.match(markup, /0<small> %<\/small>/);
+  assert.match(markup, /25<small> &lt;W&gt;<\/small>/);
+  assert.doesNotMatch(markup, /<W>|42<small>/);
+});
+
+test("keyboard focus moves to +N after native slots render when a tile no longer fits", (t) => {
+  const card = new AlertManagerCard();
+  card._value = { status: "ready", snapshot: { alerts: ["a", "b", "c", "d"].map((id) => alert(id)) } };
+  card._width = 916;
+  card.setConfig({});
+  let focus, frame;
+  const original = globalThis.requestAnimationFrame;
+  t.after(() => {
+    if (original) globalThis.requestAnimationFrame = original;
+    else delete globalThis.requestAnimationFrame;
+  });
+  globalThis.requestAnimationFrame = (callback) => { frame = callback; };
+  card.shadowRoot.activeElement = { dataset: { key: "alert:d" } };
+  const controls = ["summary", "alert:a", "alert:b", "alert:c", "overflow"].map((key) => ({
+    dataset: { key }, isConnected: true, focus(options) { focus = { key, options }; },
+  }));
+  card.shadowRoot.querySelectorAll = (selector) => selector === "[data-key]" ? controls : [];
+  card._width = 390;
+  card._render();
+  assert.equal(focus, undefined);
+  card.shadowRoot.activeElement = null;
+  frame();
+  assert.deepEqual(focus, { key: "overflow", options: { preventScroll: true } });
 });

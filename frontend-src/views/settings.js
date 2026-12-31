@@ -9,7 +9,7 @@ import {
 } from "../utils/constants.js";
 import { esc } from "../utils/escaping.js";
 import { integrationEntityId } from "../utils/integration-entities.js";
-import { liveSignature } from "../components/alert-measure.js";
+import { liveSignature } from "../components/alert-signature.js";
 import { activityIcon } from "./alert-activity.js";
 import { refreshPackRow } from "./automatic.js";
 import { downloadTextPayload, renderConfigBackups } from "../components/config-backups.js";

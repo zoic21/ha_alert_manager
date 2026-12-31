@@ -126,7 +126,17 @@ These settings belong to each card and are also available in the native visual e
 
 Backup alerts use a blue backup icon. System health alerts use a red heart with a pulse. Administrators can open the corresponding Home Assistant page from the alert details.
 
-With automatic colors, a tile containing a single type has a lightly tinted background. A mixed tile keeps the theme background and shows one colored icon per type.
+The card measures its own width after filtering and grouping. Individual tiles
+share a single row when each has at least 220 px with 12 px gaps. A lone tile
+also fits in a narrower column. Each tile has a coral wave and one icon per
+alert type. It shows a battery level or numeric rule value when available,
+or the alert count for a group.
+
+When the row no longer fits, a single strip shares the wave across all items.
+Its header counts all matching active alerts, including those behind **+N**.
+It also shows the device count when all alerts are grouped by device and space
+allows. Select the header to collapse or expand the strip. The card returns to
+tiles automatically as alerts clear or the dashboard column grows.
 
 Sorting runs before the tile limit. Grouped cards use the newest or oldest retained activation time for date sorting; equal values are ordered by stable identifiers. Updating an alert message does not change its activation date. Alphabetical sorting follows the Home Assistant language and the displayed name.
 
@@ -134,7 +144,10 @@ When enabled, age uses the oldest active, unacknowledged alert retained in the t
 
 A single-alert tile opens its details; a grouped tile opens the device-filtered list. The **+N** bubble counts remaining **tiles** after filtering and grouping: devices in grouped mode (with separate tiles for alerts without a device), or alerts in individual mode. Group and overflow links preserve label filters and automatic rule exclusions. These filters can be cleared in **Alerts**.
 
-The mobile limit uses the same **600 px viewport breakpoint** as the layout and responds to width/orientation changes. A limit of two does not force two tiles side by side: mobile keeps one tile per row. Tiles are capped at 300 px on wider screens. The overflow bubble and hourglass do not consume a tile slot.
+The mobile limit applies at a **viewport width of 600 px or less**. The card
+can show fewer items to fit its column. In a strip up to 520 px wide, it stacks
+up to three items vertically. Wider strips use one row. The overflow bubble
+and startup hourglass share a separate space outside the configured tile limit.
 
 ### Custom CSS
 
@@ -157,6 +170,8 @@ the internal element structure. These selectors are the supported styling interf
 | `.alert-title` | Device or alert name. |
 | `.alert-message` | Secondary text, including optional age. |
 | `.alert-age` | Relative time, when `show_age: true`. |
+| `.alert-reading` | Numeric value, unit or grouped alert count. |
+| `.band`, `.band-toggle`, `.band-wave` | Shared strip, header button and shared wave. |
 | `.dashboard`, `.tile-tail` | Card style scope and the last tile/overflow pair. |
 | `.overflow`, `.more`, `.overflow-chevron` | Overflow surface, link and chevron; also used with the startup hourglass. |
 | `--alert-icon-color` | Selected `icon_color`, resolved from the Home Assistant theme. |

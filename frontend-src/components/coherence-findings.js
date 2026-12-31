@@ -1,6 +1,6 @@
 import { esc } from "../utils/escaping.js";
 import { entityDisplayIcon, entityDisplayName } from "../utils/formatting.js";
-import { liveSignature } from "./alert-measure.js";
+import { liveSignature } from "./alert-signature.js";
 import { MDI_DOTS_VERTICAL } from "../utils/constants.js";
 
 function coherenceCount(t, key, count) {

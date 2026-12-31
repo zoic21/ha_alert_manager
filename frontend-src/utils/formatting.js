@@ -8,6 +8,20 @@ export function entityDisplayName(hass, entityId, fallback = "") {
     || entry?.name || entry?.original_name || entityId;
 }
 
+export function displayValue(value, unit, entityId) {
+    if (value === undefined || value === null || value === "") return "—";
+    const state = this._hass?.states?.[entityId];
+    const numeric = (typeof value === "number" || typeof value === "string")
+      && String(value).trim() !== "" && Number.isFinite(Number(value));
+    // Use HA's registry precision and locale without relabelling historical units.
+    if (numeric && state && typeof this._hass.formatEntityState === "function"
+      && (unit ?? "") === (state.attributes?.unit_of_measurement ?? "")) {
+      return this._hass.formatEntityState(state, String(value));
+    }
+    const rendered = typeof value === "object" ? JSON.stringify(value) : String(value);
+    return unit ? `${rendered} ${unit}` : rendered;
+}
+
 export function entityDisplayIcon(hass, id) {
   const state = hass?.states?.[id];
   return state?.attributes?.icon || hass?.entities?.[id]?.icon

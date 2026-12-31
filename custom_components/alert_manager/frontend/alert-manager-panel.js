@@ -567,6 +567,20 @@ function entityDisplayName(hass, entityId, fallback = "") {
     || entry?.name || entry?.original_name || entityId;
 }
 
+function displayValue(value, unit, entityId) {
+    if (value === undefined || value === null || value === "") return "—";
+    const state = this._hass?.states?.[entityId];
+    const numeric = (typeof value === "number" || typeof value === "string")
+      && String(value).trim() !== "" && Number.isFinite(Number(value));
+    // Use HA's registry precision and locale without relabelling historical units.
+    if (numeric && state && typeof this._hass.formatEntityState === "function"
+      && (unit ?? "") === (state.attributes?.unit_of_measurement ?? "")) {
+      return this._hass.formatEntityState(state, String(value));
+    }
+    const rendered = typeof value === "object" ? JSON.stringify(value) : String(value);
+    return unit ? `${rendered} ${unit}` : rendered;
+}
+
 function entityDisplayIcon(hass, id) {
   const state = hass?.states?.[id];
   return state?.attributes?.icon || hass?.entities?.[id]?.icon
@@ -1710,13 +1724,14 @@ function reportFormValidity(form, { includeDrawer = true } = {}) {
   return valid;
 }
 
-// Source: frontend-src/components/alert-measure.js
+// Source: frontend-src/components/alert-signature.js
 function liveSignature(active) {
   const heights = [4,5,7,9,13,17,21,20,18,16,15,17,21,26,31,34,32,28,21,16,12,10,9,10,8,6,4];
   return `<span class="am-bars am-signature" aria-hidden="true">${heights.map((height, i) =>
     `<i style="height:${active ? height : 4}px;transform:translateY(${active ? Math.sin(i / 2.7) * 3 : 0}px)"></i>`).join("")}</span>`;
 }
 
+// Source: frontend-src/components/alert-measure.js
 function renderAlertMeter(row, { t, number, monitoring, remaining, duration, archived }, value = row.rawValue) {
   const start = Date.parse(row.detected);
   const end = Date.parse(row.due);
@@ -2105,20 +2120,6 @@ function alertRuleName(alert) {
     if (alert.rule_name && alert.rule_name !== alert.type) return alert.rule_name;
     const pack = this._packs.find((item) => item.id === alert.type);
     return pack ? this._t(`packs.${pack.translation_key}.name`) : (alert.rule_name || alert.type || "—");
-}
-
-function displayValue(value, unit, entityId) {
-    if (value === undefined || value === null || value === "") return "—";
-    const state = this._hass?.states?.[entityId];
-    const numeric = (typeof value === "number" || typeof value === "string")
-      && String(value).trim() !== "" && Number.isFinite(Number(value));
-    // Use HA's registry precision and locale without relabelling historical units.
-    if (numeric && state && typeof this._hass.formatEntityState === "function"
-      && (unit ?? "") === (state.attributes?.unit_of_measurement ?? "")) {
-      return this._hass.formatEntityState(state, String(value));
-    }
-    const rendered = typeof value === "object" ? JSON.stringify(value) : String(value);
-    return unit ? `${rendered} ${unit}` : rendered;
 }
 
 function attributeValue(attributes, path) {

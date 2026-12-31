@@ -1,4 +1,5 @@
-import { liveSignature, detailMeasure } from "./alert-measure.js";
+import { liveSignature } from "./alert-signature.js";
+import { detailMeasure } from "./alert-measure.js";
 import { entityDisplayName, sequenceCountdown } from "../utils/formatting.js";
 import { navigate } from "../utils/navigation.js";
 export { navigate };
@@ -336,20 +337,6 @@ export function alertRuleName(alert) {
     if (alert.rule_name && alert.rule_name !== alert.type) return alert.rule_name;
     const pack = this._packs.find((item) => item.id === alert.type);
     return pack ? this._t(`packs.${pack.translation_key}.name`) : (alert.rule_name || alert.type || "—");
-}
-
-export function displayValue(value, unit, entityId) {
-    if (value === undefined || value === null || value === "") return "—";
-    const state = this._hass?.states?.[entityId];
-    const numeric = (typeof value === "number" || typeof value === "string")
-      && String(value).trim() !== "" && Number.isFinite(Number(value));
-    // Use HA's registry precision and locale without relabelling historical units.
-    if (numeric && state && typeof this._hass.formatEntityState === "function"
-      && (unit ?? "") === (state.attributes?.unit_of_measurement ?? "")) {
-      return this._hass.formatEntityState(state, String(value));
-    }
-    const rendered = typeof value === "object" ? JSON.stringify(value) : String(value);
-    return unit ? `${rendered} ${unit}` : rendered;
 }
 
 function attributeValue(attributes, path) {
