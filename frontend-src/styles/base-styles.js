@@ -1,8 +1,49 @@
+import { ALERT_MANAGER_CORAL } from "../utils/constants.js";
+
 export const baseStyles = `
   /* Host */
   :host {
     display: block;
     height: 100%;
+    --coral: ${ALERT_MANAGER_CORAL};
+    --am-theme-primary: var(--primary-color);
+  }
+
+  /* Keep the native navigation and overlays local to this panel. */
+  :host > * {
+    --primary-color: var(--coral);
+    --ha-color-fill-primary-quiet-resting: color-mix(in srgb, var(--coral) 10%, transparent);
+  }
+  ha-label { --primary-color: var(--am-theme-primary); }
+
+  /* Native controls also use their own brand palette. */
+  ha-button:where(:not([variant]), [variant="brand"])[appearance="accent"]:not([disabled])::part(base) {
+    background-color: var(--coral);
+    border-color: var(--coral);
+    color: var(--card-background-color);
+  }
+  ha-button:where(:not([variant]), [variant="brand"])[appearance="plain"]:where(:not([disabled]))::part(base) {
+    color: var(--coral);
+  }
+  ha-button:where(:not([variant]), [variant="brand"])[appearance="outlined"]:not([disabled])::part(base) {
+    border-color: var(--coral);
+    color: var(--coral);
+  }
+  ha-switch {
+    --ha-color-fill-primary-normal-resting: var(--coral);
+    --ha-color-border-primary-normal: var(--coral);
+  }
+  :is(.automatic-pack-row[data-enabled="true"] > ha-switch,
+      .rule-item:not(.is-disabled) > ha-switch,
+      ha-switch:state(checked)):not([disabled])::part(control) {
+    background-color: color-mix(in srgb, var(--coral) 20%, var(--card-background-color));
+    border-color: var(--coral);
+  }
+  :is(.automatic-pack-row[data-enabled="true"] > ha-switch,
+      .rule-item:not(.is-disabled) > ha-switch,
+      ha-switch:state(checked)):not([disabled])::part(thumb) {
+    background-color: var(--coral);
+    border-color: var(--coral);
   }
 
   /* Base elements */

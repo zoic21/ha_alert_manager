@@ -1,4 +1,4 @@
-import { ALERT_APPEARANCE, alertThemeColor } from "../utils/constants.js";
+import { ALERT_MANAGER_CORAL, ALERT_APPEARANCE, alertThemeColor } from "../utils/constants.js";
 
 export const DASHBOARD_MOBILE_QUERY = "(max-width: 600px)";
 
@@ -18,7 +18,7 @@ export const dashboardStyles = `
   a.tile, a.more { position: relative; --ha-ripple-color: var(--alert-icon-color);
     --ha-ripple-hover-opacity: 0.04; --ha-ripple-pressed-opacity: 0.12; }
   .more ha-ripple { --ha-ripple-color: var(--secondary-text-color); }
-  .tile:focus-visible, .more:focus-visible { outline: 2px solid var(--primary-color); outline-offset: -3px; border-radius: var(--ha-card-border-radius, 12px); }
+  .tile:focus-visible, .more:focus-visible { outline: 2px solid ${ALERT_MANAGER_CORAL}; outline-offset: -3px; border-radius: var(--ha-card-border-radius, 12px); }
   .content { min-width: 0; flex: 1; }
   .name { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .message { color: var(--secondary-text-color); font-size: 14px; line-height: 20px; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }

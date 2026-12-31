@@ -40,15 +40,6 @@ export const settingsStyles = `
   @container (min-width: 741px) {
     .settings-page .settings-banner ha-button::part(base) { padding-inline: 14px; gap: 6px; }
   }
-  .settings-page .automatic-pack-row[data-enabled="true"] ha-switch::part(control) {
-    background-color: color-mix(in srgb, var(--coral) 20%, var(--card-background-color));
-    border-color: var(--coral);
-  }
-  .settings-page .automatic-pack-row[data-enabled="true"] ha-switch::part(thumb) {
-    background-color: var(--coral);
-    border-color: var(--coral);
-  }
-  .settings-page .notification-profiles-card > ha-button::part(base) { color: var(--coral); }
   ha-card.side-drawer.configuration-drawer { border-color: var(--divider-color); }
   .configuration-drawer ha-dialog-header { container: settings-header / inline-size; }
   .configuration-drawer ha-button[slot="actionItems"] { margin-inline-end: 8px; }

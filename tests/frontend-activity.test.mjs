@@ -3,6 +3,8 @@ import test from "node:test";
 import { activityCardRows, activityGroups, activityIntervals, activityWave, usesActivity } from "../frontend-src/utils/alert-activity.js";
 import { handleActivityAction, hydrateActivity, renderActivityPanel } from "../frontend-src/views/alert-activity.js";
 import { canUsePanelAction } from "../frontend-src/utils/permissions.js";
+import { panelStyles } from "../frontend-src/styles/panel-styles.js";
+import { dashboardStyles } from "../frontend-src/styles/dashboard-styles.js";
 import { activityStyles } from "../frontend-src/styles/activity-styles.js";
 import { responsiveStyles } from "../frontend-src/styles/responsive-styles.js";
 
@@ -201,4 +203,16 @@ test("journal toggles only the children of the focused group, including in the a
     assert.equal(panel._activityExpanded.size, 0);
     assert.equal(html, "");
   }
+});
+
+test("the panel and card share coral accents without replacing label and status colors", () => {
+  const styles = panelStyles();
+  const coral = "color-mix(in srgb, var(--error-color) 76%, var(--primary-text-color))";
+  assert.ok(styles.includes(`--coral: ${coral};`));
+  assert.ok(dashboardStyles.includes(`outline: 2px solid ${coral};`));
+  assert.match(styles, /:host > \*\s*\{[^}]*--primary-color: var\(--coral\)/);
+  assert.match(styles, /ha-label \{ --primary-color: var\(--am-theme-primary\)/);
+  assert.match(styles, /\.rule-item:not\(\.is-disabled\) > ha-switch[^{}]*::part\(thumb\) \{[^}]*background-color: var\(--coral\)/);
+  assert.match(styles, /\.am-badge\.resolved \{ --symbol: var\(--success-color\)/);
+  assert.match(styles, /\.am-badge\.acknowledged \{ --symbol: var\(--info-color\)/);
 });

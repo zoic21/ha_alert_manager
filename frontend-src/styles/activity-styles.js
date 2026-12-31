@@ -1,6 +1,5 @@
 export const activityStyles = `
   .am-activity {
-    --coral: color-mix(in srgb, var(--error-color) 76%, var(--primary-text-color));
     --symbol: var(--coral);
     --am-line: var(--divider-color);
     --am-gap: 16px;

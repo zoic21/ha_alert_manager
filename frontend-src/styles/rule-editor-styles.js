@@ -53,7 +53,6 @@ export const ruleEditorStyles = `
     gap: 10px;
   }
   /* Custom rules */
-  .am-activity.am-rules { --symbol: var(--primary-color); }
   .rule-organize, .rule-sort, .rule-group-heading > span, .rule-item, .rule-tags {
     display: flex;
     align-items: center;

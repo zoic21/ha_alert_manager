@@ -1,3 +1,5 @@
+export const ALERT_MANAGER_CORAL = "color-mix(in srgb, var(--error-color) 76%, var(--primary-text-color))";
+
 const TABS = [
   {
     id: "overview",

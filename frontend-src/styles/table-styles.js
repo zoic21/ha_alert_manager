@@ -125,7 +125,7 @@ export const tableStyles = `
     overflow-wrap: anywhere;
   }
   .alert-details-drawer [data-detail-status].active {
-    --symbol: color-mix(in srgb, var(--error-color) 76%, var(--primary-text-color));
+    --symbol: var(--coral);
   }
   .alert-details-drawer [data-detail-status] {
     --symbol: var(--alert-icon-color);
