@@ -74,6 +74,7 @@ test("rename and deletion shortcuts stay alongside replacement after a scan", ()
     const markup = renderCoherence({ result, t: (key) => key });
     assert.match(markup, /co-links[\s\S]*open-entity-renames[\s\S]*open-deleted-entities[\s\S]*open-entity-replacement/);
     assert.match(markup, /am-signature/);
+    assert.equal((markup.match(/variant="neutral" appearance="plain"/g) ?? []).length, 3);
   }
 });
 

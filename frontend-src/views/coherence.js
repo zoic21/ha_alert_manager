@@ -1,3 +1,4 @@
+import { restoreListScroll } from "../utils/panel-scroll.js";
 import { handleEntityReplacementAction, renderEntityReplacement, hydrateEntityReplacement } from "./entity-replacement.js";
 import { MDI_CLOSE } from "../utils/constants.js";
 import { esc } from "../utils/escaping.js";
@@ -325,7 +326,7 @@ export function refreshCoherenceData() {
   page.innerHTML = coherenceOverview(context);
   this._hydrateCoherence(context);
   if (focused) page.querySelector("#coherence-search")?.focus({ preventScroll: true });
-  if (scroller) scroller.scrollTop = top;
+  restoreListScroll(scroller, top);
   if (this._configurationDrawer?.kind === "coherence-report") this._refreshCoherenceDrawer();
   this._refreshUiState();
 }

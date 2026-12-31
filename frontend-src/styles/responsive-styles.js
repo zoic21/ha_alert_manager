@@ -136,12 +136,9 @@ export const responsiveStyles = `
     padding: 16px;
   }
 
-  /* The companion app already provides the panel toolbar. Its native tabs
-   * subpage still reserves another one in narrow mode, so only cancel that
-   * duplicate for admins. Readers need the native back button. */
-  :host([companion-app][narrow]) #panel-shell[main-page] {
-    margin-block-start: calc(0px - var(--header-height, 56px));
-  }
+  /* Anchor HA's fixed mobile shell to the viewport, regardless of any
+   * toolbar offset in the parent. HA owns the tab height and safe area. */
+  #panel-shell[narrow] { inset-block-end: 0; }
 
   /* The native bottom sheet is selected from Home Assistant's narrow state,
    * which becomes active before this panel's small-screen media query. Keep

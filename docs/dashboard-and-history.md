@@ -2,15 +2,16 @@
 
 [Documentation](user-guide.md) · [Custom rules](custom-rules.md) · [Configuration](configuration.md) · [Coherence](coherence.md)
 
-Use **Alerts** to see what needs attention now, the dashboard card for a compact view elsewhere in Home Assistant, and **Analysis** to understand overlapping and recurring problems.
+Use **Alerts** to see what needs attention now, the dashboard card for a compact view elsewhere in Home Assistant, and **History** to understand overlapping and recurring problems.
 
-**Alerts** shows active and upcoming cards together. Select a count to isolate
-that state, including acknowledged alerts. Select it again to return to the
-default view. Open a card for details or use its acknowledgement action.
+**Alerts** shows only active alerts by default. Select the upcoming or
+acknowledged count to see those alerts. Select the active count to return to
+active alerts. Selecting the same count twice shows active and upcoming alerts
+together. Open a card for details or use its acknowledgement action.
 Selecting an alert here or in the log opens the same resizable panel over the
 right side of the page. On mobile, it opens from the bottom. Close it to return
 to the list with your search and scroll position intact.
-The small wave indicates activity. The time scale appears in **Analysis**.
+The small wave indicates activity. The time scale appears in **History**.
 Both tabs keep the search field visible. Type to filter the cards or log entries
 and use the clear button to restore the list. Each tab remembers its own search.
 The chart continues to show the selected period and alert state.
@@ -304,7 +305,7 @@ Loading, disabled monitoring and unavailability remain visible. Example alerts a
 
 ## History
 
-In **Analysis**, choose the last **6, 24 or 48 hours**. The wave combines
+In **History**, choose the last **6, 24 or 48 hours**. The wave combines
 retained resolved occurrences with active and acknowledged alerts. Each bar
 shows the highest simultaneous count for that interval. Pending time is excluded.
 Choose **Peak** or a bar to see the alerts open at that instant. Use the arrow
@@ -323,7 +324,7 @@ Use the selection button in **Full history**, or use **Delete** in a history ent
 
 ### Recurrence statistics
 
-Use **Statistics** in **Analysis** to rank alerts, entities, devices, integrations or rules over **7 or 30 days**. Results include occurrence counts and cumulative/average active duration, affected-entity/device counts and the most frequent items. Ties are indicated. Click a ranking row or highlighted item to open matching history. Use the filters to adjust or clear that selection.
+Use **Statistics** in **History** to rank alerts, entities, devices, integrations or rules over **7 or 30 days**. Results include occurrence counts and cumulative/average active duration, affected-entity/device counts and the most frequent items. Ties are indicated. Click a ranking row or highlighted item to open matching history. Use the filters to adjust or clear that selection.
 
 Calculations run on demand from **retained resolved history**, independently of the current journal filters. Ongoing alerts and deleted/expired occurrences are excluded. Durations are clipped to the selected period and include acknowledged time.
 
@@ -333,6 +334,6 @@ Concurrent alerts contribute separately, so these totals are **not device downti
 
 Disabling monitoring pauses detection and pending timers and exposes zero alert counts. Resuming reevaluates current conditions without manufacturing duplicate alerts. Temporary-acknowledgement expiry waits for monitoring to resume; its original deadline is retained.
 
-All authenticated users can read the card, Alerts, Analysis, alert details and history statistics. Other tabs and every action, including acknowledgement, reevaluation and deletion, require an administrator. Non-administrators do not load integration configuration.
+All authenticated users can read the card, Alerts, History, alert details and history statistics. Other tabs and every action, including acknowledgement, reevaluation and deletion, require an administrator. Non-administrators do not load integration configuration.
 
 For monitoring entities and lifecycle events to use in your own automations, see [Configuration](configuration.md#home-assistant-entities-and-events).

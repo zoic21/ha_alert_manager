@@ -25,7 +25,7 @@ export function confirmPanelAction({ title, message = "", action }) {
       this._dismissConfirmation = null;
       dialog.open = false;
       dialog.remove();
-      if (restoreFocus && opener?.isConnected) opener.focus();
+      if (restoreFocus && opener?.isConnected) opener.focus({ preventScroll: true });
       resolve(confirmed);
     };
     const dismiss = () => finish(false, false);

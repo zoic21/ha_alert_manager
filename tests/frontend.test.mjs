@@ -463,7 +463,7 @@ test("coherence result actions open their exact Home Assistant target", () => {
   assert.equal(moreInfo, "sensor.template_result");
 });
 
-test("closing more info restores the mobile overview scroll position", () => {
+const checkMobileScrollRestore = (tab) => {
   const Panel = customElements.get("alert-manager-panel");
   const panel = new Panel();
   const scroller = { scrollTop: 96 };
@@ -476,6 +476,7 @@ test("closing more info restores the mobile overview scroll position", () => {
   };
   panel._hass = { states: { "sensor.mobile": {} } };
   panel._narrow = true;
+  panel._activeTab = tab;
   panel._overviewContentScroller = () => scroller;
   panel._dialogEventTarget = () => eventTarget;
   const previousAnimationFrame = globalThis.requestAnimationFrame;
@@ -501,9 +502,13 @@ test("closing more info restores the mobile overview scroll position", () => {
   }
   assert.equal(scroller.scrollTop, 96);
   assert.equal(listeners.has("dialog-closed"), false);
-});
+};
 
-test("more info scroll restoration is limited to the mobile overview", () => {
+for (const tab of ["overview", "history"]) {
+  test("closing more info restores the mobile " + tab + " scroll position", () => checkMobileScrollRestore(tab));
+}
+
+test("more info scroll restoration is limited to mobile activity lists", () => {
   const Panel = customElements.get("alert-manager-panel");
   const panel = new Panel();
   const eventTarget = {
@@ -2013,6 +2018,24 @@ test("an alert message identical to its condition is not displayed twice", () =>
   assert.match(html, /data-detail-key="condition"/);
 });
 
+test("history details use the loaded journal without rebuilding the list behind the drawer", () => {
+  const panel = tablePanel();
+  panel._activeTab = "history";
+  panel._historyLoaded = true;
+  const event = historyEvent();
+  panel._history = { events: [event, { ...event, event_id: "second" }, historyEvent({ id: "other", event_id: "third" })] };
+  const row = panel._tableRows("history", [event])[0];
+  let requests = 0;
+  panel._refreshHistory = () => { requests++; };
+  panel.shadowRoot.append = () => {};
+  panel._openAlertDetails("history", row);
+  assert.equal(requests, 0);
+  assert.equal(panel._alertDetailsDialog.historyOccurrenceCount, 2);
+  panel._historyLoaded = false;
+  panel._openAlertDetails("history", row);
+  assert.equal(requests, 1);
+});
+
 test("alert details header uses the rule name and reverses its acknowledgement action", () => {
   const panel = tablePanel();
   const content = { scrollTop: 140 };
@@ -2146,7 +2169,23 @@ test("opening a custom rule from an alert navigates and opens its mobile editor"
   assert.match(renders[0], /^<ha-snap-bottom-sheet/);
 });
 
-test("dashboard displays active and pending cards and keeps the original row metadata", () => {
+test("the overview counters still open pending and acknowledged cards and reset to active", async () => {
+  const panel = tablePanel();
+  const select = (status) => panel._handleClick(actionEvent("filter-summary-status", undefined, { status }));
+  await select("pending");
+  assert.match(panel._renderOverview(), /data-id="battery:sensor.pending"/);
+  assert.doesNotMatch(panel._renderOverview(), /data-id="rule:temperature:sensor.rack"/);
+  await select("acknowledged");
+  assert.match(panel._renderOverview(), /data-id="unavailable:sensor.acknowledged"/);
+  await select("acknowledged");
+  assert.match(panel._renderOverview(), /data-id="battery:sensor.pending"/);
+  assert.match(panel._renderOverview(), /data-id="rule:temperature:sensor.rack"/);
+  await panel._handleClick(actionEvent("activity-reset"));
+  assert.deepEqual(panel._tableState.overview.filters.status, ["active"]);
+  assert.doesNotMatch(panel._renderOverview(), /data-id="battery:sensor.pending"/);
+});
+
+test("overview defaults to active cards only and keeps all row metadata", () => {
   const panel = tablePanel();
   const html = panel._renderOverview();
   assert.deepEqual(panel._tableState.overview.columns, [
@@ -2154,20 +2193,18 @@ test("dashboard displays active and pending cards and keeps the original row met
   ]);
   assert.equal(panel._tableState.overview.sortBy, "status");
   assert.equal(panel._tableState.overview.sortDirection, "asc");
-  assert.deepEqual(panel._tableState.overview.filters.status, []);
-  assert.equal(panel._filterCount("overview"), 0);
+  assert.deepEqual(panel._tableState.overview.filters.status, ["active"]);
+  assert.deepEqual(panel._tableState.history.filters.status, []);
   assert.match(html, /class="am-cards"/);
   assert.match(html, /data-id="rule:temperature:sensor.rack"/);
-  assert.match(html, /data-id="battery:sensor.pending"/);
+  assert.doesNotMatch(html, /data-id="battery:sensor.pending"|data-action="activity-reset"/);
   assert.match(html, /<ha-input-search/);
   assert.doesNotMatch(html, /unavailable:sensor.acknowledged|data-alert-table-page|activity-layout/);
-  panel._tableState.overview.filters.status = ["active"];
   assert.equal(panel._filterCount("overview"), 1);
   assert.deepEqual(
     panel._filteredTableRows("overview", panel._tableRows("overview")).map((row) => row.status),
     ["active"],
   );
-  assert.doesNotMatch(panel._renderOverview(), /data-id="battery:sensor.pending"/);
   const rows = panel._nativeTableData("overview", panel._tableRows("overview"));
   assert.equal(rows.length, 3);
   assert.deepEqual(new Set(rows.map((row) => row.statusLabel)), new Set([
@@ -3170,7 +3207,7 @@ test("overview status summaries filter the cards directly", async () => {
   assert.match(html, /<strong>3<\/strong><small>À venir/);
   assert.match(html, /<strong>4<\/strong><small>Acquittées/);
   assert.ok(html.indexOf("À venir") < html.indexOf("Acquittées"));
-  assert.match(html, /data-action="filter-summary-status" data-status="active"[^>]*aria-pressed="false"/);
+  assert.match(html, /data-action="filter-summary-status" data-status="active"[^>]*aria-pressed="true"/);
   assert.match(html, /data-action="filter-summary-status" data-status="pending"/);
   panel._render = () => {};
   await panel._handleClick(actionEvent("filter-summary-status", undefined, { status: "pending" }));

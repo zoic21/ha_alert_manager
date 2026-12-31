@@ -5,6 +5,7 @@ export const sourceNames = [
   "utils/permissions.js",
   "utils/alert-labels.js",
   "utils/navigation.js",
+  "utils/panel-scroll.js",
   "api/transport.js",
   "utils/escaping.js",
   "utils/table-preferences.js",

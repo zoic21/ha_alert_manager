@@ -112,7 +112,7 @@ export function coherenceOverview(context) {
   const scanLabel = esc(t(loading ? "coherence.scanning" : "coherence.scan"));
   const menu = esc(t("coherence.overview.options"));
   const report = esc(t("coherence.overview.report"));
-  const shortcut = (action, label, icon) => `<ha-button appearance="plain" data-action="${action}"><ha-icon slot="start" icon="mdi:${icon}"></ha-icon>${esc(t(`coherence.overview.${label}`))}</ha-button>`;
+  const shortcut = (action, label, icon) => `<ha-button variant="neutral" appearance="plain" data-action="${action}"><ha-icon slot="start" icon="mdi:${icon}"></ha-icon>${esc(t(`coherence.overview.${label}`))}</ha-button>`;
   return `<ha-card outlined class="co-banner co-${status}">
     <div class="co-top">
       <div class="co-heading" role="status"><span class="am-symbol"><ha-icon icon="mdi:${icon}"></ha-icon></span>

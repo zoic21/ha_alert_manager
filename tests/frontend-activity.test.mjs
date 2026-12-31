@@ -7,6 +7,43 @@ import { panelStyles } from "../frontend-src/styles/panel-styles.js";
 import { dashboardStyles } from "../frontend-src/styles/dashboard-styles.js";
 import { activityStyles } from "../frontend-src/styles/activity-styles.js";
 import { responsiveStyles } from "../frontend-src/styles/responsive-styles.js";
+import { restoreListScroll } from "../frontend-src/utils/panel-scroll.js";
+
+test("expanded history entries use an inset guide without a shaded background", () => {
+  assert.match(activityStyles, /\.am-children\s*\{[^}]*border-inline-start:/);
+  assert.doesNotMatch(activityStyles, /\.am-children\s*\{[^}]*background/);
+});
+
+test("list refresh retries only a clamped scroll position after cards finish rendering", () => {
+  const frame = globalThis.requestAnimationFrame;
+  const pending = [];
+  globalThis.requestAnimationFrame = (callback) => pending.push(callback);
+  try {
+    let max = 0;
+    const scroller = {
+      isConnected: true,
+      get scrollTop() { return this.y; },
+      set scrollTop(value) { this.y = Math.min(value, max); },
+    };
+    restoreListScroll(scroller, 2244);
+    assert.equal(scroller.scrollTop, 0);
+    max = 4000;
+    pending.shift()();
+    assert.equal(scroller.scrollTop, 2244);
+    restoreListScroll(scroller, 1100);
+    assert.equal(scroller.scrollTop, 1100);
+    assert.equal(pending.length, 0);
+    max = 0;
+    restoreListScroll(scroller, 1100);
+    max = 4000;
+    scroller.scrollTop = 90;
+    pending.shift()();
+    assert.equal(scroller.scrollTop, 90);
+  } finally {
+    if (frame) globalThis.requestAnimationFrame = frame;
+    else delete globalThis.requestAnimationFrame;
+  }
+});
 
 test("live alerts reserve both desktop columns even when a filter leaves a single card", () => {
   assert.match(activityStyles, /\.am-cards\s*\{[^}]*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/);

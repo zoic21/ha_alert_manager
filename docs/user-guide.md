@@ -32,6 +32,6 @@ Screenshots illustrate the current interface and are listed in the [visual asset
 
 ## Access and documentation scope
 
-Authenticated users can view the dashboard card, Alerts, Analysis and their details. Configuration, other tabs and all actions require an administrator.
+Authenticated users can view the dashboard card, Alerts, History and their details. Configuration, other tabs and all actions require an administrator.
 
 Documentation follows the branch you are reading. Use the matching release branch or tag when looking up an installed version; development-branch options may not exist in a stable release.

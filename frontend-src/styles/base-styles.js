@@ -4,7 +4,8 @@ export const baseStyles = `
   /* Host */
   :host {
     display: block;
-    height: 100%;
+    height: 100dvh;
+    max-height: 100%;
     --coral: ${ALERT_MANAGER_CORAL};
     --am-theme-primary: var(--primary-color);
   }

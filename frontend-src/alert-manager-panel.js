@@ -11,14 +11,14 @@ import {
   nativeDeviceCell, nativeEntityCell, nativeEntityIdCell, nativeGroupColumn,
   nativeRuleCell, nativeSortColumn, nativeStatusCell, nativeTableCell, nativeTableColumns,
   nativeTableData, nativeTimelineCell, navigate, openAlertDeepLink, openAlertDetails, openMoreInfo,
-  overviewContentScroller, preserveOverviewScrollAfterMoreInfo, refreshAlertTableData,
+  overviewContentScroller, preserveActivityScrollAfterMoreInfo, refreshAlertTableData,
   renderAlertDetailsPanel, renderSelectionActions, renderDateFilter, renderFacetFilter, renderFilterPane,
   resetTableFilters, syncMobileTableLayout, tableColumns, tableRows,
   tableSortStateColumn, tableStateGroupColumn, updateAlertDrawer, updateSelectionToolbar,
 } from "./components/alert-table.js";
 import { applyCompleteConfiguration, handleConfigBackupAction, hydrateConfigBackups, renderBackupRestoreDialogPanel, renderConfigBackups } from "./components/config-backups.js";
 import { confirmPanelAction } from "./components/confirmation-dialog.js";
-import { activeNoticeTarget, prepareDrawerClick, refreshActiveNotice, handleBottomSheetClosed, handleDrawerPointerDown, isCompanionApp, loadNativeBottomSheet, mountConfigurationDrawer, SIDE_DRAWER_OPEN_ACTIONS, syncSideDrawer, updateDrawerLayout, nativeBottomSheetTag, dismissDrawerOnEscape } from "./components/configuration-drawer.js";
+import { activeNoticeTarget, prepareDrawerClick, refreshActiveNotice, handleBottomSheetClosed, handleDrawerPointerDown, loadNativeBottomSheet, mountConfigurationDrawer, SIDE_DRAWER_OPEN_ACTIONS, syncSideDrawer, updateDrawerLayout, nativeBottomSheetTag, dismissDrawerOnEscape } from "./components/configuration-drawer.js";
 import { captureNotificationProfileDraft, handleNotificationProfileAction } from "./components/notification-profiles.js";
 import {
   cancelRuleEditor, captureRuleDraft, clearRuleEditorError, clearRuleTestResult,
@@ -179,7 +179,7 @@ class AlertManagerPanel extends HTMLElement {
   _overviewContentScroller = overviewContentScroller;
   _dialogEventTarget = dialogEventTarget;
   _cancelMoreInfoScrollRestore = cancelMoreInfoScrollRestore;
-  _preserveOverviewScrollAfterMoreInfo = preserveOverviewScrollAfterMoreInfo;
+  _preserveActivityScrollAfterMoreInfo = preserveActivityScrollAfterMoreInfo;
   _navigate = navigate;
   _refreshRuleEditor = refreshRuleEditor;
   _refreshRuleConditionSection = refreshRuleConditionSection;
@@ -356,7 +356,6 @@ class AlertManagerPanel extends HTMLElement {
       this._upgradeProperty(property);
     }
     observePanelTabs.call(this);
-    this.toggleAttribute?.("companion-app", isCompanionApp());
     if (this._narrow) void this._loadNativeBottomSheet();
     this._render();
     if (

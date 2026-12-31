@@ -1,3 +1,5 @@
+import { usesActivity } from "../utils/alert-activity.js";
+import { restoreListScroll } from "../utils/panel-scroll.js";
 import { liveSignature } from "./alert-signature.js";
 import { detailMeasure } from "./alert-measure.js";
 import { entityDisplayName, sequenceCountdown } from "../utils/formatting.js";
@@ -1466,7 +1468,7 @@ export function updateAlertDrawer(dialog, row, mount = false) {
     const technical = content.querySelector?.(".alert-details-technical");
     if (expanded && technical) technical.expanded = true;
     this._hydrateAlertDetailTimestamps(dialog);
-    content.scrollTop = scrollTop;
+    restoreListScroll(content, scrollTop);
 }
 
 export function openAlertDetails(kind, row) {
@@ -1476,21 +1478,28 @@ export function openAlertDetails(kind, row) {
     dialog.className = "alert-details-overlay";
     dialog.alertKind = kind;
     dialog.alertId = row.id;
+    // The History tab already follows live revisions. Opening a drawer must
+    // not fetch the same events and rebuild the journal behind it.
+    const historyReady = this._activeTab === "history" && this._historyLoaded;
+    if (historyReady) dialog.historyOccurrenceCount = occurrenceCount(this._history, row.alertId);
     this._alertDetailsDialog = dialog;
     this._updateAlertDrawer(dialog, row, true);
     // Outside hass-tabs-subpage, so neither its layout nor its scroll offset changes.
     this.shadowRoot.append(dialog);
     if (row.status === "pending") this._updateCountdowns();
     syncSideDrawer.call(this);
-    void this._refreshHistory();
+    if (!historyReady) void this._refreshHistory();
+}
+
+function occurrenceCount(history, id) {
+    return id
+      ? (history?.events ?? []).reduce((total, entry) => total + Number(entry.id === id), 0) : 0;
 }
 
 export function refreshHistoryOccurrenceDetails() {
     const dialog = this._alertDetailsDialog;
     if (!dialog?.alertRow || dialog.reevaluating || dialog.alertKind === "result") return;
-    const id = dialog.alertRow.alertId;
-    const count = id
-      ? (this._history?.events ?? []).reduce((total, entry) => total + Number(entry.id === id), 0) : 0;
+    const count = occurrenceCount(this._history, dialog.alertRow.alertId);
     if (dialog.historyOccurrenceCount === count) return;
     dialog.historyOccurrenceCount = count;
     this._updateAlertDrawer(dialog, dialog.alertRow);
@@ -1715,7 +1724,7 @@ export function nativeTimelineCell(row) {
 
 export function openMoreInfo(entityId) {
     if (!this._hass?.states?.[entityId]) return;
-    this._preserveOverviewScrollAfterMoreInfo();
+    this._preserveActivityScrollAfterMoreInfo();
     this.dispatchEvent(new CustomEvent("hass-more-info", {
       bubbles: true,
       composed: true,
@@ -1739,9 +1748,10 @@ export function cancelMoreInfoScrollRestore() {
     this._moreInfoScrollRestore = null;
 }
 
-export function preserveOverviewScrollAfterMoreInfo() {
+export function preserveActivityScrollAfterMoreInfo() {
     this._cancelMoreInfoScrollRestore();
-    if (!this._narrow || this._activeTab !== "overview") return;
+    if (!this._narrow || !usesActivity(this)) return;
+    const tab = this._activeTab;
     const scroller = this._overviewContentScroller();
     const target = this._dialogEventTarget();
     if (!scroller || typeof target?.addEventListener !== "function") return;
@@ -1750,7 +1760,7 @@ export function preserveOverviewScrollAfterMoreInfo() {
       if (event.detail?.dialog !== "ha-more-info-dialog") return;
       this._cancelMoreInfoScrollRestore();
       const restore = () => {
-        if (!this.isConnected) return;
+        if (!this.isConnected || this._activeTab !== tab) return;
         const currentScroller = this._overviewContentScroller();
         if (currentScroller) currentScroller.scrollTop = scrollTop;
       };

@@ -1,3 +1,4 @@
+import { restoreListScroll } from "../utils/panel-scroll.js";
 import { newSequenceStep, ruleConditionType, ruleFamilyKey, ruleSourceIcon } from "../components/rule-editor.js";
 import { sortAnalysisEpisodes } from "../components/history-rule.js";
 import { revealAddedRow } from "../components/configuration-drawer.js";
@@ -403,7 +404,7 @@ export function refreshRulesData() {
   this._hydrateRulesPanel();
   const filters = page.querySelector(".am-filters");
   if (filters && filtersTop) filters.scrollTop = filtersTop;
-  if (scroller) scroller.scrollTop = top;
+  restoreListScroll(scroller, top);
   this._refreshUiState();
 }
 

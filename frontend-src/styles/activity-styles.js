@@ -31,7 +31,7 @@ export const activityStyles = `
   @supports selector(:has(*)) {
     .am-card > [role="button"]:focus-visible, .am-wave:focus-visible { outline: none; }
   }
-  .am-activity [role="button"][aria-pressed="true"] {
+  .am-activity [role="button"][aria-pressed="true"]:not(.am-primary) {
     background: color-mix(in srgb, var(--primary-color) 9%, transparent);
   }
   @media (hover: hover) and (pointer: fine) {
@@ -210,7 +210,12 @@ export const activityStyles = `
     padding: 10px 8px;
   }
   .am-journal .am-entry + .am-entry, .am-children { border-top: 1px solid var(--am-line); border-radius: 0; }
-  .am-children { padding-inline-start: var(--am-gap); background: var(--secondary-background-color); }
+  .am-children {
+    margin-inline-start: 8px;
+    padding-inline-start: var(--am-gap);
+    border-inline-start: 2px solid color-mix(in srgb, var(--coral) 28%, transparent);
+  }
+  .am-children .am-entry { margin-inline: 0; padding-inline: 0; }
   .am-entry .am-badge { justify-self: start; }
   .am-entry .am-symbol { width: 36px; height: 36px; }
   .am-entry > ha-icon { color: var(--secondary-text-color); }

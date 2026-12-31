@@ -101,7 +101,7 @@ export function syncSideDrawer() {
   void Promise.resolve(element.closest(".side-drawer-bottom-sheet")?.updateComplete)
     .then(() => close?.updateComplete)
     .then(() => {
-      if (this._drawerFocus?.element === element && close?.isConnected && !this._dismissConfirmation) close.focus();
+      if (this._drawerFocus?.element === element && close?.isConnected && !this._dismissConfirmation) close.focus({ preventScroll: true });
     });
 }
 
@@ -154,12 +154,6 @@ export const SIDE_DRAWER_OPEN_ACTIONS = new Set([
 
 const SNAP_BOTTOM_SHEET = "ha-snap-bottom-sheet";
 const LEGACY_BOTTOM_SHEET = "ha-resizable-bottom-sheet";
-
-export const isCompanionApp = () => Boolean(
-  window.externalAppV2
-  || window.externalApp
-  || window.webkit?.messageHandlers?.externalBus,
-);
 
 export function nativeBottomSheetTag() {
   if (!this._narrow) return undefined;

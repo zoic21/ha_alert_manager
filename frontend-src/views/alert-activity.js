@@ -1,3 +1,4 @@
+import { restoreListScroll } from "../utils/panel-scroll.js";
 import { liveSignature } from "../components/alert-signature.js";
 import { renderAlertMeter } from "../components/alert-measure.js";
 import { hydrateAlertFilters } from "../components/alert-table.js";
@@ -420,7 +421,7 @@ export function refreshActivity(panel, advance = false) {
     && ["action", "id", "status", "hours"].every((key) => element.dataset[key] === focus.dataset[key]))?.focus({ preventScroll: true });
   panel._refreshUiState();
   panel._updateCountdowns();
-  if (scroller) scroller.scrollTop = top;
+  restoreListScroll(scroller, top);
   return true;
 }
 
@@ -443,6 +444,7 @@ export async function handleActivityAction(action, button) {
   if (action === "activity-filters" || action === "activity-reset") {
     if (action === "activity-reset") {
       this._resetTableFilters(tab);
+      if (tab === "overview") this._tableState.overview.filters.status = ["active"];
       this._activityLimit = 50;
     }
     this._filterPaneKind = action === "activity-filters" && this._filterPaneKind !== tab ? tab : "";

@@ -5,7 +5,7 @@ export const coherenceStyles = `
     background-image: radial-gradient(ellipse 75% 180% at 24% 26%, color-mix(in srgb, var(--symbol) 11%, transparent), transparent);
     border-color: var(--signature-card-border-color, color-mix(in srgb, var(--symbol) 12%, var(--divider-color)));
   }
-  .co-clear { --symbol: var(--success-color); }
+  .co-clear { --symbol: var(--success-color); --primary-color: var(--symbol); }
   .co-recent > ha-icon { color: var(--success-color); }
   .co-partial { --symbol: var(--warning-color); }
   .co-idle { --symbol: var(--secondary-text-color); }

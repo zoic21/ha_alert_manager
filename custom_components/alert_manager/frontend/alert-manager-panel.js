@@ -247,6 +247,19 @@ function navigate(path, newTabInBrowser = false) {
     }));
 }
 
+// Source: frontend-src/utils/panel-scroll.js
+// Home Assistant cards can be shorter than their contents until Lit projects
+// their slots. Retry a clamped position once, without undoing a later scroll.
+function restoreListScroll(scroller, top) {
+  if (!scroller || !top) return;
+  scroller.scrollTop = top;
+  const clamped = scroller.scrollTop;
+  if (clamped === top) return;
+  globalThis.requestAnimationFrame?.(() => {
+    if (scroller.isConnected && scroller.scrollTop === clamped) scroller.scrollTop = top;
+  });
+}
+
 // Source: frontend-src/api/transport.js
 class AlertManagerApi {
   constructor(getHass) {
@@ -458,7 +471,7 @@ const makeTableState = (kind, preferences = {}) => {
   return {
     search: "",
     filters: {
-      status: [],
+      status: kind === "overview" ? ["active"] : [],
       device: [],
       area: [],
       rule: [],
@@ -3248,7 +3261,7 @@ function updateAlertDrawer(dialog, row, mount = false) {
     const technical = content.querySelector?.(".alert-details-technical");
     if (expanded && technical) technical.expanded = true;
     this._hydrateAlertDetailTimestamps(dialog);
-    content.scrollTop = scrollTop;
+    restoreListScroll(content, scrollTop);
 }
 
 function openAlertDetails(kind, row) {
@@ -3258,21 +3271,28 @@ function openAlertDetails(kind, row) {
     dialog.className = "alert-details-overlay";
     dialog.alertKind = kind;
     dialog.alertId = row.id;
+    // The History tab already follows live revisions. Opening a drawer must
+    // not fetch the same events and rebuild the journal behind it.
+    const historyReady = this._activeTab === "history" && this._historyLoaded;
+    if (historyReady) dialog.historyOccurrenceCount = occurrenceCount(this._history, row.alertId);
     this._alertDetailsDialog = dialog;
     this._updateAlertDrawer(dialog, row, true);
     // Outside hass-tabs-subpage, so neither its layout nor its scroll offset changes.
     this.shadowRoot.append(dialog);
     if (row.status === "pending") this._updateCountdowns();
     syncSideDrawer.call(this);
-    void this._refreshHistory();
+    if (!historyReady) void this._refreshHistory();
+}
+
+function occurrenceCount(history, id) {
+    return id
+      ? (history?.events ?? []).reduce((total, entry) => total + Number(entry.id === id), 0) : 0;
 }
 
 function refreshHistoryOccurrenceDetails() {
     const dialog = this._alertDetailsDialog;
     if (!dialog?.alertRow || dialog.reevaluating || dialog.alertKind === "result") return;
-    const id = dialog.alertRow.alertId;
-    const count = id
-      ? (this._history?.events ?? []).reduce((total, entry) => total + Number(entry.id === id), 0) : 0;
+    const count = occurrenceCount(this._history, dialog.alertRow.alertId);
     if (dialog.historyOccurrenceCount === count) return;
     dialog.historyOccurrenceCount = count;
     this._updateAlertDrawer(dialog, dialog.alertRow);
@@ -3497,7 +3517,7 @@ function nativeTimelineCell(row) {
 
 function openMoreInfo(entityId) {
     if (!this._hass?.states?.[entityId]) return;
-    this._preserveOverviewScrollAfterMoreInfo();
+    this._preserveActivityScrollAfterMoreInfo();
     this.dispatchEvent(new CustomEvent("hass-more-info", {
       bubbles: true,
       composed: true,
@@ -3521,9 +3541,10 @@ function cancelMoreInfoScrollRestore() {
     this._moreInfoScrollRestore = null;
 }
 
-function preserveOverviewScrollAfterMoreInfo() {
+function preserveActivityScrollAfterMoreInfo() {
     this._cancelMoreInfoScrollRestore();
-    if (!this._narrow || this._activeTab !== "overview") return;
+    if (!this._narrow || !usesActivity(this)) return;
+    const tab = this._activeTab;
     const scroller = this._overviewContentScroller();
     const target = this._dialogEventTarget();
     if (!scroller || typeof target?.addEventListener !== "function") return;
@@ -3532,7 +3553,7 @@ function preserveOverviewScrollAfterMoreInfo() {
       if (event.detail?.dialog !== "ha-more-info-dialog") return;
       this._cancelMoreInfoScrollRestore();
       const restore = () => {
-        if (!this.isConnected) return;
+        if (!this.isConnected || this._activeTab !== tab) return;
         const currentScroller = this._overviewContentScroller();
         if (currentScroller) currentScroller.scrollTop = scrollTop;
       };
@@ -3925,7 +3946,7 @@ function confirmPanelAction({ title, message = "", action }) {
       this._dismissConfirmation = null;
       dialog.open = false;
       dialog.remove();
-      if (restoreFocus && opener?.isConnected) opener.focus();
+      if (restoreFocus && opener?.isConnected) opener.focus({ preventScroll: true });
       resolve(confirmed);
     };
     const dismiss = () => finish(false, false);
@@ -4050,7 +4071,7 @@ function syncSideDrawer() {
   void Promise.resolve(element.closest(".side-drawer-bottom-sheet")?.updateComplete)
     .then(() => close?.updateComplete)
     .then(() => {
-      if (this._drawerFocus?.element === element && close?.isConnected && !this._dismissConfirmation) close.focus();
+      if (this._drawerFocus?.element === element && close?.isConnected && !this._dismissConfirmation) close.focus({ preventScroll: true });
     });
 }
 
@@ -4103,12 +4124,6 @@ const SIDE_DRAWER_OPEN_ACTIONS = new Set([
 
 const SNAP_BOTTOM_SHEET = "ha-snap-bottom-sheet";
 const LEGACY_BOTTOM_SHEET = "ha-resizable-bottom-sheet";
-
-const isCompanionApp = () => Boolean(
-  window.externalAppV2
-  || window.externalApp
-  || window.webkit?.messageHandlers?.externalBus,
-);
 
 function nativeBottomSheetTag() {
   if (!this._narrow) return undefined;
@@ -7984,7 +7999,7 @@ function refreshActivity(panel, advance = false) {
     && ["action", "id", "status", "hours"].every((key) => element.dataset[key] === focus.dataset[key]))?.focus({ preventScroll: true });
   panel._refreshUiState();
   panel._updateCountdowns();
-  if (scroller) scroller.scrollTop = top;
+  restoreListScroll(scroller, top);
   return true;
 }
 
@@ -8007,6 +8022,7 @@ async function handleActivityAction(action, button) {
   if (action === "activity-filters" || action === "activity-reset") {
     if (action === "activity-reset") {
       this._resetTableFilters(tab);
+      if (tab === "overview") this._tableState.overview.filters.status = ["active"];
       this._activityLimit = 50;
     }
     this._filterPaneKind = action === "activity-filters" && this._filterPaneKind !== tab ? tab : "";
@@ -8594,7 +8610,7 @@ function coherenceOverview(context) {
   const scanLabel = esc(t(loading ? "coherence.scanning" : "coherence.scan"));
   const menu = esc(t("coherence.overview.options"));
   const report = esc(t("coherence.overview.report"));
-  const shortcut = (action, label, icon) => `<ha-button appearance="plain" data-action="${action}"><ha-icon slot="start" icon="mdi:${icon}"></ha-icon>${esc(t(`coherence.overview.${label}`))}</ha-button>`;
+  const shortcut = (action, label, icon) => `<ha-button variant="neutral" appearance="plain" data-action="${action}"><ha-icon slot="start" icon="mdi:${icon}"></ha-icon>${esc(t(`coherence.overview.${label}`))}</ha-button>`;
   return `<ha-card outlined class="co-banner co-${status}">
     <div class="co-top">
       <div class="co-heading" role="status"><span class="am-symbol"><ha-icon icon="mdi:${icon}"></ha-icon></span>
@@ -9185,7 +9201,7 @@ function refreshCoherenceData() {
   page.innerHTML = coherenceOverview(context);
   this._hydrateCoherence(context);
   if (focused) page.querySelector("#coherence-search")?.focus({ preventScroll: true });
-  if (scroller) scroller.scrollTop = top;
+  restoreListScroll(scroller, top);
   if (this._configurationDrawer?.kind === "coherence-report") this._refreshCoherenceDrawer();
   this._refreshUiState();
 }
@@ -9767,7 +9783,7 @@ function refreshRulesData() {
   this._hydrateRulesPanel();
   const filters = page.querySelector(".am-filters");
   if (filters && filtersTop) filters.scrollTop = filtersTop;
-  if (scroller) scroller.scrollTop = top;
+  restoreListScroll(scroller, top);
   this._refreshUiState();
 }
 
@@ -11425,7 +11441,8 @@ const baseStyles = `
   /* Host */
   :host {
     display: block;
-    height: 100%;
+    height: 100dvh;
+    max-height: 100%;
     --coral: ${ALERT_MANAGER_CORAL};
     --am-theme-primary: var(--primary-color);
   }
@@ -14009,7 +14026,7 @@ const activityStyles = `
   @supports selector(:has(*)) {
     .am-card > [role="button"]:focus-visible, .am-wave:focus-visible { outline: none; }
   }
-  .am-activity [role="button"][aria-pressed="true"] {
+  .am-activity [role="button"][aria-pressed="true"]:not(.am-primary) {
     background: color-mix(in srgb, var(--primary-color) 9%, transparent);
   }
   @media (hover: hover) and (pointer: fine) {
@@ -14188,7 +14205,12 @@ const activityStyles = `
     padding: 10px 8px;
   }
   .am-journal .am-entry + .am-entry, .am-children { border-top: 1px solid var(--am-line); border-radius: 0; }
-  .am-children { padding-inline-start: var(--am-gap); background: var(--secondary-background-color); }
+  .am-children {
+    margin-inline-start: 8px;
+    padding-inline-start: var(--am-gap);
+    border-inline-start: 2px solid color-mix(in srgb, var(--coral) 28%, transparent);
+  }
+  .am-children .am-entry { margin-inline: 0; padding-inline: 0; }
   .am-entry .am-badge { justify-self: start; }
   .am-entry .am-symbol { width: 36px; height: 36px; }
   .am-entry > ha-icon { color: var(--secondary-text-color); }
@@ -14202,7 +14224,7 @@ const coherenceStyles = `
     background-image: radial-gradient(ellipse 75% 180% at 24% 26%, color-mix(in srgb, var(--symbol) 11%, transparent), transparent);
     border-color: var(--signature-card-border-color, color-mix(in srgb, var(--symbol) 12%, var(--divider-color)));
   }
-  .co-clear { --symbol: var(--success-color); }
+  .co-clear { --symbol: var(--success-color); --primary-color: var(--symbol); }
   .co-recent > ha-icon { color: var(--success-color); }
   .co-partial { --symbol: var(--warning-color); }
   .co-idle { --symbol: var(--secondary-text-color); }
@@ -14400,12 +14422,9 @@ const responsiveStyles = `
     padding: 16px;
   }
 
-  /* The companion app already provides the panel toolbar. Its native tabs
-   * subpage still reserves another one in narrow mode, so only cancel that
-   * duplicate for admins. Readers need the native back button. */
-  :host([companion-app][narrow]) #panel-shell[main-page] {
-    margin-block-start: calc(0px - var(--header-height, 56px));
-  }
+  /* Anchor HA's fixed mobile shell to the viewport, regardless of any
+   * toolbar offset in the parent. HA owns the tab height and safe area. */
+  #panel-shell[narrow] { inset-block-end: 0; }
 
   /* The native bottom sheet is selected from Home Assistant's narrow state,
    * which becomes active before this panel's small-screen media query. Keep
@@ -15063,7 +15082,7 @@ class AlertManagerPanel extends HTMLElement {
   _overviewContentScroller = overviewContentScroller;
   _dialogEventTarget = dialogEventTarget;
   _cancelMoreInfoScrollRestore = cancelMoreInfoScrollRestore;
-  _preserveOverviewScrollAfterMoreInfo = preserveOverviewScrollAfterMoreInfo;
+  _preserveActivityScrollAfterMoreInfo = preserveActivityScrollAfterMoreInfo;
   _navigate = navigate;
   _refreshRuleEditor = refreshRuleEditor;
   _refreshRuleConditionSection = refreshRuleConditionSection;
@@ -15240,7 +15259,6 @@ class AlertManagerPanel extends HTMLElement {
       this._upgradeProperty(property);
     }
     observePanelTabs.call(this);
-    this.toggleAttribute?.("companion-app", isCompanionApp());
     if (this._narrow) void this._loadNativeBottomSheet();
     this._render();
     if (

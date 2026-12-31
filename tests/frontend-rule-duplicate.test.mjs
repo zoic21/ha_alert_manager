@@ -85,14 +85,13 @@ test("overview keeps summary spacing inside the gray header at every width", () 
   );
 });
 
-test("only admin pages hide the duplicate toolbar in the narrow companion app", () => {
+test("the panel keeps the native mobile tabs docked without offsetting the toolbar", () => {
   const panel = new AlertManagerPanel();
   const styles = compactCss(panel._styles());
 
-  assert.match(
-    styles,
-    /:host\(\[companion-app\]\[narrow\]\) #panel-shell\[main-page\]\{margin-block-start:calc\(0px - var\(--header-height,56px\)\)\}/,
-  );
+  assert.match(styles, /:host\{[^}]*height:100dvh;max-height:100%/);
+  assert.match(styles, /#panel-shell\[narrow\]\{inset-block-end:0\}/);
+  assert.doesNotMatch(styles, /#panel-shell[^{}]*\{[^}]*margin-block-start/);
   assert.doesNotMatch(styles, /@media\(max-width:870px\),\(max-height:500px\)/);
   assert.match(styles, /--ha-bottom-sheet-border-color:var\(--primary-color\)/);
   assert.match(
@@ -110,7 +109,8 @@ test("only admin pages hide the duplicate toolbar in the narrow companion app", 
 
   panel.narrow = true;
   assert.equal(panel.hasAttribute("narrow"), true);
-  assert.equal(panel.hasAttribute("companion-app"), false);
+  panel.narrow = false;
+  assert.equal(panel.hasAttribute("narrow"), false);
 });
 
 test("the native bottom sheet never keeps the desktop drawer nested inside", () => {
