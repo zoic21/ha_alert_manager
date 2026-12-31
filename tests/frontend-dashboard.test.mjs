@@ -1284,6 +1284,58 @@ test("dashboard readings use HA formatting, escape units and skip binary and unk
   assert.doesNotMatch(markup, /<W>|42<small>/);
 });
 
+test("dashboard battery tiles and strips share the recorded threshold and retain the device name", () => {
+  const card = new AlertManagerCard();
+  card.hass = { locale: { language: "fr" } };
+  const cell = alert("switch", { device_name: "Chambre Hue dimmer switch 2", value: 5, unit: "%",
+    condition_key: "automatic.battery", condition_params: { threshold: "5" } });
+  card._value = { status: "ready", snapshot: { alerts: [cell, alert("rule", { type: "rule", value: 12 })] } };
+  card._width = 1040;
+  card.setConfig({});
+  const markup = () => card.shadowRoot.innerHTML.split("</style>")[1];
+  function checkLevel() {
+    assert.match(markup(), />Chambre Hue dimmer switch 2<\/div>/);
+    assert.match(markup(), />5<small> %<\/small>/);
+    assert.equal(markup().match(/class="am-meter/g)?.length, 1);
+    assert.match(markup(), /am-battery has-threshold" aria-hidden="true" style="--filled:5%;--threshold:5%"/);
+    assert.match(markup(), /Seuil ≤ 5 %/);
+  }
+  checkLevel();
+  assert.match(markup(), /class="battery-summary"/);
+  assert.equal(markup().match(/class="am-bars am-signature"/g)?.length, 2);
+  card._width = 390;
+  card._render();
+  checkLevel();
+  assert.match(markup(), /class="band-wave"/);
+  assert.doesNotMatch(markup(), /class="battery-summary"/);
+});
+
+test("battery meters require a single valid percentage and never invent a threshold", () => {
+  const card = new AlertManagerCard();
+  card.hass = { locale: { language: "en" } };
+  const render = (value, threshold, extra = {}, others = []) => {
+    const cell = alert("cell", { device_id: "one", value, condition_key: "automatic.battery",
+      condition_params: { threshold }, ...extra });
+    card._value = { status: "ready", snapshot: { alerts: [cell, ...others] } };
+    card.setConfig({});
+    return card.shadowRoot.innerHTML.split("</style>")[1];
+  };
+  assert.match(render("0", 0), /--filled:0%;--threshold:0%/);
+  assert.match(render(100, 100), /--filled:100%;--threshold:100%/);
+  assert.match(render(3.2, "12.5"), /Threshold ≤ 12\.5%/);
+  for (const invalid of [undefined, null, "", " ", false, -1, 101, "5%;color:red"]) {
+    const missing = render(5, invalid);
+    assert.match(missing, /--filled:5%"/);
+    assert.doesNotMatch(missing, /has-threshold|--threshold:|Threshold ≤/);
+    assert.doesNotMatch(render(invalid, 15), /battery-gauge|class="alert-reading"/);
+  }
+  assert.doesNotMatch(render(1, 15, { condition_key: "automatic.battery_low" }), /battery-gauge|class="alert-reading"/);
+  assert.doesNotMatch(render(3, 5, { unit: "V" }), /battery-gauge/);
+  const grouped = render(5, 15, {}, [alert("other", { device_id: "one", value: 12 })]);
+  assert.match(grouped, />2<small> alerts<\/small>/);
+  assert.doesNotMatch(grouped, /battery-gauge|battery-summary/);
+});
+
 test("keyboard focus moves to +N after native slots render when a tile no longer fits", (t) => {
   const card = new AlertManagerCard();
   card._value = { status: "ready", snapshot: { alerts: ["a", "b", "c", "d"].map((id) => alert(id)) } };

@@ -5,6 +5,38 @@ Development, beta and release-candidate entries summarize user-facing changes. I
 implementation details, cosmetic adjustments, temporary experiments and changes reverted
 before a stable release are intentionally omitted.
 
+## 2.19.0-dev.11 — December 31, 2026
+
+### English
+
+Development prerelease.
+
+- **Dashboard** battery alerts show a larger percentage and an orange gauge
+  with a marker for the alert threshold when available. The smaller wave
+  leaves more room for device names. Labels remain visible in the strip
+  even with older custom styles that set a fixed height.
+- **Alerts** opens with active alerts only. Use the counters to see upcoming
+  or acknowledged alerts.
+- **History** keeps your scroll position when you open an alert or the list
+  refreshes. Expanded groups and successful checks use more consistent
+  colors. The bottom navigation has more space on mobile.
+
+### Français
+
+Préversion de développement.
+
+- Sur le **tableau de bord**, le pourcentage de batterie s’affiche en grand.
+  Une jauge orange indique le niveau et un repère montre le seuil d’alerte
+  quand il est connu. L’onde plus discrète laisse de la place au nom de
+  l’appareil. Les libellés du bandeau restent visibles même avec les anciens
+  styles qui imposaient une hauteur fixe.
+- L’onglet **Alertes** affiche uniquement les alertes actives à l’ouverture.
+  Les compteurs donnent accès aux alertes à venir et acquittées.
+- Dans **Historique**, la liste garde sa position à l’ouverture d’une alerte
+  et lors des actualisations. Les couleurs des groupes dépliés et des
+  contrôles réussis sont plus homogènes. Sur mobile, la barre de navigation
+  laisse plus de place aux icônes et aux libellés.
+
 ## 2.19.0-dev.10 — December 31, 2026
 
 ### English

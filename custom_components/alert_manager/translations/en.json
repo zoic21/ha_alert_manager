@@ -1557,6 +1557,7 @@
       "offline": "Unavailable",
       "devices": "{count} devices",
       "low_battery": "Low battery",
+      "battery_threshold": "Threshold ≤ {value}%",
       "more": "See more alerts",
       "loading": "Loading alerts…",
       "unavailable": "Alert Manager unavailable",

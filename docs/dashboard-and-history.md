@@ -129,9 +129,14 @@ Backup alerts use a blue backup icon. System health alerts use a red heart with 
 
 The card measures its own width after filtering and grouping. Individual tiles
 share a single row when each has at least 220 px with 12 px gaps. A lone tile
-also fits in a narrower column. Each tile has a coral wave and one icon per
-alert type. It shows a battery level or numeric rule value when available,
-or the alert count for a group.
+also fits in a narrower column. Individual tiles use a coral wave and one
+icon per alert type. When a tile groups several alerts, it shows their count.
+
+In both tiles and the strip, a single battery alert shows the percentage
+and an orange gauge with a marker at the recorded alert threshold, if known.
+Devices that only report a low battery show a message without a percentage.
+On very narrow tiles, the wave gives way to the battery reading. A single
+rule alert shows its numeric value when available.
 
 When the row no longer fits, a single strip shares the wave across all items.
 Its header counts all matching active alerts, including those behind **+N**.

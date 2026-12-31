@@ -1,4 +1,4 @@
-import { signatureCardStyles } from "./signature-styles.js";
+import { alertMeterStyles, signatureCardStyles } from "./signature-styles.js";
 import { ALERT_MANAGER_CORAL, ALERT_APPEARANCE, alertThemeColor } from "../utils/constants.js";
 import { OVERFLOW_WIDTH, STACK_WIDTH, TILE_GAP } from "../dashboard/layout.js";
 
@@ -184,5 +184,42 @@ export const dashboardStyles = `
     .content, .alert-icons { grid-row: 1; }
     .alert-reading { grid-area: 2 / 1 / 3 / 3; text-align: start; max-width: 50%; }
     .tile .am-signature, .tile:not(:has(.alert-reading)) .am-signature { grid-area: 2 / 2; width: min(64px, 38cqi); }
+  }
+
+  ${alertMeterStyles}
+  .tile:has(.battery-gauge) .name {
+    white-space: normal; overflow-wrap: anywhere;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  }
+  .battery-gauge { min-width: 0; color: var(--secondary-text-color); font-size: 12px; }
+  .battery-summary {
+    display: grid; grid-area: 2 / 1 / 3 / -1; align-items: center;
+    grid-template-columns: auto minmax(0, 1fr) auto; gap: 6px 12px;
+  }
+  .tile:has(.battery-summary) { row-gap: 8px; grid-template-rows: 1fr auto; }
+  .tile:has(.battery-summary) .alert-icons, .tile:has(.battery-summary) .content { grid-row: 1; }
+  .tile:has(.battery-summary) .content { grid-column: 2 / -2; }
+  .battery-summary .alert-reading {
+    grid-area: 1 / 1; max-width: none; font-size: clamp(26px, 10cqi, 32px); font-weight: 700; line-height: 1.05;
+  }
+  .battery-summary .alert-reading small { font-size: .6em; }
+  .tile .battery-summary .am-signature {
+    grid-area: 1 / 2; justify-self: center; width: min(100%, 74px); height: 24px;
+    transform: scaleY(.48); opacity: .6;
+  }
+  .battery-summary .battery-gauge { display: contents; }
+  .battery-summary .battery-gauge span { grid-area: 1 / 3; text-align: end; }
+  .battery-summary .am-meter { grid-area: 2 / 1 / 3 / -1; }
+  .band .battery-gauge { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+  .band .am-meter { flex: 1; min-width: 0; }
+  .band .tile:has(.battery-gauge) .alert-reading { font-size: 25px; font-weight: 700; }
+  @container tile (max-width: 268px) {
+    .tile:has(.battery-summary) .content { grid-column: 2 / -1; }
+    .battery-summary { column-gap: 6px; }
+  }
+  @container tile (max-width: 200px) {
+    .tile .battery-summary .am-signature { display: none; }
+    .battery-summary { grid-template-columns: auto minmax(0, 1fr); }
+    .battery-summary .battery-gauge span { grid-column: 2; }
   }
 `;

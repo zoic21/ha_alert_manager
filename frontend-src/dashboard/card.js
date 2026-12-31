@@ -1,6 +1,7 @@
 import "./frontend-ready.js";
 import { navigate } from "../utils/navigation.js";
 import { connectDashboard } from "../api/dashboard.js";
+import { batteryMeter } from "../components/battery-meter.js";
 import { liveSignature } from "../components/alert-signature.js";
 import { ALERT_APPEARANCE, AUTOMATIC_ALERT_APPEARANCE } from "../utils/constants.js";
 import { esc } from "../utils/escaping.js";
@@ -176,7 +177,14 @@ export class AlertManagerCard extends HTMLElement {
       : entityDisplayName(this._hass, alert.entity_id, alert.name || alert.device_name || alert.rule_name || alert.entity_id || this._t("dashboard.alert"));
     const count = alert.condition_params?.count ?? alert.value;
     const fullMessage = (alert.type === "rule" && alert.message) || conditionText.call(this, alert) || alert.message || this._typeName(alert.type);
-    const reading = this._reading(group);
+    const rawReading = this._reading(group);
+    const batteryLevel = !multiple && alert.type === "battery" && rawReading && (!alert.unit || alert.unit === "%");
+    const meter = batteryLevel ? batteryMeter(alert.value, alert.condition_params?.threshold) : null;
+    const reading = batteryLevel && !meter ? "" : rawReading;
+    const threshold = meter?.threshold == null ? "" : esc(this._t("dashboard.battery_threshold", {
+      value: meter.threshold.toLocaleString(this._language),
+    }));
+    const gauge = meter ? `<div class="battery-gauge">${meter.markup}${threshold ? `<span>${threshold}</span>` : ""}</div>` : "";
     let message = fullMessage;
     if (multiple) {
       message = group.types.map((type) => type === "battery" ? this._t("dashboard.low_battery")
@@ -191,6 +199,9 @@ export class AlertManagerCard extends HTMLElement {
     const icon = `<div class="alert-icons${multiple ? " types" : ""}" title="${esc(group.types.map((type) => this._typeName(type)).join(" · "))}">
       ${multiple ? group.types.map((type) => this._icon(type)).join("") : this._icon(alert.type)}
       ${multiple ? `<span class="alert-count" aria-hidden="true">${group.alerts.length}</span>` : ""}</div>`;
+    const measure = meter && !band
+      ? `<div class="battery-summary">${reading}${gauge}${dashboardSignature}</div>`
+      : reading + (band ? "" : dashboardSignature);
     const type = group.types[0];
     const tileType = group.types.length === 1 && Object.hasOwn(ALERT_APPEARANCE, type)
       ? ` data-alert-type="${type}"` : "";
@@ -198,9 +209,10 @@ export class AlertManagerCard extends HTMLElement {
       <ha-ripple></ha-ripple>
       ${icon}
       <div class="content alert-content"><div class="name alert-title" title="${esc(fullName)}">${esc(name)}</div>
-      ${message || age ? `<div class="message alert-message${age ? " with-age" : ""}" title="${esc(multiple ? message : fullMessage)}">${age ? `${message ? `<span class="message-text">${esc(message)}</span>` : ""}${age}` : esc(message)}</div>` : ""}</div>
-      ${reading}
-      ${band ? "" : `${dashboardSignature}<ha-icon class="tile-chevron" icon="mdi:chevron-right" aria-hidden="true"></ha-icon>`}
+      ${message || age ? `<div class="message alert-message${age ? " with-age" : ""}" title="${esc(multiple ? message : fullMessage)}">${age ? `${message ? `<span class="message-text">${esc(message)}</span>` : ""}${age}` : esc(message)}</div>` : ""}
+        ${band ? gauge : ""}</div>
+      ${measure}
+      ${band ? "" : `<ha-icon class="tile-chevron" icon="mdi:chevron-right" aria-hidden="true"></ha-icon>`}
     </a></ha-card>`;
   }
   _render() {
@@ -213,7 +225,8 @@ export class AlertManagerCard extends HTMLElement {
     if (this._sample) {
       groups = dashboardGroups([{
         id: "preview", type: "battery", name: this._t("dashboard.preview_device"),
-        condition: this._t("dashboard.preview_message"), value: 10, unit: "%", active_since: "2026-01-01T00:00:00Z",
+        condition: this._t("dashboard.preview_message"),
+        condition_params: { threshold: 15 }, value: 10, unit: "%", active_since: "2026-01-01T00:00:00Z",
       }]);
     }
     const hidden = status === "ready" && !groups.length && (startup || !this._preview);
