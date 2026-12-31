@@ -8618,7 +8618,7 @@ function coherenceOverview(context) {
   const menu = esc(t("coherence.overview.options"));
   const report = esc(t("coherence.overview.report"));
   const shortcut = (action, label, icon) => `<ha-button variant="neutral" appearance="plain" data-action="${action}"><ha-icon slot="start" icon="mdi:${icon}"></ha-icon>${esc(t(`coherence.overview.${label}`))}</ha-button>`;
-  return `<ha-card outlined class="co-banner co-${status}">
+  return `<ha-card outlined class="co-banner">
     <div class="co-top">
       <div class="co-heading" role="status"><span class="am-symbol"><ha-icon icon="mdi:${icon}"></ha-icon></span>
         <div class="am-identity"><strong>${esc(title)}</strong><small>${esc(summary.join(" · "))}</small></div>
@@ -14236,11 +14236,8 @@ const coherenceStyles = `
     background-image: radial-gradient(ellipse 75% 180% at 24% 26%, color-mix(in srgb, var(--symbol) 11%, transparent), transparent);
     border-color: var(--signature-card-border-color, color-mix(in srgb, var(--symbol) 12%, var(--divider-color)));
   }
-  .co-clear { --symbol: var(--success-color); --primary-color: var(--symbol); }
   .co-recent > ha-icon { color: var(--success-color); }
-  .co-partial { --symbol: var(--warning-color); }
-  .co-idle { --symbol: var(--secondary-text-color); }
-  .co-busy, .co-proposal, .co-editor { --symbol: var(--primary-color); }
+  .co-proposal, .co-editor { --symbol: var(--primary-color); }
   .co-top { display: grid; grid-template-columns: minmax(0, 1.24fr) minmax(90px, .85fr) minmax(max-content, 1fr); align-items: center; gap: 12px; min-height: 84px; }
   .co-heading, .co-toolbar, .co-section, .co-recent, .co-exclusion, .co-use {
     display: flex; align-items: center; gap: 12px; min-width: 0;

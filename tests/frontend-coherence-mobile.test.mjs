@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { activityStyles } from "../frontend-src/styles/activity-styles.js";
+import { coherenceStyles } from "../frontend-src/styles/coherence-styles.js";
 
 globalThis.HTMLElement = class {
   constructor() {
@@ -349,6 +351,28 @@ test("trigger IDs stay scoped to each automation even if their text is identical
     source_name, source_type: "automation", reference_type: "trigger_id", reference: "missing", file: "automations.yaml", line: 4,
   }));
   assert.match(panel._renderCoherence(), /coherence.overview.issues 2/);
+});
+
+test("the coherence banner keeps the shared coral accent and identifies each scan state by icon and text", () => {
+  const panel = coherencePanel();
+  const clear = { scanned_at: new Date().toISOString(), results: [] };
+  assert.match(activityStyles, /\.am-activity\s*\{[^}]*--symbol: var\(--coral\)/);
+  assert.doesNotMatch(coherenceStyles, /\.co-banner\s*\{[^}]*--(?:symbol|primary-color):/);
+  for (const [result, loading, icon, title] of [
+    [null, false, "magnify", "coherence.title"],
+    [clear, true, "refresh", "coherence.scanning"],
+    [panel._coherence, false, "link-variant-off", "coherence.overview.issues"],
+    [{ ...clear, files_skipped: 1 }, false, "alert-outline", "coherence.overview.partial"],
+    [clear, false, "check-circle-outline", "coherence.overview.clear"],
+  ]) {
+    panel._coherence = result;
+    panel._coherenceLoading = loading;
+    const banner = panel._renderCoherence().split("</ha-card>")[0];
+    assert.match(banner, /class="am-activity am-coherence"[^>]*><ha-card outlined class="co-banner">/);
+    assert.ok(banner.includes(`class="am-symbol"><ha-icon icon="mdi:${icon}"`), title);
+    assert.ok(banner.includes(`<strong>${title}`), title);
+    assert.match(banner, /am-signature/);
+  }
 });
 
 test("clean scans show only real recent changes, incomplete scans preserve warnings", () => {

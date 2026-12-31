@@ -5,11 +5,8 @@ export const coherenceStyles = `
     background-image: radial-gradient(ellipse 75% 180% at 24% 26%, color-mix(in srgb, var(--symbol) 11%, transparent), transparent);
     border-color: var(--signature-card-border-color, color-mix(in srgb, var(--symbol) 12%, var(--divider-color)));
   }
-  .co-clear { --symbol: var(--success-color); --primary-color: var(--symbol); }
   .co-recent > ha-icon { color: var(--success-color); }
-  .co-partial { --symbol: var(--warning-color); }
-  .co-idle { --symbol: var(--secondary-text-color); }
-  .co-busy, .co-proposal, .co-editor { --symbol: var(--primary-color); }
+  .co-proposal, .co-editor { --symbol: var(--primary-color); }
   .co-top { display: grid; grid-template-columns: minmax(0, 1.24fr) minmax(90px, .85fr) minmax(max-content, 1fr); align-items: center; gap: 12px; min-height: 84px; }
   .co-heading, .co-toolbar, .co-section, .co-recent, .co-exclusion, .co-use {
     display: flex; align-items: center; gap: 12px; min-width: 0;

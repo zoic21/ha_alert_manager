@@ -5,6 +5,35 @@ Development, beta and release-candidate entries summarize user-facing changes. I
 implementation details, cosmetic adjustments, temporary experiments and changes reverted
 before a stable release are intentionally omitted.
 
+## 2.19.0-dev.12 — December 31, 2026
+
+### English
+
+Development prerelease.
+
+- The **Coherence** header keeps Alert Manager’s coral red throughout the
+  scan and for every result. The icon and text show the scan status.
+- **Dashboard** tiles are now 56 px high, including alerts in the shared
+  strip. Battery percentages sit beside the icon. Open the alert to see
+  the gauge and threshold when available.
+- In **rule simulations**, the marker and status now share the same color
+  so it’s easier to see whether a reading is within its usual range.
+
+### Français
+
+Préversion de développement.
+
+- Le bandeau de **Cohérence** garde le rouge corail d’Alert Manager pendant
+  l’analyse et quel que soit le résultat. L’icône et le texte indiquent
+  l’état du contrôle.
+- Sur le **tableau de bord**, toutes les tuiles font désormais 56 px de
+  haut, y compris dans le bandeau. Le pourcentage de batterie apparaît à
+  côté de l’icône. Ouvrez l’alerte pour voir la jauge et le seuil si celui-ci
+  est connu.
+- Dans les **simulations de règles**, le repère et le statut ont la même
+  couleur pour mieux distinguer les valeurs dans la plage habituelle de
+  celles qui en sortent.
+
 ## 2.19.0-dev.11 — December 31, 2026
 
 ### English
