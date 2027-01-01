@@ -298,6 +298,11 @@ test("grouping separates kinds, folds all sources into one proposal and escapes 
   assert.doesNotMatch(page, /data-table/);
 });
 
+test("coherence review rows center the reason and usage count without the form hint margin", () => {
+  assert.match(coherenceStyles, /\.am-coherence \.co-review\s*\{[^}]*align-items: center;/);
+  assert.match(coherenceStyles, /\.co-review > small\s*\{[^}]*margin-top: 0;/);
+});
+
 test("search only refreshes the group list, and bulk preview only uses editable rows of matching groups", async () => {
   const panel = coherencePanel();
   const list = {};
