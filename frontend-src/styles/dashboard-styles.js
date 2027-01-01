@@ -26,7 +26,9 @@ export const dashboardStyles = `
     container: tile / inline-size;
     flex: 1 1 0;
     max-width: 340px;
-    background-image: radial-gradient(ellipse 66% 110% at 92% 102%, var(--glow), transparent);
+  }
+  .alert-tile:has(.tile-signal) {
+    background-image: radial-gradient(ellipse 32% 120% at 79% 50%, color-mix(in srgb, var(--coral) 6%, transparent), transparent);
   }
   a {
     display: flex;
@@ -74,21 +76,16 @@ export const dashboardStyles = `
   .alert-icons {
     display: flex; align-items: center; justify-content: center;
     position: relative; width: 36px; height: 36px;
-    border-radius: var(--signature-icon-border-radius, 12px); background: color-mix(in srgb, var(--alert-icon-color) 14%, transparent);
+    border-radius: var(--signature-icon-border-radius, 50%);
+    background: color-mix(in srgb, var(--alert-icon-color) 14%, transparent);
   }
   .alert-icon { color: var(--alert-icon-color); --mdc-icon-size: 22px; }
-  .tile .battery-badge {
-    display: flex; width: auto; gap: 2px; padding: 0 9px 0 6px; box-sizing: border-box;
-    background: color-mix(in srgb, var(--alert-icon-color) 16%, transparent);
-  }
-  .battery-badge .alert-icon { --mdc-icon-size: 18px; }
-  .battery-badge .alert-reading { font-size: 21px; font-weight: 700; letter-spacing: -.4px; }
-  [data-automatic-colors] .battery-badge :is(.alert-icon, .alert-reading) {
-    color: color-mix(in srgb, var(--alert-icon-color) 38%, var(--primary-text-color));
+  [data-automatic-colors] .battery-badge .alert-icon {
+    color: color-mix(in srgb, var(--alert-icon-color) 45%, var(--primary-text-color));
   }
   .types { flex-wrap: wrap; }
   .types:has(.alert-icon + .alert-icon) .alert-icon { --mdc-icon-size: 16px; }
-  .types .alert-icon:nth-of-type(n+5) { display: none; }
+  .types .alert-icon:nth-child(n+5) { display: none; }
   .alert-count {
     position: absolute; top: -4px; inset-inline-end: -4px;
     padding: 0 4px; min-width: 17px; box-sizing: border-box; border-radius: 10px;
@@ -109,24 +106,37 @@ export const dashboardStyles = `
     background: linear-gradient(color-mix(in srgb, var(--coral) 74%, var(--primary-text-color)), var(--coral));
     box-shadow: 0 0 8px color-mix(in srgb, var(--coral) 34%, transparent);
   }
-  .tile .am-signature {
-    flex: 1 0 34px; max-width: 76px; height: 16px; transform: scaleY(.46); opacity: .72;
+  .tile > .am-signature { width: min(18cqi, 68px); transform: scaleY(.74); opacity: .8; }
+  .tile .am-signature i { box-shadow: none; }
+  .tile-signal {
+    position: relative; display: grid; place-items: center;
+    min-width: min(24cqi, 91px); max-width: 33cqi;
   }
-  @container tile (max-width: 300px) {
+  .tile-signal .am-signature {
+    position: absolute; width: 100%; transform: scaleY(1.3); opacity: .24; pointer-events: none;
+    mask-image: linear-gradient(to right, #000b, black 14%, #0007 46%, #0008 58%, black 85%, #000b);
+  }
+  .tile-signal .alert-reading {
+    position: relative; font-size: 21px; font-weight: 700; letter-spacing: -.4px;
+  }
+  .tile-signal .alert-reading small { font-size: 13px; font-weight: 600; }
+  @container tile (max-width: 370px) {
+    .tile-signal { min-width: 17cqi; }
+    .tile-signal .alert-reading { font-size: 18px; }
+  }
+  @container tile (max-width: 340px) {
     .tile-chevron { display: none; }
+  }
+  @container tile (max-width: 320px) {
+    .tile > .am-signature { display: none; }
     .alert-tile .tile { gap: 6px; padding-inline: 8px; }
     .tile .name { font-size: var(--signature-name-font-size, 13px); }
     .tile .message { font-size: 12px; }
-    .tile-meta { gap: 6px; }
+    .tile-signal .alert-reading small { font-size: 12px; }
   }
   @container tile (max-width: 240px) {
-    .tile .battery-badge { padding-inline: 4px 6px; }
-    .battery-badge .alert-reading { font-size: 18px; }
-    .tile > .alert-reading { font-size: 14px; }
-    .tile .am-signature { flex-basis: 26px; max-width: 40%; }
-  }
-  @container tile (max-width: 198px) {
-    .tile .am-signature { display: none; }
+    .tile .alert-reading { font-size: 14px; }
+    .tile-signal .am-signature { display: none; }
   }
 
   .band-toggle { display: block; width: 100%; --primary-color: var(--coral); }

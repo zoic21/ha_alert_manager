@@ -565,7 +565,8 @@ test("legacy single-row styles cannot clip strip text or squeeze tile names behi
   const [tileStyles, tiles] = card.shadowRoot.innerHTML.split("</style>");
   assert.match(tileStyles, /\.alert-tile \.tile\s*\{[^}]*display: grid;/);
   assert.match(tileStyles, /\.tile-meta\s*\{[^}]*display: flex;/);
-  assert.match(tileStyles, /\.tile \.am-signature\s*\{[^}]*max-width: 76px;/);
+  assert.match(tileStyles, /\.tile > \.am-signature\s*\{[^}]*width: min\(18cqi, 68px\)/);
+  assert.match(tileStyles, /\.tile-signal \.am-signature\s*\{[^}]*position: absolute/);
   assert.match(tileStyles, /\.tile \.name,[^{]*\{[^}]*white-space: nowrap;/);
   assert.doesNotMatch(tiles, /class="band"/);
   assert.match(tiles, />Valve 0<\/div>/);
@@ -1022,6 +1023,60 @@ test("the native state color restores automatic colors, including custom rules a
   assert.match(card.shadowRoot.innerHTML, /icon="mdi:battery-low"/);
 });
 
+test("custom rule icons use the HA state without rebuilding the tile on state updates", (t) => {
+  customElements.define("ha-state-icon", class {});
+  t.after(() => customElements.definitions.delete("ha-state-icon"));
+  const card = new AlertManagerCard();
+  const id = "sensor.fan";
+  const icon = { localName: "ha-state-icon", dataset: { ruleEntity: id } };
+  const state = { entity_id: id, attributes: { icon: "mdi:fan" }, state: "on" };
+  const hass = { states: { [id]: state }, entities: {} };
+  card.hass = hass;
+  card.shadowRoot.querySelectorAll = (selector) => selector === "[data-rule-entity]" ? [icon] : [];
+  card._value = { status: "ready", snapshot: { alerts: [alert("fan", { type: "rule" })] } };
+  card.setConfig({});
+  assert.match(card.shadowRoot.innerHTML, /<ha-state-icon class="alert-icon" data-rule-entity="sensor.fan" data-alert-type="rule"/);
+  assert.equal(icon.stateObj, state);
+  assert.equal(icon.icon, undefined);
+  const render = t.mock.method(card, "_render");
+  const next = { ...state, state: "off", attributes: { icon: "mdi:fan-off" } };
+  card.hass = { ...hass, states: { [id]: next } };
+  assert.equal(icon.stateObj, next);
+  card.hass = { ...hass, states: {} };
+  assert.equal(icon.stateObj, undefined);
+  assert.equal(icon.icon, ALERT_APPEARANCE.rule.icon);
+  assert.equal(render.mock.callCount(), 0);
+  card.hass = { states: {}, entities: { [id]: { icon: "mdi:fan" } } };
+  assert.equal(icon.icon, "mdi:fan");
+  card.hass = hass;
+  assert.equal(icon.stateObj, state);
+  assert.equal(icon.icon, undefined);
+});
+
+test("rule icons fall back safely and mixed device groups only use unambiguous entity icons", () => {
+  const card = new AlertManagerCard();
+  card.hass = { entities: { "sensor.fan": { icon: "mdi:fan" } }, states: {
+    "sensor.bad": { attributes: { icon: 'mdi:test"><img src=x>' } },
+    "sensor.temp": { attributes: { device_class: "temperature" } },
+  } };
+  const rule = (id, entity_id) => alert(id, { type: "rule", device_id: "one", entity_id });
+  const render = (...alerts) => {
+    card._value = { status: "ready", snapshot: { alerts } };
+    card.setConfig({});
+    return card.shadowRoot.innerHTML.split("</style>")[1];
+  };
+  const battery = alert("a", { device_id: "one", entity_id: "sensor.temp" });
+  const fan = rule("b", "sensor.fan");
+  assert.match(render(rule("c", "sensor.temp")), /icon="mdi:thermometer"/);
+  assert.doesNotMatch(render(rule("c", "sensor.bad")), /<img/);
+  assert.match(render(rule("c", null)), /icon="mdi:format-list-checks"/);
+  const mixed = render(battery, fan, rule("d", "sensor.fan"));
+  assert.match(mixed, /icon="mdi:fan" data-alert-type="rule"/);
+  assert.match(mixed, /icon="mdi:battery-low" data-alert-type="battery"/);
+  assert.equal(mixed.match(/class="alert-icon"/g).length, 2);
+  assert.match(render(fan, rule("e", "sensor.temp")), /icon="mdi:format-list-checks"/);
+});
+
 test("all sort orders use retained activations or displayed names with stable ties", () => {
   const items = [alert("a", { device_id: "d", device_name: "Zulu", active_since: "2026-09-01T00:00:00Z" }),
     alert("b", { device_id: "d", device_name: "Zulu", active_since: "2026-09-05T00:00:00Z" }),
@@ -1296,7 +1351,7 @@ test("dashboard readings use HA formatting, escape units and skip binary and unk
   assert.doesNotMatch(markup, /<W>|42<small>/);
 });
 
-test("every alert type uses the compact tile with optional age and a wave beside the message", () => {
+test("every alert type keeps the age with the message and the wave in a separate column", () => {
   const card = new AlertManagerCard();
   card._width = 340;
   for (const type of Object.keys(ALERT_APPEARANCE)) {
@@ -1306,11 +1361,14 @@ test("every alert type uses the compact tile with optional age and a wave beside
     const markup = card.shadowRoot.innerHTML.split("</style>")[1];
     assert.match(markup, /class="alert-tile"[^>]*><a class="tile alert-link"/, type);
     assert.match(markup, /class="name alert-title"[^>]*>[^<]+<\/div>\s*<div class="tile-meta">/, type);
-    assert.match(markup, /class="message alert-message with-age"[^>]*>.*<ha-relative-time .*<\/div>\s*<span class="am-bars am-signature"/, type);
+    assert.match(markup, /class="message alert-message with-age"[^>]*>.*<ha-relative-time .*<\/div>\s*<\/div>\s*<\/div>\s*(?:<span class="tile-signal">)?<span class="am-bars am-signature"/, type);
+    assert.equal(markup.includes('class="tile-signal"'), ["rule", "battery"].includes(type), type);
+    assert.equal(markup.match(/class="am-bars am-signature"/g)?.length, 1, type);
+    assert.ok(markup.indexOf('class="tile-chevron"') > markup.indexOf('class="am-bars am-signature"'), type);
   }
 });
 
-test("battery tiles and strips put the level beside the icon and the recorded threshold in a tooltip", () => {
+test("battery tiles show the level over the wave, keeping the threshold and a single shared strip wave", () => {
   const card = new AlertManagerCard();
   card.hass = { locale: { language: "fr" } };
   const cell = alert("switch", { device_name: "Chambre Hue dimmer switch 2", value: 5, unit: "%",
@@ -1322,11 +1380,14 @@ test("battery tiles and strips put the level beside the icon and the recorded th
   function checkLevel() {
     assert.match(markup(), />Chambre Hue dimmer switch 2<\/div>/);
     assert.equal(markup().match(/class="alert-icons battery-badge"/g)?.length, 1);
-    assert.match(markup(), /class="alert-icons battery-badge"[^>]*>\s*<ha-icon [^>]+><\/ha-icon>\s*<span class="alert-reading" title="5 % · Seuil ≤ 5 %">5<small> %<\/small>/);
+    assert.match(markup(), /class="alert-icons battery-badge"[^>]*>\s*<ha-icon [^>]+><\/ha-icon>\s*<\/div>/);
+    assert.match(markup(), /class="alert-reading" title="5 % · Seuil ≤ 5 %">5<small> %<\/small>/);
+    assert.ok(markup().indexOf("Batterie faible</div>") < markup().indexOf('title="5 % · Seuil'));
     assert.match(markup(), />Batterie faible<\/div>/);
     assert.doesNotMatch(markup(), /am-meter|battery-summary|battery-gauge/);
   }
   checkLevel();
+  assert.equal(markup().match(/class="tile-signal"><span class="am-bars am-signature"[^>]*>.*?<\/span><span class="alert-reading"/g)?.length, 2);
   assert.equal(markup().match(/class="am-bars am-signature"/g)?.length, 2);
   card._width = 390;
   card._render();
@@ -1362,7 +1423,8 @@ test("battery badges require a single valid percentage and never invent a thresh
   assert.match(voltage, />3<small> V<\/small>/);
   const grouped = render(5, 15, {}, [alert("other", { device_id: "one", value: 12 })]);
   assert.match(grouped, />2<small> alerts<\/small>/);
-  assert.doesNotMatch(grouped, /battery-badge|Threshold ≤/);
+  assert.doesNotMatch(grouped, /battery-badge|Threshold ≤|tile-signal/);
+  assert.match(grouped, /class="am-bars am-signature"/);
 });
 
 test("keyboard focus moves to the summary when tiles collapse", (t) => {

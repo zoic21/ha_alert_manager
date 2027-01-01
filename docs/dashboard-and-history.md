@@ -133,21 +133,25 @@ the available width after filtering and grouping. Individual tiles share a
 row when each has at least 220 px with 12 px gaps. A lone tile also fits
 in a narrower column.
 
-The device name occupies the first line. The message and coral wave share
-the second line. The wave shrinks or disappears on narrow tiles to keep
-the text legible. Enabling `show_age` adds a compact third line within
-the same height. A grouped tile shows its alert count over the icons.
+The device name appears above the message. Enabling `show_age` adds a
+compact third line within the same height. A grouped tile shows its alert
+count over the icons.
 
-A single battery alert shows the battery icon and percentage together.
-Hover over the percentage to see the recorded threshold, or open the
-details to see the gauge when both values are available. Devices that only
-report a low battery show a message without a percentage. A single rule
-alert shows its numeric value when available.
+A battery percentage or a custom rule’s numeric value appears on the right,
+over a faint coral wave. Hover over the battery percentage for the recorded
+threshold, or open the details for the gauge. Alerts without a numeric
+reading show the wave on its own. On narrow tiles, the wave shrinks or
+disappears to leave room for the text.
+
+Custom rules use the monitored entity’s Home Assistant icon. The generic
+rule icon is used when no icon is available or when rules for several
+different entities share a device tile. Automatic alerts keep their own icons.
 
 When the row no longer fits, the card collapses into a single header.
 The header counts all matching active alerts.
 It also shows the device count when all alerts are grouped by device and space
-allows. Each item keeps its text next to the icon.
+allows. Expanded items keep numeric readings on the right and share the
+wave in the header.
 Select the header to show all matching tiles, regardless of the configured
 limit. Select it again to collapse the list. Refreshes preserve this choice.
 The card returns to
@@ -194,12 +198,13 @@ CSS specificity still applies. These selectors are the supported styling interfa
 | `.alert-icons` | Icon container; its tooltip lists the alert types. |
 | `.alert-icon` | Each alert type icon; use `.alert-icons .alert-icon` to override grouped icon sizing. |
 | `.alert-count` | Visible count of matching alerts on the grouped icon. |
-| `.battery-badge` | Battery icon and numeric percentage. |
+| `.battery-badge` | Icon container for a battery with a numeric percentage. |
 | `.alert-content` | Text container. |
-| `.tile-meta` | Message, optional age and individual wave. |
+| `.tile-meta` | Message and optional age. |
 | `.alert-title` | Device or alert name. |
 | `.alert-message` | Secondary text, including optional age. |
 | `.alert-age` | Relative time, when `show_age: true`. |
+| `.tile-signal` | Numeric reading over the wave on a standalone tile. |
 | `.alert-reading` | Numeric value and unit, or the localized group count for screen readers. |
 | `.band`, `.band-toggle`, `.band-wave` | Shared strip, header button and shared wave. |
 | `.dashboard`, `.tile-tail` | Card style scope and the last tile/overflow pair. |

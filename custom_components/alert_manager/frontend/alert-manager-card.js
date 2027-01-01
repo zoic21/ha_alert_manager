@@ -1070,7 +1070,9 @@ const dashboardStyles = `
     container: tile / inline-size;
     flex: 1 1 0;
     max-width: 340px;
-    background-image: radial-gradient(ellipse 66% 110% at 92% 102%, var(--glow), transparent);
+  }
+  .alert-tile:has(.tile-signal) {
+    background-image: radial-gradient(ellipse 32% 120% at 79% 50%, color-mix(in srgb, var(--coral) 6%, transparent), transparent);
   }
   a {
     display: flex;
@@ -1118,21 +1120,16 @@ const dashboardStyles = `
   .alert-icons {
     display: flex; align-items: center; justify-content: center;
     position: relative; width: 36px; height: 36px;
-    border-radius: var(--signature-icon-border-radius, 12px); background: color-mix(in srgb, var(--alert-icon-color) 14%, transparent);
+    border-radius: var(--signature-icon-border-radius, 50%);
+    background: color-mix(in srgb, var(--alert-icon-color) 14%, transparent);
   }
   .alert-icon { color: var(--alert-icon-color); --mdc-icon-size: 22px; }
-  .tile .battery-badge {
-    display: flex; width: auto; gap: 2px; padding: 0 9px 0 6px; box-sizing: border-box;
-    background: color-mix(in srgb, var(--alert-icon-color) 16%, transparent);
-  }
-  .battery-badge .alert-icon { --mdc-icon-size: 18px; }
-  .battery-badge .alert-reading { font-size: 21px; font-weight: 700; letter-spacing: -.4px; }
-  [data-automatic-colors] .battery-badge :is(.alert-icon, .alert-reading) {
-    color: color-mix(in srgb, var(--alert-icon-color) 38%, var(--primary-text-color));
+  [data-automatic-colors] .battery-badge .alert-icon {
+    color: color-mix(in srgb, var(--alert-icon-color) 45%, var(--primary-text-color));
   }
   .types { flex-wrap: wrap; }
   .types:has(.alert-icon + .alert-icon) .alert-icon { --mdc-icon-size: 16px; }
-  .types .alert-icon:nth-of-type(n+5) { display: none; }
+  .types .alert-icon:nth-child(n+5) { display: none; }
   .alert-count {
     position: absolute; top: -4px; inset-inline-end: -4px;
     padding: 0 4px; min-width: 17px; box-sizing: border-box; border-radius: 10px;
@@ -1153,24 +1150,37 @@ const dashboardStyles = `
     background: linear-gradient(color-mix(in srgb, var(--coral) 74%, var(--primary-text-color)), var(--coral));
     box-shadow: 0 0 8px color-mix(in srgb, var(--coral) 34%, transparent);
   }
-  .tile .am-signature {
-    flex: 1 0 34px; max-width: 76px; height: 16px; transform: scaleY(.46); opacity: .72;
+  .tile > .am-signature { width: min(18cqi, 68px); transform: scaleY(.74); opacity: .8; }
+  .tile .am-signature i { box-shadow: none; }
+  .tile-signal {
+    position: relative; display: grid; place-items: center;
+    min-width: min(24cqi, 91px); max-width: 33cqi;
   }
-  @container tile (max-width: 300px) {
+  .tile-signal .am-signature {
+    position: absolute; width: 100%; transform: scaleY(1.3); opacity: .24; pointer-events: none;
+    mask-image: linear-gradient(to right, #000b, black 14%, #0007 46%, #0008 58%, black 85%, #000b);
+  }
+  .tile-signal .alert-reading {
+    position: relative; font-size: 21px; font-weight: 700; letter-spacing: -.4px;
+  }
+  .tile-signal .alert-reading small { font-size: 13px; font-weight: 600; }
+  @container tile (max-width: 370px) {
+    .tile-signal { min-width: 17cqi; }
+    .tile-signal .alert-reading { font-size: 18px; }
+  }
+  @container tile (max-width: 340px) {
     .tile-chevron { display: none; }
+  }
+  @container tile (max-width: 320px) {
+    .tile > .am-signature { display: none; }
     .alert-tile .tile { gap: 6px; padding-inline: 8px; }
     .tile .name { font-size: var(--signature-name-font-size, 13px); }
     .tile .message { font-size: 12px; }
-    .tile-meta { gap: 6px; }
+    .tile-signal .alert-reading small { font-size: 12px; }
   }
   @container tile (max-width: 240px) {
-    .tile .battery-badge { padding-inline: 4px 6px; }
-    .battery-badge .alert-reading { font-size: 18px; }
-    .tile > .alert-reading { font-size: 14px; }
-    .tile .am-signature { flex-basis: 26px; max-width: 40%; }
-  }
-  @container tile (max-width: 198px) {
-    .tile .am-signature { display: none; }
+    .tile .alert-reading { font-size: 14px; }
+    .tile-signal .am-signature { display: none; }
   }
 
   .band-toggle { display: block; width: 100%; --primary-color: var(--coral); }
@@ -1238,6 +1248,7 @@ class AlertManagerCard extends HTMLElement {
   _preview = false;
   _width = 0;
   _collapsed = false;
+  _ruleIcons = [];
   _t = (key, params) => dashboardText(this._hass?.locale?.language, key, params);
   _durationText = durationText;
   _date = date;
@@ -1286,6 +1297,7 @@ class AlertManagerCard extends HTMLElement {
     this._language = hass?.locale?.language ?? "en";
     this._connect();
     if (changed) this._render();
+    else this._syncRuleIcons();
   }
   set preview(value) { this._preview = Boolean(value); this._render(); }
   get preview() { return this._preview; }
@@ -1347,10 +1359,39 @@ class AlertManagerCard extends HTMLElement {
       : type === "coherence" ? "coherence.title"
         : Object.hasOwn(AUTOMATIC_ALERT_APPEARANCE, type) ? `packs.${type}.name` : "dashboard.alert");
   }
-  _icon(type, label = this._typeName(type)) {
-    const name = esc(label);
+  _icon(type, alerts) {
+    const name = esc(this._typeName(type));
     const alertType = Object.hasOwn(ALERT_APPEARANCE, type) ? type : "alert";
-    return `<ha-icon class="alert-icon" icon="${ALERT_APPEARANCE[alertType].icon}" data-alert-type="${alertType}" role="img" aria-label="${name}" title="${name}"></ha-icon>`;
+    const attributes = `data-alert-type="${alertType}" role="img" aria-label="${name}" title="${name}"`;
+    if (type === "rule") {
+      const id = alerts.find((item) => item.type === type)?.entity_id;
+      // One icon per type. Different entities in the same group have no shared icon.
+      if (id && alerts.every((item) => item.type !== type || item.entity_id === id)) {
+        const entity = `data-rule-entity="${esc(id)}"`;
+        if (customElements.get("ha-state-icon")) {
+          return `<ha-state-icon class="alert-icon" ${entity} ${attributes}></ha-state-icon>`;
+        }
+        const icon = entityDisplayIcon(this._hass, id) || ALERT_APPEARANCE.rule.icon;
+        return `<ha-icon class="alert-icon" icon="${esc(icon)}" ${attributes} ${entity}></ha-icon>`;
+      }
+    }
+    return `<ha-icon class="alert-icon" icon="${ALERT_APPEARANCE[alertType].icon}" ${attributes}></ha-icon>`;
+  }
+  _syncRuleIcons(force = false) {
+    // Only touch rendered rules. State-only updates should never rebuild the card.
+    for (const icon of this._ruleIcons) {
+      const id = icon.dataset.ruleEntity;
+      const state = this._hass?.states?.[id];
+      if (icon.localName === "ha-state-icon") {
+        if (!force && icon.stateObj === state) continue;
+        if ("hass" in icon) icon.hass = this._hass;
+        icon.stateObj = state;
+        icon.icon = state ? undefined : this._hass?.entities?.[id]?.icon || ALERT_APPEARANCE.rule.icon;
+      } else {
+        const fallback = entityDisplayIcon(this._hass, id) || ALERT_APPEARANCE.rule.icon;
+        if (icon.icon !== fallback) icon.icon = fallback;
+      }
+    }
   }
   _reading(group, percentage) {
     if (group.alerts.length > 1) {
@@ -1397,7 +1438,9 @@ class AlertManagerCard extends HTMLElement {
     const fullMessage = (alert.type === "rule" && alert.message) || conditionText.call(this, alert) || alert.message || this._typeName(alert.type);
     const percentage = !multiple && alert.type === "battery" && (!alert.unit || alert.unit === "%");
     const reading = this._reading(group, percentage);
-    const batteryBadge = percentage && !!reading;
+    const signal = !band && !multiple && reading
+      ? `<span class="tile-signal">${dashboardSignature}${reading}</span>`
+      : `${band ? "" : dashboardSignature}${reading}`;
     let message = fullMessage;
     if (multiple) {
       message = group.types.map((type) => type === "battery" ? this._t("dashboard.low_battery")
@@ -1409,9 +1452,8 @@ class AlertManagerCard extends HTMLElement {
     }
     const age = this._config.show_age && group.oldest !== null && Number.isFinite(group.oldest)
       ? `<span class="age alert-age"><ha-relative-time data-age="${esc(new Date(group.oldest).toISOString())}"></ha-relative-time></span>` : "";
-    const icon = `<div class="alert-icons${multiple ? " types" : batteryBadge ? " battery-badge" : ""}" title="${esc(group.types.map((type) => this._typeName(type)).join(" · "))}">
-      ${multiple ? group.types.map((type) => this._icon(type)).join("") : this._icon(alert.type)}
-      ${batteryBadge ? reading : ""}
+    const icon = `<div class="alert-icons${multiple ? " types" : percentage && reading ? " battery-badge" : ""}" title="${esc(group.types.map((type) => this._typeName(type)).join(" · "))}">
+      ${group.types.map((type) => this._icon(type, group.alerts)).join("")}
       ${multiple ? `<span class="alert-count" aria-hidden="true">${group.alerts.length}</span>` : ""}</div>`;
     const type = group.types[0];
     const tileType = group.types.length === 1 && Object.hasOwn(ALERT_APPEARANCE, type)
@@ -1422,10 +1464,9 @@ class AlertManagerCard extends HTMLElement {
       <div class="content alert-content"><div class="name alert-title" title="${esc(fullName)}">${esc(name)}</div>
         <div class="tile-meta">
           ${message || age ? `<div class="message alert-message${age ? " with-age" : ""}" title="${esc(multiple ? message : fullMessage)}">${age ? `${message ? `<span class="message-text">${esc(message)}</span>` : ""}${age}` : esc(message)}</div>` : ""}
-          ${band ? "" : dashboardSignature}
         </div>
       </div>
-      ${batteryBadge ? "" : reading}
+      ${signal}
       ${band ? "" : `<ha-icon class="tile-chevron" icon="mdi:chevron-right" aria-hidden="true"></ha-icon>`}
     </a></ha-card>`;
   }
@@ -1484,6 +1525,7 @@ class AlertManagerCard extends HTMLElement {
     const alertStyles = this._config.alert_styles ?? "";
     if (markup === this._markup && alertStyles === this._alertStyles.textContent) {
       // Locale settings can change without changing the surrounding markup.
+      this._syncRuleIcons(true);
       this._hydrateAge();
       return;
     }
@@ -1494,6 +1536,8 @@ class AlertManagerCard extends HTMLElement {
     // The shadow root isolates each card; later rules override the default style.
     this._alertStyles.textContent = alertStyles;
     this.shadowRoot.append(this._alertStyles);
+    this._ruleIcons = this.shadowRoot.querySelectorAll("[data-rule-entity]");
+    this._syncRuleIcons(true);
     this._hydrateAge();
     if (focused) {
       const controls = [...this.shadowRoot.querySelectorAll("[data-key]")];

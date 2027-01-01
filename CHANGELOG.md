@@ -5,6 +5,33 @@ Development, beta and release-candidate entries summarize user-facing changes. I
 implementation details, cosmetic adjustments, temporary experiments and changes reverted
 before a stable release are intentionally omitted.
 
+## 2.19.0-dev.13 — January 1, 2027
+
+### English
+
+Development prerelease.
+
+- Dashboard tiles keep their 56 px height. Battery percentages and numeric
+  rule values appear on the right over a faint coral wave. Other alerts
+  show the wave on its own.
+- Custom rules use the monitored entity’s Home Assistant icon when available.
+- When tiles no longer fit on one row, the card starts collapsed. Tap the
+  header to see every matching tile, even beyond the configured limit.
+  The list stays open as alerts change.
+
+### Français
+
+Préversion de développement.
+
+- Les tuiles du tableau de bord gardent leur hauteur de 56 px. Les niveaux de
+  batterie et les valeurs numériques des règles s’affichent à droite sur une
+  onde corail discrète. Sans valeur, l’onde apparaît seule.
+- Les règles personnalisées reprennent l’icône de l’entité surveillée dans
+  Home Assistant lorsqu’elle est disponible.
+- Si les tuiles ne tiennent plus sur une ligne, la carte se replie. Touchez
+  le bandeau pour afficher toutes les tuiles, même au-delà de la limite
+  configurée. La liste reste ouverte quand les alertes évoluent.
+
 ## 2.19.0-dev.12 — December 31, 2026
 
 ### English

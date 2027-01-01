@@ -5,7 +5,7 @@ import { batteryPercent } from "../components/battery-meter.js";
 import { liveSignature } from "../components/alert-signature.js";
 import { ALERT_APPEARANCE, AUTOMATIC_ALERT_APPEARANCE } from "../utils/constants.js";
 import { esc } from "../utils/escaping.js";
-import { conditionText, date, displayValue, durationText, entityDisplayName } from "../utils/formatting.js";
+import { conditionText, date, displayValue, durationText, entityDisplayIcon, entityDisplayName } from "../utils/formatting.js";
 import { DASHBOARD_MOBILE_QUERY, dashboardStyles } from "../styles/dashboard-styles.js";
 import { dashboardText } from "./translations.js";
 import { dashboardGroups, dashboardName, dashboardTarget } from "./groups.js";
@@ -22,6 +22,7 @@ export class AlertManagerCard extends HTMLElement {
   _preview = false;
   _width = 0;
   _collapsed = false;
+  _ruleIcons = [];
   _t = (key, params) => dashboardText(this._hass?.locale?.language, key, params);
   _durationText = durationText;
   _date = date;
@@ -70,6 +71,7 @@ export class AlertManagerCard extends HTMLElement {
     this._language = hass?.locale?.language ?? "en";
     this._connect();
     if (changed) this._render();
+    else this._syncRuleIcons();
   }
   set preview(value) { this._preview = Boolean(value); this._render(); }
   get preview() { return this._preview; }
@@ -131,10 +133,39 @@ export class AlertManagerCard extends HTMLElement {
       : type === "coherence" ? "coherence.title"
         : Object.hasOwn(AUTOMATIC_ALERT_APPEARANCE, type) ? `packs.${type}.name` : "dashboard.alert");
   }
-  _icon(type, label = this._typeName(type)) {
-    const name = esc(label);
+  _icon(type, alerts) {
+    const name = esc(this._typeName(type));
     const alertType = Object.hasOwn(ALERT_APPEARANCE, type) ? type : "alert";
-    return `<ha-icon class="alert-icon" icon="${ALERT_APPEARANCE[alertType].icon}" data-alert-type="${alertType}" role="img" aria-label="${name}" title="${name}"></ha-icon>`;
+    const attributes = `data-alert-type="${alertType}" role="img" aria-label="${name}" title="${name}"`;
+    if (type === "rule") {
+      const id = alerts.find((item) => item.type === type)?.entity_id;
+      // One icon per type. Different entities in the same group have no shared icon.
+      if (id && alerts.every((item) => item.type !== type || item.entity_id === id)) {
+        const entity = `data-rule-entity="${esc(id)}"`;
+        if (customElements.get("ha-state-icon")) {
+          return `<ha-state-icon class="alert-icon" ${entity} ${attributes}></ha-state-icon>`;
+        }
+        const icon = entityDisplayIcon(this._hass, id) || ALERT_APPEARANCE.rule.icon;
+        return `<ha-icon class="alert-icon" icon="${esc(icon)}" ${attributes} ${entity}></ha-icon>`;
+      }
+    }
+    return `<ha-icon class="alert-icon" icon="${ALERT_APPEARANCE[alertType].icon}" ${attributes}></ha-icon>`;
+  }
+  _syncRuleIcons(force = false) {
+    // Only touch rendered rules. State-only updates should never rebuild the card.
+    for (const icon of this._ruleIcons) {
+      const id = icon.dataset.ruleEntity;
+      const state = this._hass?.states?.[id];
+      if (icon.localName === "ha-state-icon") {
+        if (!force && icon.stateObj === state) continue;
+        if ("hass" in icon) icon.hass = this._hass;
+        icon.stateObj = state;
+        icon.icon = state ? undefined : this._hass?.entities?.[id]?.icon || ALERT_APPEARANCE.rule.icon;
+      } else {
+        const fallback = entityDisplayIcon(this._hass, id) || ALERT_APPEARANCE.rule.icon;
+        if (icon.icon !== fallback) icon.icon = fallback;
+      }
+    }
   }
   _reading(group, percentage) {
     if (group.alerts.length > 1) {
@@ -181,7 +212,9 @@ export class AlertManagerCard extends HTMLElement {
     const fullMessage = (alert.type === "rule" && alert.message) || conditionText.call(this, alert) || alert.message || this._typeName(alert.type);
     const percentage = !multiple && alert.type === "battery" && (!alert.unit || alert.unit === "%");
     const reading = this._reading(group, percentage);
-    const batteryBadge = percentage && !!reading;
+    const signal = !band && !multiple && reading
+      ? `<span class="tile-signal">${dashboardSignature}${reading}</span>`
+      : `${band ? "" : dashboardSignature}${reading}`;
     let message = fullMessage;
     if (multiple) {
       message = group.types.map((type) => type === "battery" ? this._t("dashboard.low_battery")
@@ -193,9 +226,8 @@ export class AlertManagerCard extends HTMLElement {
     }
     const age = this._config.show_age && group.oldest !== null && Number.isFinite(group.oldest)
       ? `<span class="age alert-age"><ha-relative-time data-age="${esc(new Date(group.oldest).toISOString())}"></ha-relative-time></span>` : "";
-    const icon = `<div class="alert-icons${multiple ? " types" : batteryBadge ? " battery-badge" : ""}" title="${esc(group.types.map((type) => this._typeName(type)).join(" · "))}">
-      ${multiple ? group.types.map((type) => this._icon(type)).join("") : this._icon(alert.type)}
-      ${batteryBadge ? reading : ""}
+    const icon = `<div class="alert-icons${multiple ? " types" : percentage && reading ? " battery-badge" : ""}" title="${esc(group.types.map((type) => this._typeName(type)).join(" · "))}">
+      ${group.types.map((type) => this._icon(type, group.alerts)).join("")}
       ${multiple ? `<span class="alert-count" aria-hidden="true">${group.alerts.length}</span>` : ""}</div>`;
     const type = group.types[0];
     const tileType = group.types.length === 1 && Object.hasOwn(ALERT_APPEARANCE, type)
@@ -206,10 +238,9 @@ export class AlertManagerCard extends HTMLElement {
       <div class="content alert-content"><div class="name alert-title" title="${esc(fullName)}">${esc(name)}</div>
         <div class="tile-meta">
           ${message || age ? `<div class="message alert-message${age ? " with-age" : ""}" title="${esc(multiple ? message : fullMessage)}">${age ? `${message ? `<span class="message-text">${esc(message)}</span>` : ""}${age}` : esc(message)}</div>` : ""}
-          ${band ? "" : dashboardSignature}
         </div>
       </div>
-      ${batteryBadge ? "" : reading}
+      ${signal}
       ${band ? "" : `<ha-icon class="tile-chevron" icon="mdi:chevron-right" aria-hidden="true"></ha-icon>`}
     </a></ha-card>`;
   }
@@ -268,6 +299,7 @@ export class AlertManagerCard extends HTMLElement {
     const alertStyles = this._config.alert_styles ?? "";
     if (markup === this._markup && alertStyles === this._alertStyles.textContent) {
       // Locale settings can change without changing the surrounding markup.
+      this._syncRuleIcons(true);
       this._hydrateAge();
       return;
     }
@@ -278,6 +310,8 @@ export class AlertManagerCard extends HTMLElement {
     // The shadow root isolates each card; later rules override the default style.
     this._alertStyles.textContent = alertStyles;
     this.shadowRoot.append(this._alertStyles);
+    this._ruleIcons = this.shadowRoot.querySelectorAll("[data-rule-entity]");
+    this._syncRuleIcons(true);
     this._hydrateAge();
     if (focused) {
       const controls = [...this.shadowRoot.querySelectorAll("[data-key]")];
