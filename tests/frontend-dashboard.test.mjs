@@ -549,14 +549,15 @@ test("legacy single-row styles cannot clip strip text or squeeze tile names behi
   card._width = 1040;
   card._value = { status: "ready", snapshot: { alerts } };
   card.setConfig({ alert_styles: css });
+  toggleBand(card);
   const [styles, band] = card.shadowRoot.innerHTML.split("</style>");
   assert.match(styles, /\.tiles \.alert-tile, \.tile-tail > \.overflow\s*\{[^}]*height: 56px;/);
   assert.match(styles, /\.tiles a\s*\{[^}]*height: 100%;/);
   assert.match(styles, /\.alert-tile \.tile\s*\{[^}]*grid-template-columns: auto minmax\(0, 1fr\);/);
   assert.match(band, /class="band"/);
-  assert.equal((band.match(/class="name alert-title"/g) ?? []).length, 5);
-  assert.equal((band.match(/class="message alert-message"/g) ?? []).length, 5);
-  assert.match(band, /\+5<\/span>/);
+  assert.equal((band.match(/class="name alert-title"/g) ?? []).length, 10);
+  assert.equal((band.match(/class="message alert-message"/g) ?? []).length, 10);
+  assert.doesNotMatch(band, /data-key="overflow"/);
   assert.doesNotMatch(band, /class="alert-reading"/);
 
   card._value.snapshot.alerts = [alerts[0], alert("switch", { value: 5, unit: "%" })];
@@ -1165,13 +1166,19 @@ test("the dashboard uses one row up to the exact tile, gap and startup boundarie
     assert.equal(dashboardLayout(width + 76, count, 5, true).band, false);
   }
   assert.deepEqual(dashboardLayout(840, 4, 5), { band: true, visible: 4 });
-  assert.deepEqual(dashboardLayout(840, 6, 5), { band: true, visible: 4 });
-  assert.deepEqual(dashboardLayout(390, 6, 5), { band: true, visible: 3 });
-  assert.deepEqual(dashboardLayout(390, 6, 2), { band: true, visible: 2 });
-  assert.deepEqual(dashboardLayout(840, 4, 1), { band: true, visible: 1 });
-  assert.deepEqual(dashboardLayout(732, 4, 5, true), { band: true, visible: 3 });
+  assert.deepEqual(dashboardLayout(840, 6, 5), { band: true, visible: 6 });
+  assert.deepEqual(dashboardLayout(390, 6, 5), { band: true, visible: 6 });
+  assert.deepEqual(dashboardLayout(390, 6, 2), { band: true, visible: 6 });
+  assert.deepEqual(dashboardLayout(840, 4, 1), { band: true, visible: 4 });
+  assert.deepEqual(dashboardLayout(732, 4, 5, true), { band: true, visible: 4 });
   assert.deepEqual(dashboardLayout(732, 4, 5), { band: true, visible: 4 });
 });
+
+function toggleBand(card) {
+  const click = new Event("click");
+  click.composedPath = () => [{ dataset: { key: "summary" } }];
+  card.shadowRoot.dispatchEvent(click);
+}
 
 test("card width and filtered groups drive the shared wave without subscribing again", async (t) => {
   const { hass, requests, revise } = fixture();
@@ -1208,6 +1215,8 @@ test("card width and filtered groups drive the shared wave without subscribing a
   assert.match(markup(), /class="band-wave"/);
   assert.match(markup(), /4 alertes actives/);
   assert.match(markup(), /3 appareils/);
+  assert.match(markup(), /aria-expanded="false"/);
+  toggleBand(card);
   assert.doesNotMatch(markup().split('id="dashboard-items"')[1], /am-signature/);
   assert.match(markup(), /device=three&amp;exclude_pack=update_available/);
   resize(840);
@@ -1226,13 +1235,15 @@ test("card width and filtered groups drive the shared wave without subscribing a
   resize(0);
   assert.equal(renders, 0);
   resize(390);
-  assert.equal(card._tileCount, 3);
-  assert.match(markup(), /\+1<\/span>/);
-  assert.match(markup(), /dashboard=1&amp;exclude_pack=update_available/);
+  assert.equal(renders, 0);
+  assert.match(markup(), /aria-expanded="false"/);
+  toggleBand(card);
+  assert.equal(markup().match(/class="alert-tile"/g).length, 4);
+  assert.doesNotMatch(markup(), /data-key="overflow"/);
   assert.equal(requests.length, 2);
   card.setConfig({ group_by_device: false, exclude_packs: ["update_available"] });
   assert.doesNotMatch(markup(), /appareils|device=three/);
-  assert.match(markup(), /\+2<\/span>/);
+  assert.equal(markup().match(/class="alert-tile"/g).length, 5);
   card.disconnectedCallback();
   assert.equal(disconnected, true);
 });
@@ -1241,30 +1252,28 @@ test("the band disclosure keeps its state on refresh and resets when tiles fit",
   const card = new AlertManagerCard();
   card._width = 345;
   card._value = { status: "ready", snapshot: { alerts: [alert("a"), alert("b")] } };
-  card.setConfig({});
-  const list = { hidden: false };
-  card.shadowRoot.querySelector = (selector) => {
-    assert.equal(selector, "#dashboard-items");
-    return list;
-  };
-  const button = { dataset: { key: "summary" }, setAttribute(key, value) { this[key] = value; } };
-  const click = new Event("click");
-  click.composedPath = () => [button];
-  card.shadowRoot.dispatchEvent(click);
-  assert.equal(list.hidden, true);
-  assert.equal(button["aria-expanded"], "false");
+  card.setConfig({ max_tiles: 1 });
+  const markup = () => card.shadowRoot.innerHTML.split("</style>")[1];
+  assert.match(markup(), /aria-expanded="false"/);
+  assert.match(markup(), /id="dashboard-items" hidden/);
+  assert.doesNotMatch(markup(), /class="alert-tile"/);
+  toggleBand(card);
+  assert.match(markup(), /aria-expanded="true"/);
+  assert.equal(markup().match(/class="alert-tile"/g).length, 2);
+  card._value.snapshot.alerts.push(alert("c"));
   card._render();
-  assert.match(card.shadowRoot.innerHTML, /id="dashboard-items" hidden/);
-  card.shadowRoot.dispatchEvent(click);
-  assert.equal(list.hidden, false);
-  assert.equal(button["aria-expanded"], "true");
-  card.shadowRoot.dispatchEvent(click);
+  assert.equal(markup().match(/class="alert-tile"/g).length, 3);
+  assert.doesNotMatch(markup(), /data-key="overflow"/);
+  toggleBand(card);
+  assert.match(markup(), /id="dashboard-items" hidden/);
+  toggleBand(card);
+  card._value.snapshot.alerts.pop();
   card._value.snapshot.alerts.pop();
   card._render();
   assert.doesNotMatch(card.shadowRoot.innerHTML, /class="band"|id="dashboard-items" hidden/);
   card._value.snapshot.alerts.push(alert("b"));
   card._render();
-  assert.match(card.shadowRoot.innerHTML, /aria-expanded="true"/);
+  assert.match(markup(), /aria-expanded="false"/);
 });
 
 test("dashboard readings use HA formatting, escape units and skip binary and unknown values", () => {
@@ -1321,6 +1330,7 @@ test("battery tiles and strips put the level beside the icon and the recorded th
   assert.equal(markup().match(/class="am-bars am-signature"/g)?.length, 2);
   card._width = 390;
   card._render();
+  toggleBand(card);
   checkLevel();
   assert.match(markup(), /class="band-wave"/);
   assert.doesNotMatch(markup().split('id="dashboard-items"')[1], /am-signature/);
@@ -1355,7 +1365,7 @@ test("battery badges require a single valid percentage and never invent a thresh
   assert.doesNotMatch(grouped, /battery-badge|Threshold ≤/);
 });
 
-test("keyboard focus moves to +N after native slots render when a tile no longer fits", (t) => {
+test("keyboard focus moves to the summary when tiles collapse", (t) => {
   const card = new AlertManagerCard();
   card._value = { status: "ready", snapshot: { alerts: ["a", "b", "c", "d"].map((id) => alert(id)) } };
   card._width = 916;
@@ -1368,7 +1378,7 @@ test("keyboard focus moves to +N after native slots render when a tile no longer
   });
   globalThis.requestAnimationFrame = (callback) => { frame = callback; };
   card.shadowRoot.activeElement = { dataset: { key: "alert:d" } };
-  const controls = ["summary", "alert:a", "alert:b", "alert:c", "overflow"].map((key) => ({
+  const controls = ["summary"].map((key) => ({
     dataset: { key }, isConnected: true, focus(options) { focus = { key, options }; },
   }));
   card.shadowRoot.querySelectorAll = (selector) => selector === "[data-key]" ? controls : [];
@@ -1377,5 +1387,5 @@ test("keyboard focus moves to +N after native slots render when a tile no longer
   assert.equal(focus, undefined);
   card.shadowRoot.activeElement = null;
   frame();
-  assert.deepEqual(focus, { key: "overflow", options: { preventScroll: true } });
+  assert.deepEqual(focus, { key: "summary", options: { preventScroll: true } });
 });

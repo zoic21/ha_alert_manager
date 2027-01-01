@@ -144,11 +144,13 @@ details to see the gauge when both values are available. Devices that only
 report a low battery show a message without a percentage. A single rule
 alert shows its numeric value when available.
 
-When the row no longer fits, a single strip shares the wave across all items.
-Its header counts all matching active alerts, including those behind **+N**.
+When the row no longer fits, the card collapses into a single header.
+The header counts all matching active alerts.
 It also shows the device count when all alerts are grouped by device and space
 allows. Each item keeps its text next to the icon.
-Select the header to collapse or expand the strip. The card returns to
+Select the header to show all matching tiles, regardless of the configured
+limit. Select it again to collapse the list. Refreshes preserve this choice.
+The card returns to
 tiles automatically as alerts clear or the dashboard column grows.
 
 Sorting runs before the tile limit. Grouped cards use the newest or oldest retained activation time for date sorting; equal values are ordered by stable identifiers. Updating an alert message does not change its activation date. Alphabetical sorting follows the Home Assistant language and the displayed name.
@@ -157,10 +159,9 @@ When enabled, age uses the oldest active, unacknowledged alert retained in the t
 
 A single-alert tile opens its details; a grouped tile opens the device-filtered list. The **+N** bubble counts remaining **tiles** after filtering and grouping: devices in grouped mode (with separate tiles for alerts without a device), or alerts in individual mode. Group and overflow links preserve label filters and automatic rule exclusions. These filters can be cleared in **Alerts**.
 
-The mobile limit applies at a **viewport width of 600 px or less**. The card
-can show fewer items to fit its column. In a strip up to 520 px wide, it stacks
-up to three items vertically. Wider strips use one row. The overflow bubble
-and startup hourglass share a separate space outside the configured tile limit.
+Tile limits apply only to the single row. The mobile limit applies at a
+**viewport width of 600 px or less**. The expanded list stacks items vertically
+in columns up to 520 px wide and uses a multi-row grid in wider columns.
 
 ### Signature theme
 

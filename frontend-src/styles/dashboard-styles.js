@@ -148,7 +148,7 @@ export const dashboardStyles = `
   .band-wave .am-signature:first-child, .band-wave .am-signature:last-child { transform: scaleY(.42); }
   .band-wave .am-signature:first-child { mask-image: linear-gradient(to right, #0003, black); }
   .band-wave .am-signature:last-child { mask-image: linear-gradient(to left, #0003, black); }
-  .band .tiles { gap: 0; border-top: 1px solid var(--divider-color); }
+  .band .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(183px, 1fr)); gap: 0; border-top: 1px solid var(--divider-color); }
   .band .alert-tile { max-width: none; background: none; border: none; border-radius: 0; box-shadow: none; }
   .band .tiles > :not(:first-child) .tile::before, .band .more::before {
     content: ""; position: absolute; inset: 18% auto 18% 0; width: 1px; background: var(--divider-color);
@@ -165,8 +165,7 @@ export const dashboardStyles = `
   @container dashboard (max-width: ${STACK_WIDTH}px) {
     .band-heading { gap: 8px; font-size: 14px; }
     .band-wave .am-signature:not(:nth-child(2)) { display: none; }
-    .band .tiles { flex-direction: column; }
-    .band .alert-tile, .band .tile-tail > .overflow { flex: auto; }
+    .band .tiles { grid-template-columns: minmax(0, 1fr); }
     .band .tiles > :not(:first-child) .tile::before, .band .more::before {
       inset: 0 14px auto 61px; width: auto; height: 1px;
     }

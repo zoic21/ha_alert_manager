@@ -1028,20 +1028,12 @@ const TILE_GAP = 12;
 const STACK_WIDTH = 520;
 const OVERFLOW_WIDTH = 64;
 const TILE_WIDTH = 220;
-const BAND_ITEM_WIDTH = 183;
 
 function dashboardLayout(width, count, limit, startup = false) {
-  const maximum = Math.min(count, limit);
   const reserved = startup ? OVERFLOW_WIDTH + TILE_GAP : 0;
   const band = width > 0 && count > 1
     && count * TILE_WIDTH + (count - 1) * TILE_GAP + reserved > width;
-  if (!band) return { band, visible: maximum };
-  if (width <= STACK_WIDTH) return { band, visible: Math.min(maximum, 3) };
-
-  // Only reserve a place for +N if the cap or the available space needs it.
-  const overflow = startup || count > maximum || count * BAND_ITEM_WIDTH > width;
-  const space = width - (overflow ? OVERFLOW_WIDTH : 0);
-  return { band, visible: Math.min(maximum, Math.floor(space / BAND_ITEM_WIDTH)) };
+  return { band, visible: band ? count : Math.min(count, limit) };
 }
 
 // Source: frontend-src/styles/signature-styles.js
@@ -1200,7 +1192,7 @@ const dashboardStyles = `
   .band-wave .am-signature:first-child, .band-wave .am-signature:last-child { transform: scaleY(.42); }
   .band-wave .am-signature:first-child { mask-image: linear-gradient(to right, #0003, black); }
   .band-wave .am-signature:last-child { mask-image: linear-gradient(to left, #0003, black); }
-  .band .tiles { gap: 0; border-top: 1px solid var(--divider-color); }
+  .band .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(183px, 1fr)); gap: 0; border-top: 1px solid var(--divider-color); }
   .band .alert-tile { max-width: none; background: none; border: none; border-radius: 0; box-shadow: none; }
   .band .tiles > :not(:first-child) .tile::before, .band .more::before {
     content: ""; position: absolute; inset: 18% auto 18% 0; width: 1px; background: var(--divider-color);
@@ -1217,8 +1209,7 @@ const dashboardStyles = `
   @container dashboard (max-width: ${STACK_WIDTH}px) {
     .band-heading { gap: 8px; font-size: 14px; }
     .band-wave .am-signature:not(:nth-child(2)) { display: none; }
-    .band .tiles { flex-direction: column; }
-    .band .alert-tile, .band .tile-tail > .overflow { flex: auto; }
+    .band .tiles { grid-template-columns: minmax(0, 1fr); }
     .band .tiles > :not(:first-child) .tile::before, .band .more::before {
       inset: 0 14px auto 61px; width: auto; height: 1px;
     }
@@ -1259,9 +1250,7 @@ class AlertManagerCard extends HTMLElement {
       const toggle = event.composedPath().find((node) => node?.dataset?.key === "summary");
       if (toggle) {
         this._collapsed = !this._collapsed;
-        toggle.setAttribute("aria-expanded", String(!this._collapsed));
-        this.shadowRoot.querySelector("#dashboard-items").hidden = this._collapsed;
-        this.dispatchEvent(new CustomEvent("card-updated", { bubbles: true, composed: true }));
+        this._render();
         return;
       }
       if (event.composedPath().some((node) => node?.dataset?.retry !== undefined)) {
@@ -1463,11 +1452,11 @@ class AlertManagerCard extends HTMLElement {
     }
     this._groupCount = groups.length;
     const { band, visible } = this._layout();
+    if (band !== this._band) this._collapsed = band;
     this._band = band;
     this._tileCount = visible;
-    if (!band) this._collapsed = false;
-    const visibleTiles = groups.slice(0, visible).map((group) => this._tile(group, band));
-    if (groups.length && (startup || groups.length > visible)) {
+    const visibleTiles = this._collapsed ? [] : groups.slice(0, visible).map((group) => this._tile(group, band));
+    if (!this._collapsed && groups.length && (startup || groups.length > visible)) {
       const count = groups.length - visible;
       const label = esc([
         startup ? this._t("dashboard.startup_detail") : "",

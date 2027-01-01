@@ -34,9 +34,7 @@ export class AlertManagerCard extends HTMLElement {
       const toggle = event.composedPath().find((node) => node?.dataset?.key === "summary");
       if (toggle) {
         this._collapsed = !this._collapsed;
-        toggle.setAttribute("aria-expanded", String(!this._collapsed));
-        this.shadowRoot.querySelector("#dashboard-items").hidden = this._collapsed;
-        this.dispatchEvent(new CustomEvent("card-updated", { bubbles: true, composed: true }));
+        this._render();
         return;
       }
       if (event.composedPath().some((node) => node?.dataset?.retry !== undefined)) {
@@ -238,11 +236,11 @@ export class AlertManagerCard extends HTMLElement {
     }
     this._groupCount = groups.length;
     const { band, visible } = this._layout();
+    if (band !== this._band) this._collapsed = band;
     this._band = band;
     this._tileCount = visible;
-    if (!band) this._collapsed = false;
-    const visibleTiles = groups.slice(0, visible).map((group) => this._tile(group, band));
-    if (groups.length && (startup || groups.length > visible)) {
+    const visibleTiles = this._collapsed ? [] : groups.slice(0, visible).map((group) => this._tile(group, band));
+    if (!this._collapsed && groups.length && (startup || groups.length > visible)) {
       const count = groups.length - visible;
       const label = esc([
         startup ? this._t("dashboard.startup_detail") : "",
