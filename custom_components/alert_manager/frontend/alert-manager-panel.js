@@ -8806,7 +8806,7 @@ function sourceList(state, t) {
   if (!rows?.length) return "";
   return `<section class="co-block"><strong>${esc(t(state.preview ? "coherence.overview.manual" : "coherence.overview.sources"))}</strong>
     ${rows.map((row) => `<div class="co-use"><div class="am-identity">
-      <strong>${esc(row.source)}</strong><small>${esc(row.type)} · ${esc(row.file)}:${esc(row.line)}</small>
+      <strong>${esc(row.source)}</strong><small>${esc(row.type)}${row.file?.startsWith("integration/") ? "" : ` · ${esc(row.file)}:${esc(row.line)}`}</small>
       ${state.preview ? `<code>${esc(row.entity)}</code>` : ""}
       ${row.replaceable || row.selectable ? "" : `<small>${esc(t("coherence.overview.read_only"))}</small>`}
     </div>${sourceAction(row, t)}</div>`).join("")}</section>`;
@@ -8821,11 +8821,14 @@ function previewGroups({ state, t, hass, formatDate = (value) => value }) {
     const oldId = row.old_entity_id || preview.old_entity_id;
     const source = sources.get(JSON.stringify([oldId, row.file, String(row.line)]));
     if (!groups.has(oldId)) groups.set(oldId, { newId: row.new_entity_id || preview.new_entity_id, source, uses: [] });
-    const label = `${row.source_name} · ${row.file}:${row.line}:${row.column}`;
+    const live = row.source_type === "integration";
+    const label = live ? row.source_name : `${row.source_name} · ${row.file}:${row.line}:${row.column}`;
+    const detail = live ? ""
+      : `${t(`coherence.types.${row.source_type}`)} · ${row.file} · ${t("coherence.replacement.location", row)}`;
     groups.get(oldId).uses.push(`<div class="co-use">
       <label class="entity-replacement-row">
         <ha-checkbox data-replacement-id="${esc(row.id)}" ${state.selected.has(row.id) ? "checked" : ""} ${state.busy ? "disabled" : ""} aria-label="${esc(label)}"></ha-checkbox>
-        <span><strong>${esc(row.source_name)}</strong><small>${esc(t(`coherence.types.${row.source_type}`))} · ${esc(row.file)} · ${esc(t("coherence.replacement.location", row))}</small></span>
+        <span><strong>${esc(row.source_name)}</strong>${detail ? `<small>${esc(detail)}</small>` : ""}</span>
       </label>${sourceAction(source, t)}
     </div>`);
   }
@@ -8859,6 +8862,7 @@ function renderEntityReplacementBody(context) {
   const { state, t } = context;
   const { preview, result, findings, detailOnly, coherenceCorrection: correction } = state;
   const selected = state.selected?.size ?? 0;
+  const integrationOnly = preview?.replacements.length && preview.replacements.every((row) => row.source_type === "integration");
   const first = findings?.[0];
   const single = first && findings.every((row) => row.entity === first.entity);
   const close = esc(t("buttons.close"));
@@ -8869,9 +8873,10 @@ function renderEntityReplacementBody(context) {
     : preview
       ? `<small role="status" data-replacement-count>${esc(selectionSummary(state, t))}</small>
          ${preview.files_skipped ? `<ha-alert alert-type="warning">${esc(t("coherence.stats.skipped", { count: preview.files_skipped }))}</ha-alert>` : ""}
+         ${preview.replacements.some((row) => row.source_type === "integration" && row.old_entity_id?.startsWith("climate.")) ? `<ha-alert alert-type="warning">${esc(t("coherence.replacement.thermostat"))}</ha-alert>` : ""}
          ${preview.replacement_count ? previewGroups(context) : `<p>${esc(t("coherence.replacement.empty"))}</p>`}
          ${sourceList(state, t)}
-         <small>${esc(t("coherence.replacement.api_help"))}</small>`
+         <small>${esc(t(integrationOnly ? "coherence.replacement.integration" : "coherence.replacement.api_help"))}</small>`
       : correction ? state.busy ? `<p role="status">${esc(t("coherence.replacement.busy"))}</p>` : sourceList(state, t)
       : `${first ? `<div class="co-block"><strong>${esc(first.message || t(first.deletedAt ? "coherence.overview.deleted" : "coherence.overview.unknown"))}</strong>
            ${first.name ? `<strong>${esc(first.name)}</strong>` : ""}
@@ -9007,7 +9012,7 @@ async function handleEntityReplacementAction(action, button) {
       }
     } catch (error) {
       const code = error?.code ?? error?.body?.code;
-      state.error = ["replacement_entity_invalid", "replacement_entity_missing", "replacement_selection_invalid", "replacement_yaml_invalid", "replacement_preview_stale", "replacement_failed", "replacement_rollback_failed", "replacement_incomplete"].includes(code)
+      state.error = ["replacement_entity_invalid", "replacement_entity_missing", "replacement_integration_invalid", "replacement_selection_invalid", "replacement_yaml_invalid", "replacement_preview_stale", "replacement_failed", "replacement_rollback_failed", "replacement_incomplete"].includes(code)
         ? this._t(`coherence.replacement.errors.${code}`) : this._errorText(error);
     } finally {
       state.busy = false;
@@ -14738,17 +14743,20 @@ const responsiveStyles = `
     }
   }
 
+  @container settings-header (max-width: 355px) {
+    .co-editor ha-dialog-header [slot="title"] { font-size: var(--ha-font-size-m, 16px); }
+  }
   @container settings-header (max-width: 440px) {
     .configuration-drawer ha-button[slot="actionItems"]::part(start),
     .configuration-drawer ha-button[slot="actionItems"] > [slot="start"] { margin: 0; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
-    .configuration-drawer ha-button[slot="actionItems"]::part(base) {
+    .configuration-drawer ha-button[slot="actionItems"]:has(> [slot="start"])::part(base) {
       width: 40px;
       height: 40px;
       padding: 0;
       gap: 0;
       justify-content: center;
     }
-    .configuration-drawer ha-button[slot="actionItems"]::part(label) { display: none; }
+    .configuration-drawer ha-button[slot="actionItems"]:has(> [slot="start"])::part(label) { display: none; }
   }
 
   @container (max-width: 740px) {

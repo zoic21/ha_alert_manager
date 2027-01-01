@@ -29,6 +29,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 from yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
 
+from . import reference_providers
 from .coherence_alert import prepare_alert_report
 from .coherence_checks import CHECKS, actions, native
 from .coherence_rules import RuleSnapshot, reference_nodes, snapshot_rules
@@ -208,6 +209,7 @@ class _ScanState:
     created_scenes: set[str] = field(default_factory=set)
     scalar_visitor: Callable[[ScalarNode, _Context, bool], None] | None = None
     visited_nodes: set[int] | None = None
+    live_options: dict[str, frozenset[str]] = field(default_factory=dict)
 
 
 def _entity_pattern(existing_entities: frozenset[str]) -> re.Pattern[str]:
@@ -457,34 +459,66 @@ def _record_scalar(
         if _is_dynamic_reference(value, match):
             continue
         entity_id = match.group(1).lower()
-        if (
-            entity_id in state.ignored_entity_references
-            or entity_id in state.service_ids
-        ):
-            continue
-        state.references_checked += 1
-        if entity_id in state.existing_entities:
-            continue
-        line = node.start_mark.line + 1 + value[: match.start(1)].count("\n")
-        signature = (entity_id, source.relative_path, line)
-        if signature in state.seen:
-            continue
-        state.seen.add(signature)
-        result: dict[str, Any] = {
-            "entity_id": entity_id,
-            "file": source.relative_path,
-            "line": line,
-            "source_type": context.kind,
-            "source_name": context.name,
+        _record_entity(
+            entity_id,
+            node.start_mark.line + 1,
+            context,
+            source,
+            state,
+            value,
+            match.start(1),
+        )
+
+
+def _record_entity(
+    entity_id: str,
+    line: int,
+    context: _Context,
+    source: _Source,
+    state: _ScanState,
+    value: str = "",
+    offset: int = 0,
+) -> None:
+    if entity_id in state.ignored_entity_references or entity_id in state.service_ids:
+        return
+    state.references_checked += 1
+    if entity_id in state.existing_entities:
+        return
+    if offset:
+        line += value.count("\n", 0, offset)
+    signature = (entity_id, source.relative_path, line)
+    if signature in state.seen:
+        return
+    state.seen.add(signature)
+    result: dict[str, Any] = {
+        "entity_id": entity_id,
+        "file": source.relative_path,
+        "line": line,
+        "source_type": context.kind,
+        "source_name": context.name,
+    }
+    if context.link_type and context.link_target:
+        result["link"] = {
+            "type": context.link_type,
+            (
+                "entity_id" if context.link_type == "more_info" else "path"
+            ): context.link_target,
         }
-        if context.link_type and context.link_target:
-            result["link"] = {
-                "type": context.link_type,
-                (
-                    "entity_id" if context.link_type == "more_info" else "path"
-                ): context.link_target,
-            }
-        state.results.append(result)
+    state.results.append(result)
+
+
+def provider_matches(
+    provider: reference_providers.ReferenceSource, pattern: re.Pattern[str]
+) -> Iterator[tuple[int, str, re.Match[str]]]:
+    """Use field numbers as virtual lines, even in multiline templates."""
+    for line, (_, label, value) in enumerate(provider.fields, 1):
+        template = "{{" in value or "{%" in value
+        for match in _entity_matches(pattern, value, template_only=template):
+            if match.group(1).lower() in provider.ignored or _is_dynamic_reference(
+                value, match
+            ):
+                continue
+            yield line, f"{provider.name} · {label}", match
 
 
 def _reference_key(kind: str, value: str) -> str:
@@ -609,8 +643,28 @@ def _walk(
                         )
             for kind, ref in native.references(values, scope, action_node):
                 _record_reference(kind, ref, current, source, state)
+        live_options = (
+            state.live_options.get(_scalar(values.get("domain")) or "")
+            if source.kind == "config_entries" and "entry_id" in values
+            else None
+        )
         for key_node, value_node in node.value:
             key = _scalar(key_node)
+            # A live provider owns only declared options. Keep the fallback scan
+            # for unloaded integrations and all unrelated config entry fields.
+            if (
+                live_options
+                and key == "options"
+                and isinstance(value_node, MappingNode)
+            ):
+                value_node = MappingNode(
+                    value_node.tag,
+                    [
+                        (k, v)
+                        for k, v in value_node.value
+                        if _scalar(k) not in live_options
+                    ],
+                )
             if isinstance(key_node, ScalarNode):
                 _record_scalar(key_node, current, source, state)
             normalized_key = key.casefold() if key else None
@@ -803,6 +857,8 @@ def scan_configuration(
     check_snapshots: dict[str, native.Snapshot] | None = None,
     custom_rules: tuple[RuleSnapshot, ...] = (),
     unavailable_domains: frozenset[str] = frozenset(),
+    providers: tuple[reference_providers.ReferenceSource, ...] = (),
+    skipped_providers: int = 0,
 ) -> dict[str, Any]:
     """Synchronously scan configuration files; intended for an executor thread."""
     started = time.monotonic()
@@ -818,6 +874,7 @@ def scan_configuration(
         set(),
         dict(check_snapshots or {}),
         unavailable_domains,
+        live_options={p.domain: p.option_keys for p in providers if p.option_keys},
     )
     if service_ids:
         state.check_snapshots.setdefault("service", (service_ids, "executed"))
@@ -836,6 +893,12 @@ def scan_configuration(
                     _walk(document, root_context, source, state)
         except OSError, UnicodeError, yaml.YAMLError:
             skipped_files += 1
+
+    for provider in providers:
+        source = _Source(config_dir, provider.filename)
+        for line, name, match in provider_matches(provider, state.pattern):
+            context = _Context("integration", name, "navigate", f"/{provider.panel}")
+            _record_entity(match.group(1).lower(), line, context, source, state)
 
     for rule in custom_rules:
         context = _Context("custom_rule", rule.name, "custom_rule", rule.id)
@@ -887,7 +950,7 @@ def scan_configuration(
             **{kind: status for kind, (_, status) in state.check_snapshots.items()},
         },
         "files_scanned": len(sources) - skipped_files,
-        "files_skipped": skipped_files,
+        "files_skipped": skipped_files + skipped_providers,
         "references_checked": state.references_checked,
         "duration_ms": round((time.monotonic() - started) * 1000),
     }
@@ -997,6 +1060,7 @@ async def async_scan_configuration(
         check_snapshots,
         custom_rules,
         unavailable,
+        *reference_providers.snapshots(hass),
     )
 
 

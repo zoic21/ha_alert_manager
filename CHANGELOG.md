@@ -5,6 +5,24 @@ Development, beta and release-candidate entries summarize user-facing changes. I
 implementation details, cosmetic adjustments, temporary experiments and changes reverted
 before a stable release are intentionally omitted.
 
+## 2.19.0-dev.15 — January 1, 2027
+
+### English
+
+Development prerelease.
+
+- **Coherence** now checks Climate Manager rooms, schedules, rules and holidays, along with Wine Manager sensors and AI settings. Install Climate Manager 1.4.0-dev.1 and Wine Manager 1.5.0-dev.1 or later for the integrations you use.
+- Review individual uses before replacing an entity. Each integration validates and saves its own settings. Changing a room’s thermostat may send a setpoint immediately.
+- On narrow screens the Preview and Apply buttons keep their labels. The reason and usage count now line up in the review list.
+
+### Français
+
+Préversion de développement.
+
+- **Cohérence** vérifie aussi les pièces, plannings, règles et vacances de Climate Manager, ainsi que les sondes et réglages IA de Wine Manager. Pour les intégrations que vous utilisez, installez Climate Manager 1.4.0-dev.1 et Wine Manager 1.5.0-dev.1 ou une version ultérieure.
+- Vérifiez chaque utilisation avant de remplacer une entité. Chaque intégration valide et enregistre ses réglages. Changer le thermostat d’une pièce peut envoyer une consigne immédiatement.
+- Sur mobile, les boutons **Prévisualiser** et **Appliquer** gardent leur libellé. Dans la liste **À examiner**, le motif et le nombre d’utilisations sont alignés.
+
 ## 2.19.0-dev.14 — January 1, 2027
 
 ### English

@@ -38,7 +38,8 @@ notifications, une carte de dashboard et un historique.
 - **Repérer les références manquantes.** Dans [Cohérence](docs/coherence.md),
   retrouvez par exemple une notification qui vise encore votre ancien téléphone
   ou une condition qui utilise un déclencheur renommé. Pour les entités renommées,
-  vérifiez les remplacements proposés avant de les appliquer.
+  vérifiez les remplacements proposés avant de les appliquer. Les réglages de
+  Climate Manager et de Wine Manager sont aussi pris en charge dans les versions compatibles.
 
 L’interface est disponible en **français et en anglais**, sur ordinateur et mobile.
 

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { AlertManagerApi } from "../frontend-src/api/transport.js";
+import { responsiveStyles } from "../frontend-src/styles/responsive-styles.js";
 import { handleEntityReplacementAction, hydrateEntityReplacement, renderEntityReplacement } from "../frontend-src/views/entity-replacement.js";
 import { renderCoherence } from "../frontend-src/views/coherence.js";
 
@@ -562,4 +563,27 @@ test("empty lists and mappings are distinct replacement targets", async () => {
     async callApi(method) { assert.equal(method, "GET"); return { list: {} }; },
   }));
   await assert.rejects(api.applyEntityReplacement("preview", ["one"]), { code: "replacement_preview_stale" });
+});
+
+test("live settings show the room and a thermostat warning without virtual file locations", () => {
+  const row = {
+    id: "live", file: "integration/climate_manager", line: 3, column: 1,
+    old_entity_id: "climate.old", new_entity_id: "climate.new",
+    source_type: "integration", source_name: "Climate Manager · <Bureau> · Thermostat",
+  };
+  const state = { preview: { ...preview, replacements: [row], replacement_count: 1 }, selected: new Set(["live"]) };
+  for (const bottomSheetTag of [undefined, "ha-snap-bottom-sheet"]) {
+    const markup = renderEntityReplacement({ state, t: translate, bottomSheetTag });
+    assert.match(markup, /Climate Manager · &lt;Bureau&gt; · Thermostat/);
+    assert.match(markup, /coherence.replacement.integration/);
+    assert.match(markup, /coherence.replacement.thermostat/);
+    assert.doesNotMatch(markup, /coherence.replacement.api_help|coherence.replacement.location|integration\/climate_manager/);
+  }
+});
+
+test("compact headers keep the text of Preview and Apply when no icon is provided", () => {
+  const button = '.configuration-drawer ha-button[slot="actionItems"]';
+  assert.ok(responsiveStyles.includes(button + ':has(> [slot="start"])::part(label)'));
+  assert.ok(!responsiveStyles.includes(button + "::part(label)"));
+  assert.ok(!responsiveStyles.includes(button + "::part(base)"));
 });

@@ -13,7 +13,7 @@ from .history_analysis import HISTORY_SOURCES
 
 DOMAIN: Final = "alert_manager"
 JINJA_BLOCK_PATTERN: Final = re.compile(r"{{(.*?)}}|{%(.*?)%}", re.DOTALL)
-INTEGRATION_VERSION: Final = "2.19.0-dev.14"
+INTEGRATION_VERSION: Final = "2.19.0-dev.15"
 # Build-time identity covers both distributed bundles without import-time I/O.
 FRONTEND_CACHE_VERSION: Final = f"{INTEGRATION_VERSION}.{FRONTEND_BUNDLE_HASH}"
 PLATFORMS: Final = [Platform.BUTTON, Platform.SENSOR, Platform.SWITCH]

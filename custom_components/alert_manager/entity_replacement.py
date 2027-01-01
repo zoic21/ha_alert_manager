@@ -23,6 +23,7 @@ from homeassistant.util.yaml import Secrets, parse_yaml
 from yaml.nodes import MappingNode, ScalarNode, SequenceNode
 from yaml.tokens import TagToken
 
+from . import reference_providers
 from .coherence import (
     _compose_yaml_documents,
     _Context,
@@ -34,6 +35,7 @@ from .coherence import (
     _Source,
     _walk,
     configuration_scan_metadata,
+    provider_matches,
     recent_corrections,
 )
 from .transactions import async_finish_non_interruptible
@@ -52,6 +54,8 @@ class ReplacementFile:
     dashboard_wrapped: bool = False
     native_updates: list[dict[str, Any]] = field(default_factory=list)
     rollback_from: bytes | None = None
+    provider: reference_providers.ReferenceSource | None = None
+    edits: dict[reference_providers.FieldPath, str] = field(default_factory=dict)
 
 
 class _StalePreview(ValueError):
@@ -98,6 +102,8 @@ def prepare_replacement(
     scan_esphome: bool,
     dashboards: dict[str, tuple[_Source, str | None]],
     sources: list[_Source] | None = None,
+    providers: tuple[reference_providers.ReferenceSource, ...] = (),
+    skipped_providers: int = 0,
 ) -> tuple[list[ReplacementFile], int]:
     """Reuse coherence traversal and contexts; run entirely in the executor."""
     sources = (
@@ -139,7 +145,35 @@ def prepare_replacement(
             continue
         if replacement.occurrences:
             files.append(replacement)
-    return files, skipped
+    if providers:
+        pattern = _entity_pattern(frozenset(targets))
+        for provider in providers:
+            source = _Source(
+                config_dir, provider.filename, "integration", provider.name
+            )
+            item = ReplacementFile(source, "", provider=provider)
+            for line, name, match in provider_matches(provider, pattern):
+                old = match.group(1).lower()
+                if old not in targets:
+                    continue
+                start, end = match.span(1)
+                item.occurrences.append(
+                    {
+                        "id": f"{provider.filename}:{line}:{start}",
+                        "old_entity_id": old,
+                        "new_entity_id": targets[old],
+                        "start": start,
+                        "end": end,
+                        "file": provider.filename,
+                        "line": line,
+                        "column": start + 1,
+                        "source_type": "integration",
+                        "source_name": name,
+                    }
+                )
+            if item.occurrences:
+                files.append(item)
+    return files, skipped + skipped_providers
 
 
 def _replacement_file(
@@ -222,10 +256,19 @@ def replacement_contents(
         if counts is not None:
             counts.update((row["old_entity_id"], row["new_entity_id"]) for row in rows)
         content = item.content
+        edits: dict[reference_providers.FieldPath, str] = {}
         for row in sorted(rows, key=lambda row: row["start"], reverse=True):
+            if item.provider:
+                key, _, original = item.provider.fields[row["line"] - 1]
+                content = edits.get(key, original)
             content = (
                 content[: row["start"]] + row["new_entity_id"] + content[row["end"] :]
             )
+            if item.provider:
+                edits[key] = content
+        if item.provider:
+            changes.append((replace(item, edits=edits), ""))
+            continue
         try:
             _validate_yaml(content, {row["new_entity_id"] for row in rows})
             if item.dashboard is not None:
@@ -242,20 +285,21 @@ def dashboard_configuration(item: ReplacementFile, content: str) -> Any:
     return payload["data"]["config"] if item.dashboard_wrapped else payload
 
 
-def correction_signature(row: dict[str, Any]) -> tuple[str, str, int]:
-    """One coherence finding covers all occurrences of an entity on its line."""
-    return row.get("old_entity_id", row.get("entity_id", "")), row["file"], row["line"]
+def correction_signature(row: dict[str, Any]) -> tuple[str, str, int, str]:
+    """An integration field can move to another room between scan and preview."""
+    name = row["source_name"] if row["file"].startswith("integration/") else ""
+    entity_id = row.get("old_entity_id", row.get("entity_id", ""))
+    return entity_id, row["file"], row["line"], name
 
 
 def verify_files(changes: list[tuple[ReplacementFile, str]]) -> None:
     """Reject previews whose selected YAML files have since been edited."""
     for item, _ in changes:
-        if item.dashboard is None and (
-            not item.native_updates
-            and (
-                item.source.path.is_symlink()
-                or item.source.path.read_bytes().decode("utf-8") != item.content
-            )
+        if item.provider or item.dashboard is not None or item.native_updates:
+            continue
+        if (
+            item.source.path.is_symlink()
+            or item.source.path.read_bytes().decode("utf-8") != item.content
         ):
             raise ValueError("replacement_preview_stale")
 
@@ -370,6 +414,7 @@ class EntityReplacement:
         self._preview_id: str | None = None
         self._files: list[ReplacementFile] = []
         self._prepared_ids: set[str] | None = None
+        self._commits: dict[str, reference_providers.Commit] = {}
 
     async def async_preview(
         self, old_entity_id: str, new_entity_id: str, *, scan_esphome: bool = True
@@ -463,6 +508,7 @@ class EntityReplacement:
             scan_esphome,
             dashboard_inputs,
             sources,
+            *reference_providers.snapshots(self.hass, filenames),
         )
         matched = []
         signatures = {correction_signature(row) for row in findings or []}
@@ -573,6 +619,7 @@ class EntityReplacement:
     ) -> dict[str, Any]:
         """Use the same admission, native API and rollback path for every batch."""
         self._prepared_ids = None
+        self._commits.clear()
         self._files = files
         self._preview_id = uuid4().hex
         rows = [
@@ -612,6 +659,8 @@ class EntityReplacement:
         async with self._lock:
             if preview_id != self._preview_id:
                 raise ValueError("replacement_preview_stale")
+            self._prepared_ids = None
+            self._commits.clear()
             self._validate_selected_targets(set(occurrence_ids))
             changes = await self.hass.async_add_executor_job(
                 replacement_contents,
@@ -620,6 +669,10 @@ class EntityReplacement:
             )
             for item, _ in changes:
                 item.native_updates = []
+                if item.provider:
+                    self._commits[item.provider.domain] = item.provider.prepare(
+                        self.hass, item.edits
+                    )
             await self.hass.async_add_executor_job(verify_files, changes)
             updates = await self.hass.async_add_executor_job(
                 native_config_updates, changes, Path(self.hass.config.path())
@@ -665,6 +718,8 @@ class EntityReplacement:
             await self.hass.async_add_executor_job(verify_files, changes)
             await self.hass.async_add_executor_job(verify_native_files, changes)
             for item, _ in changes:
+                if item.provider:
+                    item.provider.check(self.hass)
                 if item.dashboard is not None:
                     current = await item.dashboard.async_load(False)
                     original = await self.hass.async_add_executor_job(
@@ -673,9 +728,15 @@ class EntityReplacement:
                     if current != original:
                         raise ValueError("replacement_preview_stale")
             written: list[tuple[ReplacementFile, str]] = []
+            undos: list[reference_providers.Undo] = []
             try:
                 for item, content in changes:
                     if item.native_updates:
+                        continue
+                    if item.provider:
+                        item.provider.check(self.hass)
+                        commit = self._commits[item.provider.domain]
+                        undos.append(await commit())
                         continue
                     written.append((item, content))
                     try:
@@ -695,7 +756,13 @@ class EntityReplacement:
                         raise
             except Exception as err:
                 _LOGGER.exception("Entity reference replacement failed")
-                rollback_failed = False
+                rollback_failed = str(err) == "replacement_rollback_failed"
+                for undo in reversed(undos):
+                    try:
+                        await undo()
+                    except Exception:
+                        rollback_failed = True
+                        _LOGGER.exception("Could not restore integration references")
                 for item, content in reversed(written):
                     try:
                         if item.dashboard is not None:
@@ -714,8 +781,8 @@ class EntityReplacement:
                             "Could not restore replacement source %s",
                             item.source.relative_path,
                         )
-                if not rollback_failed and isinstance(err, _StalePreview):
-                    raise
+                if not rollback_failed and str(err) == "replacement_preview_stale":
+                    raise ValueError("replacement_preview_stale") from err
                 raise ValueError(
                     "replacement_rollback_failed"
                     if rollback_failed
@@ -735,11 +802,14 @@ class EntityReplacement:
             self._preview_id = None
             self._prepared_ids = None
             self._files = []
+            self._commits.clear()
             return {
                 "replacement_count": len(selected),
                 "file_count": len(changes),
                 "yaml_changed": any(
-                    item.dashboard is None and not item.native_updates
+                    item.provider is None
+                    and item.dashboard is None
+                    and not item.native_updates
                     for item, _ in changes
                 ),
             }

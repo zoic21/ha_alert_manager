@@ -69,8 +69,15 @@ by default; uncheck any you want to keep.
 | Dashboards | Entity references, named actions and their targets in tap, hold and double-tap actions. |
 | Templates | Static entity references in supported expressions. |
 | ESPHome | References in the scanned configuration when ESPHome scanning is enabled. |
+| Climate Manager (1.4.0-dev.1 and later) | Room thermostats, temperature and humidity sensors, opening contacts, outdoor sensor, holiday return, conditions in schedules, local and shared rules, and holidays. The internal schedule is excluded. |
+| Wine Manager (1.5.0-dev.1 and later) | Cellar temperature and humidity sensors, sommelier agent, label and profile AI tasks. |
 | Custom rules | Selected entities, attached Home Assistant labels and static references in Jinja conditions or messages, including disabled rules. |
 | ZHA event triggers | Static `device_ieee` references in `zha_event` triggers and script/automation `wait_for_trigger` steps. |
+
+Compatible integrations register automatically while loaded. After updating, restart
+Home Assistant and run a new scan. Open a finding to see the room, rule or setting.
+You can install either integration independently. Their inventory, logs, learned data
+and backups are outside the scan. Older Wine Manager options remain read-only.
 
 Custom rules are checked from an in-memory snapshot and do not increase the scanned-file count. Dynamic references and plain message text are skipped: the scanner does not try to execute a template to guess every entity it might use.
 
@@ -250,6 +257,8 @@ or script name. Uncheck any occurrence to leave it unchanged, then choose **Appl
 | Source | Save and activation |
 | --- | --- |
 | Automations, scripts and scenes in the native editor files without YAML tags | The panel uses Home Assistant's authenticated configuration REST APIs. HA validates the objects and schedules their reload, as when saving in its editors. No restart is needed. |
+| Climate Manager | The room editor validates and saves the selected fields together. Reassigning a thermostat starts the room in Auto and can send a setpoint immediately. |
+| Wine Manager | The integration checks the new sensor class or AI capabilities, updates its Home Assistant options and reloads. The stock and history remain unchanged. |
 | Dashboards managed in the UI | The integration reads the live dashboard configuration and uses its native save API, which updates storage and notifies the frontend. No direct `.storage` edit or restart. |
 | YAML files containing tags, and other YAML including packages, external automation/script files and YAML dashboards | Selected text is replaced while preserving the remaining formatting, comments and HA tags. Secrets and includes are not resolved or sent to the browser. Reload the affected configuration; restart only for integrations without a reload action. |
 | ESPHome | The existing ESPHome scan setting applies. Validate and install the updated configuration on the device through ESPHome. Editing YAML does not flash firmware. |
@@ -288,3 +297,25 @@ reload or ESPHome installation still needs to be performed as described above.
 ## Working through findings
 
 Open the affected automation, script, dashboard or custom rule and check whether the reference should be replaced or removed. Exclude it only when it is intentional. Run the scan again to validate the correction; an unresolved or incomplete check must not be mistaken for a confirmed recovery.
+
+## Optional integration API
+
+Single-entry integrations can register a provider under their domain in
+`hass.data.setdefault("alert_manager.entity_references.v1", {})` after setup.
+Remove it on successful unload. The provider needs no Alert Manager import.
+
+- Expose `name`, `panel` (sidebar path without the leading slash) and an immutable
+  `revision` that changes when settings change. Optional `option_keys` lists the
+  config entry options handled live, avoiding duplicate or stale disk references.
+  Optional `ignored` lists internal IDs that only have meaning in this integration.
+  Set `controls_devices = True` if saving may issue commands. These providers run
+  after passive settings because a physical command cannot be undone.
+- `snapshot()` runs on the HA loop and returns an ordered dict mapping tuple paths
+  to pairs of display label and text. Include only explicit IDs and template fields.
+  Matching runs in the executor. Paths and original templates stay on the server.
+- `prepare(revision, changes)` validates the selected paths and resulting strings
+  without writing. Return an async function that checks the revision again,
+  saves all edits together and returns an async undo function. Guard undo against
+  intervening edits. On failure restore any partial write before raising, or raise
+  `ValueError("replacement_rollback_failed")` if restoration cannot be confirmed.
+  A stale revision raises `ValueError("replacement_preview_stale")`.

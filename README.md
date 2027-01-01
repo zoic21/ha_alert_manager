@@ -37,6 +37,7 @@ and a history of resolved alerts.
 - **Find broken references.** Use [Coherence](docs/coherence.md) to spot a
   notification that still targets your old phone or a condition that uses a
   renamed trigger. For renamed entities, preview replacements before applying them.
+  This includes settings in compatible versions of Climate Manager and Wine Manager.
 
 The interface is available in **English and French**, on desktop and mobile.
 

@@ -282,17 +282,20 @@ export const responsiveStyles = `
     }
   }
 
+  @container settings-header (max-width: 355px) {
+    .co-editor ha-dialog-header [slot="title"] { font-size: var(--ha-font-size-m, 16px); }
+  }
   @container settings-header (max-width: 440px) {
     .configuration-drawer ha-button[slot="actionItems"]::part(start),
     .configuration-drawer ha-button[slot="actionItems"] > [slot="start"] { margin: 0; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
-    .configuration-drawer ha-button[slot="actionItems"]::part(base) {
+    .configuration-drawer ha-button[slot="actionItems"]:has(> [slot="start"])::part(base) {
       width: 40px;
       height: 40px;
       padding: 0;
       gap: 0;
       justify-content: center;
     }
-    .configuration-drawer ha-button[slot="actionItems"]::part(label) { display: none; }
+    .configuration-drawer ha-button[slot="actionItems"]:has(> [slot="start"])::part(label) { display: none; }
   }
 
   @container (max-width: 740px) {
