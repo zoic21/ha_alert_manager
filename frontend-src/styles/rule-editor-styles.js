@@ -89,7 +89,7 @@ export const ruleEditorStyles = `
   .rule-main .am-identity small { margin-top: 2px; }
   .rule-main .am-symbol { width: 36px; height: 36px; border-radius: 12px; }
   .rule-item.is-disabled { --symbol: var(--secondary-text-color); color: var(--secondary-text-color); }
-  .rule-main small.rule-delay { display: flex; align-items: center; gap: 5px; }
+  .rule-main small.rule-delay { display: flex; align-items: center; gap: 5px; margin-top: 0; }
   .rule-delay ha-icon { --mdc-icon-size: 16px; }
   .rule-tags { margin-top: 4px; gap: 4px; flex-wrap: wrap; }
   .rule-tags ha-label { max-width: 100%; }
@@ -713,7 +713,7 @@ export const ruleEditorStyles = `
   .test-heading > div, .test-heading > span { flex: 1; min-width: 0; }
   .test-heading > .analysis-value { max-width: 48%; text-align: end; }
   .test-heading > .test-text { font-size: var(--ha-font-size-m, 14px); }
-  .test-heading > small { max-width: 55%; text-align: end; }
+  .test-heading > small { margin-top: 0; max-width: 55%; text-align: end; }
   .test-range {
     --band: color-mix(in srgb, var(--primary-color) 55%, var(--card-background-color));
     --middle: var(--band);

@@ -13395,7 +13395,7 @@ const ruleEditorStyles = `
   .rule-main .am-identity small { margin-top: 2px; }
   .rule-main .am-symbol { width: 36px; height: 36px; border-radius: 12px; }
   .rule-item.is-disabled { --symbol: var(--secondary-text-color); color: var(--secondary-text-color); }
-  .rule-main small.rule-delay { display: flex; align-items: center; gap: 5px; }
+  .rule-main small.rule-delay { display: flex; align-items: center; gap: 5px; margin-top: 0; }
   .rule-delay ha-icon { --mdc-icon-size: 16px; }
   .rule-tags { margin-top: 4px; gap: 4px; flex-wrap: wrap; }
   .rule-tags ha-label { max-width: 100%; }
@@ -14019,7 +14019,7 @@ const ruleEditorStyles = `
   .test-heading > div, .test-heading > span { flex: 1; min-width: 0; }
   .test-heading > .analysis-value { max-width: 48%; text-align: end; }
   .test-heading > .test-text { font-size: var(--ha-font-size-m, 14px); }
-  .test-heading > small { max-width: 55%; text-align: end; }
+  .test-heading > small { margin-top: 0; max-width: 55%; text-align: end; }
   .test-range {
     --band: color-mix(in srgb, var(--primary-color) 55%, var(--card-background-color));
     --middle: var(--band);
@@ -14305,6 +14305,7 @@ const activityStyles = `
   .am-battery::after { content: ""; position: absolute; left: min(var(--threshold), calc(100% - 2px)); height: 13px; top: -3px; border-left: 2px solid var(--primary-text-color); }
   .am-delay { mask-image: repeating-linear-gradient(to right, black 0 calc(6.6667% - 3px), transparent calc(6.6667% - 3px) 6.6667%); }
   .am-card footer { padding-top: 6px; border-top: 1px solid var(--am-line); flex-wrap: wrap; gap: 2px; }
+  .am-card footer > small, .am-entry > small { margin-top: 0; }
   .am-card footer small, .am-activity .am-duration { display: flex; align-items: center; gap: 5px; }
   .am-card footer ha-button { margin-inline-start: auto; }
   .am-empty { padding-block: 36px; text-align: center; color: var(--secondary-text-color); }
@@ -14411,7 +14412,8 @@ const coherenceStyles = `
   .co-top .am-symbol { width: 46px; height: 46px; }
   .co-top .co-heading strong { font-size: var(--ha-font-size-xl, 20px); }
   .co-toolbar { justify-content: flex-end; gap: 4px; }
-  .co-toolbar [role="button"] { text-align: end; padding: 8px; }
+  .co-toolbar [role="button"] { display: grid; text-align: end; padding: 8px; }
+  .co-toolbar [role="button"] > small { margin-top: 0; }
   .co-toolbar [data-action="scan-coherence"] { color: var(--primary-color); background: color-mix(in srgb, var(--primary-color) 10%, transparent); border-radius: 50%; }
   .co-toolbar ha-button[data-action] { background: transparent; }
   .co-links { border-top: 1px solid var(--divider-color); display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); padding: 4px 0; }
@@ -14442,7 +14444,8 @@ const coherenceStyles = `
   .am-coherence .co-review { display: grid; grid-template-columns: auto minmax(0,1fr) minmax(auto, 40%) auto auto; align-items: center; gap: 12px; border-radius: 0; }
   .co-review, .co-recent { padding: 14px 16px; }
   .co-review + .co-review, .co-recent + .co-recent, .co-exclusion + .co-exclusion, .co-use { border-top: 1px solid var(--divider-color); }
-  .co-review > small { margin-top: 0; overflow-wrap: anywhere; text-align: end; }
+  .co-recent > small, .co-review > small { margin-top: 0; }
+  .co-review > small { overflow-wrap: anywhere; text-align: end; }
   .co-recent .co-pair { margin: 0; }
   .co-exclusion { justify-content: space-between; padding-block: 8px; }
   .co-editor .entity-replacement-content { align-content: start; grid-template-columns: minmax(0, 1fr); padding: 16px; gap: 16px; }
@@ -14835,6 +14838,7 @@ const responsiveStyles = `
     .am-activity .am-count { border-radius: 0; border-top: 1px solid var(--am-line); min-height: 46px; gap: 5px; padding: 5px; }
     .am-count.pending::before { display: none; }
     .am-count span { display: flex; align-items: center; gap: 6px; }
+    .am-count span > small { margin-top: 0; }
     .am-count ha-icon { background: none; width: auto; height: auto; }
     .am-activity .am-count strong { font-size: var(--ha-font-size-m, 14px); }
     .am-activity .am-entry { grid-template-columns: auto 1fr auto auto; gap: 5px 8px; padding-block: 12px; }

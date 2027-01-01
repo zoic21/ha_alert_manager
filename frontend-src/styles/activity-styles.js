@@ -132,6 +132,7 @@ export const activityStyles = `
   .am-battery::after { content: ""; position: absolute; left: min(var(--threshold), calc(100% - 2px)); height: 13px; top: -3px; border-left: 2px solid var(--primary-text-color); }
   .am-delay { mask-image: repeating-linear-gradient(to right, black 0 calc(6.6667% - 3px), transparent calc(6.6667% - 3px) 6.6667%); }
   .am-card footer { padding-top: 6px; border-top: 1px solid var(--am-line); flex-wrap: wrap; gap: 2px; }
+  .am-card footer > small, .am-entry > small { margin-top: 0; }
   .am-card footer small, .am-activity .am-duration { display: flex; align-items: center; gap: 5px; }
   .am-card footer ha-button { margin-inline-start: auto; }
   .am-empty { padding-block: 36px; text-align: center; color: var(--secondary-text-color); }

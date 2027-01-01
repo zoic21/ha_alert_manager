@@ -254,6 +254,23 @@ test("the panel and card share coral accents without replacing label and status 
   assert.match(styles, /\.am-badge\.acknowledged \{ --symbol: var\(--info-color\)/);
 });
 
+test("inline panel labels are centered without the top margin used by form hints", () => {
+  const rules = panelStyles().split("}");
+  for (const selector of [
+    ".am-card footer > small", ".am-entry > small", ".rule-main small.rule-delay",
+    ".co-recent > small", '.co-toolbar [role="button"] > small', ".test-heading > small",
+  ]) {
+    assert.ok(rules.some((rule) => rule.includes(selector) && rule.includes("margin-top: 0;")), selector);
+  }
+});
+
+test("counter labels lose their top margin only when displayed beside the number", () => {
+  const compact = responsiveStyles.split("@container (max-width: 720px)")[1].split("@container")[0];
+  assert.match(compact, /\.am-count span\s*\{[^}]*display: flex;/);
+  assert.match(compact, /\.am-count span > small\s*\{[^}]*margin-top: 0;/);
+  assert.doesNotMatch(activityStyles, /\.am-count span > small\s*\{[^}]*margin-top: 0;/);
+});
+
 test("the shared search row can shrink beside all archive tools and mobile captions stay readable", () => {
   assert.match(activityStyles, /\.am-search\s*\{[^}]*min-width: 0;/);
   assert.match(activityStyles, /\.am-search ha-input-search\s*\{[^}]*min-width: 0;/);

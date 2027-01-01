@@ -374,6 +374,7 @@ export const responsiveStyles = `
     .am-activity .am-count { border-radius: 0; border-top: 1px solid var(--am-line); min-height: 46px; gap: 5px; padding: 5px; }
     .am-count.pending::before { display: none; }
     .am-count span { display: flex; align-items: center; gap: 6px; }
+    .am-count span > small { margin-top: 0; }
     .am-count ha-icon { background: none; width: auto; height: auto; }
     .am-activity .am-count strong { font-size: var(--ha-font-size-m, 14px); }
     .am-activity .am-entry { grid-template-columns: auto 1fr auto auto; gap: 5px 8px; padding-block: 12px; }
