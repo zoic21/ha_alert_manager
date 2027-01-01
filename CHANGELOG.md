@@ -5,6 +5,33 @@ Development, beta and release-candidate entries summarize user-facing changes. I
 implementation details, cosmetic adjustments, temporary experiments and changes reverted
 before a stable release are intentionally omitted.
 
+## 2.19.0-dev.14 — January 1, 2027
+
+### English
+
+Development prerelease.
+
+- **History → Statistics** now brings the key figures and a selectable Top 5
+  together. Switch between occurrences and total duration on mobile, or
+  compare them side by side on larger screens.
+- Compare items with horizontal bars and see how much of the period’s total
+  the top five represent. Associated profiles show counts only.
+- Entity icons and room names make similar entries easier to distinguish.
+  Select a row to see its history over the chosen 7 or 30 days.
+
+### Français
+
+Préversion de développement.
+
+- Dans **Historique → Statistiques**, retrouvez les chiffres clés et choisissez
+  votre Top 5. Sur mobile, passez des occurrences à la durée cumulée.
+  Sur grand écran, comparez les deux classements côte à côte.
+- Les barres facilitent la comparaison. Le pourcentage sous chaque liste indique
+  la part du Top 5 dans le total de la période. Les profils associés affichent
+  uniquement le nombre d’alertes.
+- Les icônes des entités et les noms des pièces aident à distinguer les éléments
+  similaires. Touchez une ligne pour voir son historique sur 7 ou 30 jours.
+
 ## 2.19.0-dev.13 — January 1, 2027
 
 ### English

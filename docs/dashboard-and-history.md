@@ -348,7 +348,11 @@ Use the selection button in **Full history**, or use **Delete** in a history ent
 
 ### Recurrence statistics
 
-Use **Statistics** in **History** to rank alerts, entities, devices, integrations or rules over **7 or 30 days**. Results include occurrence counts and cumulative/average active duration, affected-entity/device counts and the most frequent items. Ties are indicated. Click a ranking row or highlighted item to open matching history. Use the filters to adjust or clear that selection.
+Open **Statistics** in **History** and choose **7 or 30 days**. The summary shows the number of occurrences, affected entities and devices, and cumulative duration.
+
+Choose entities, devices, integrations, packs, custom rules or associated profiles in the **Top 5** menu. On mobile, switch between occurrences and cumulative duration. Wider screens show both rankings side by side. Each list has its own order. Select a row to open the corresponding history for that period. The current Home Assistant area helps distinguish items with the same name.
+
+Bars compare each item with the first item in its list. The percentage below the list compares the sum of the displayed items with the entire period, including alerts outside the selected category. Associated profiles show counts only. An occurrence can match multiple profiles, so adding their counts would double-count some alerts.
 
 Calculations run on demand from **retained resolved history**, independently of the current journal filters. Ongoing alerts and deleted/expired occurrences are excluded. Durations are clipped to the selected period and include acknowledged time.
 

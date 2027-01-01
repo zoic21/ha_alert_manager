@@ -130,12 +130,6 @@ export const responsiveStyles = `
     white-space: normal;
   }
 
-  :host([narrow]) .history-statistics-banner,
-  :host([narrow]) .history-statistics-ranking {
-    width: 100%;
-    padding: 16px;
-  }
-
   /* Anchor HA's fixed mobile shell to the viewport, regardless of any
    * toolbar offset in the parent. HA owns the tab height and safe area. */
   #panel-shell[narrow] { inset-block-end: 0; }
@@ -398,9 +392,49 @@ export const responsiveStyles = `
     .am-range { --am-period-width: 44px; gap: 0; }
     .am-range ha-button::part(base) { min-height: 33px; font-size: 12px; }
   }
-  @container (max-width: 400px) {
-    .history-statistics-toolbar > ha-button::part(label) { display: none; }
-    .history-statistics-toolbar > ha-button::part(base) { padding-inline: 10px; }
+  @container (max-width: 680px) {
+    .history-statistics-toolbar { margin-bottom: 8px; gap: 4px; }
+    .am-range.history-statistics-period { --am-period-width: 72px; }
+    .am-activity .history-statistics-banner {
+      grid-template-columns: minmax(0, 1fr);
+      padding: 0 15px;
+      background-image: radial-gradient(ellipse 70% 85% at 82% 18%, var(--am-soft), transparent);
+    }
+    .history-total { padding-block: 10px; }
+    .history-total .am-signature { margin-inline-end: 4px; }
+    .history-statistics-banner > dl { border-top: 1px solid var(--am-line); padding-block: 10px 12px; }
+    .history-statistics-banner > dl > div:first-child { border: 0; }
+    .history-statistics-banner > dl dd { font-size: 20px; }
+    .history-statistics-banner > dl dt { font-size: 12px; }
+    .am-activity .history-statistics-ranking { margin-top: 13px; padding: 12px 15px; }
+    [data-history-statistics-leaders] { grid-template-columns: minmax(0, 1fr); gap: 0; }
+    .history-statistics-ranking:not([data-kind="profile"]) .history-ranking-switch {
+      display: grid;
+      --am-period-count: 2;
+      --am-period-width: minmax(0, 1fr);
+      margin: 12px 0 5px;
+    }
+    .history-ranking-switch ha-button::part(base), .history-statistics-period ha-button::part(base) {
+      min-height: 33px;
+      font-size: 13px;
+      gap: 4px;
+    }
+    .history-ranking-switch ha-icon { --mdc-icon-size: 17px; }
+    [data-ranking] ha-button::part(base) { padding-block: 4px; }
+    .history-statistics-ranking:not([data-kind="profile"]) h3,
+    .history-statistics-ranking[data-metric="occurrences"] [data-ranking="total_duration_seconds"],
+    .history-statistics-ranking[data-metric="total_duration_seconds"]:not([data-kind="profile"]) [data-ranking="occurrences"] {
+      display: none;
+    }
+  }
+  @container (max-width: 346px) {
+    .history-statistics-toolbar h2 { font-size: 16px; gap: 0; }
+    .am-range.history-statistics-period { --am-period-width: 62px; }
+    .am-activity .history-statistics-ranking { padding-inline: 10px; }
+    .history-ranking-switch ha-icon { display: none; }
+    .history-ranking-switch ha-button::part(base), .history-statistics-period ha-button::part(base) { font-size: 12px; }
+    [data-ranking] ha-button::part(label) { gap: 7px; font-size: 13px; }
+    #history-statistics-kind ha-button::part(base) { padding-inline: 6px; font-size: 13px; }
   }
   @container (max-width: 445px) {
     .am-activity .am-card, .am-activity .am-journal { padding-inline: 12px; }

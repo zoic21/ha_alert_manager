@@ -7,7 +7,7 @@ const readOnlyActions = new Set([
   "activity-more", "activity-point", "activity-group",
   "tab", "filter-summary-status", "clear-filter-section", "toggle-filter-option",
   "open-alert-history", "toggle-alert-timestamp", "copy-alert-id", "toggle-alert-id", "close-alert-details",
-  "toggle-history-statistics", "history-statistics-period", "history-statistics-leader",
+  "toggle-history-statistics", "history-statistics-period", "history-statistics-metric", "history-statistics-leader",
 ]);
 
 export function canViewTab(readOnly, tab) {

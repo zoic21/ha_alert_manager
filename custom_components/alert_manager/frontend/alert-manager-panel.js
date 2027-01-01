@@ -180,7 +180,7 @@ const readOnlyActions = new Set([
   "activity-more", "activity-point", "activity-group",
   "tab", "filter-summary-status", "clear-filter-section", "toggle-filter-option",
   "open-alert-history", "toggle-alert-timestamp", "copy-alert-id", "toggle-alert-id", "close-alert-details",
-  "toggle-history-statistics", "history-statistics-period", "history-statistics-leader",
+  "toggle-history-statistics", "history-statistics-period", "history-statistics-metric", "history-statistics-leader",
 ]);
 
 function canViewTab(readOnly, tab) {
@@ -8284,6 +8284,31 @@ async function handleOverviewAction(action, button) {
 }
 
 // Source: frontend-src/views/history.js
+const HISTORY_RANKINGS = [
+  { value: "entity", icon: "shape-outline" },
+  { value: "device", icon: "devices" },
+  { value: "integration", icon: "puzzle-outline" },
+  { value: "pack", icon: "package-variant-closed" },
+  { value: "custom_rule", icon: "format-list-checks" },
+  { value: "profile", icon: "account-outline" },
+];
+const HISTORY_METRICS = [
+  { value: "occurrences", label: "occurrences", icon: "chart-bar" },
+  { value: "total_duration_seconds", label: "cumulative", icon: "clock-outline" },
+];
+
+function historyRankingMenu(kind, t) {
+  const selected = HISTORY_RANKINGS.find((item) => item.value === kind);
+  return `<ha-dropdown id="history-statistics-kind" placement="bottom-end">
+    <ha-button slot="trigger" appearance="outlined" size="s" title="${esc(t("history.statistics.group"))}">
+      ${activityIcon(selected.icon, "start")}<span>${esc(t(`history.statistics.category.${kind}`))}</span>${activityIcon("chevron-down", "end")}
+    </ha-button>
+    ${HISTORY_RANKINGS.map(({ value, icon }) => `<ha-dropdown-item value="${value}" aria-current="${value === kind}"${value === kind ? " selected" : ""}>
+      ${activityIcon(icon, "icon")}${esc(t(`history.statistics.category.${value}`))}${activityIcon("check", "details")}
+    </ha-dropdown-item>`).join("")}
+  </ha-dropdown>`;
+}
+
 function refreshHistoryData() {
     if (this._activeTab !== "history") return;
     if (this._historyStatisticsOpen && Number(this._historyConfig?.retention_limit ?? 100) !== 0
@@ -8301,20 +8326,26 @@ function renderHistory(context) {
       return `<section class="am-activity"><ha-card outlined class="history-empty"><div class="empty"><h2>${esc(t("history.disabled_title"))}</h2>${readOnly ? "" : `<p>${esc(t("history.disabled_help"))}</p>`}${readOnly ? "" : `<ha-button appearance="accent" variant="brand" data-action="open-history-settings">${esc(t("history.open_settings"))}</ha-button>`}</div></ha-card></section>`;
     }
     if (!statisticsOpen) return context.renderJournal();
-    const back = esc(t("history.statistics.back"));
-    return `<section class="am-activity" data-history-statistics-page aria-label="${esc(t("history.statistics.title"))}">
-      <ha-card outlined class="history-statistics-banner">
-        <div class="history-statistics-toolbar">
-          <div class="am-range history-statistics-period" role="group" aria-label="${esc(t("history.statistics.period"))}">
-            ${[7, 30].map((days) => `<ha-button size="s" appearance="plain" aria-pressed="${days === statisticsDays}" data-action="history-statistics-period" data-days="${days}">${esc(t("history.statistics.short_days", { days }))}</ha-button>`).join("")}
-          </div>
-          <ha-button size="s" appearance="plain" data-action="toggle-history-statistics" title="${back}" aria-label="${back}"><ha-icon slot="start" icon="mdi:arrow-left" aria-hidden="true"></ha-icon>${back}</ha-button>
+    const { statisticsKind = "entity", statisticsMetric = "occurrences" } = context;
+    const title = esc(t("history.statistics.title"));
+    return `<section class="am-activity" data-history-statistics-page aria-label="${title}">
+      <div class="history-statistics-toolbar">
+        <h2>${activityTool("toggle-history-statistics", t("history.statistics.back"), "arrow-left")}${title}</h2>
+        <div class="am-range history-statistics-period" role="group" aria-label="${esc(t("history.statistics.period"))}">
+          ${[7, 30].map((days) => `<ha-button size="s" appearance="plain" aria-pressed="${days === statisticsDays}" data-action="history-statistics-period" data-days="${days}">${esc(t("history.statistics.short_days", { days }))}</ha-button>`).join("")}
         </div>
-        <div class="history-statistics-summary" data-history-statistics-summary></div>
-      </ha-card>
-      <div class="history-statistics-cards">
-        <div class="history-statistics-leaders" data-history-statistics-leaders></div>
       </div>
+      <ha-card outlined class="history-statistics-banner" data-history-statistics-summary></ha-card>
+      <ha-card outlined class="history-statistics-ranking" data-kind="${statisticsKind}" data-metric="${statisticsMetric}">
+        <div class="history-ranking-heading">
+          <h2>${esc(t("history.statistics.top"))}</h2>
+          ${historyRankingMenu(statisticsKind, t)}
+        </div>
+        <div class="am-range history-ranking-switch" role="group" aria-label="${esc(t("history.statistics.metric"))}">
+          ${HISTORY_METRICS.map(({ value, label, icon }) => `<ha-button size="s" appearance="plain" aria-pressed="${value === statisticsMetric}" data-action="history-statistics-metric" data-metric="${value}">${activityIcon(icon, "start")}${esc(t(`history.statistics.${label}`))}</ha-button>`).join("")}
+        </div>
+        <div data-history-statistics-leaders aria-live="polite"></div>
+      </ha-card>
     </section>`;
 }
 
@@ -8323,6 +8354,8 @@ function renderHistoryPanel() {
       readOnly: this._readOnly,
       statisticsOpen: this._historyStatisticsOpen,
       statisticsDays: this._historyStatisticsDays ?? 7,
+      statisticsKind: this._historyStatisticsKind,
+      statisticsMetric: this._historyStatisticsMetric,
       limit: Number(this._historyConfig?.retention_limit ?? this._history?.retention_limit ?? 100),
       renderJournal: () => renderActivityPanel(this, "history"),
       t: (key, replacements) => this._t(key, replacements),
@@ -8362,6 +8395,18 @@ async function handleHistoryAction(action, button) {
     this._historyStatisticsDays = days;
     hydrateHistoryStatistics(this.shadowRoot, this);
     void this._refreshHistory();
+    return true;
+  }
+  if (action === "history-statistics-metric") {
+    const metric = button?.dataset.metric;
+    const card = this.shadowRoot.querySelector(".history-statistics-ranking");
+    if (card && card.dataset.kind !== "profile" && HISTORY_METRICS.some((entry) => entry.value === metric)) {
+      this._historyStatisticsMetric = metric;
+      card.dataset.metric = metric;
+      for (const control of card.querySelectorAll('[data-action="history-statistics-metric"]')) {
+        control.setAttribute("aria-pressed", String(control.dataset.metric === metric));
+      }
+    }
     return true;
   }
   if (action === "history-statistics-leader") {
@@ -8442,26 +8487,62 @@ function hydrateHistoryStatistics(root, context) {
     duration: (seconds) => compactDurationText.call(context, seconds),
     exactDuration: (seconds) => context._historyDurationText(seconds),
   });
+  const kind = context._historyStatisticsKind ?? "entity";
+  context._configureSelect("history-statistics-kind", HISTORY_RANKINGS, kind, (value) => {
+    const selected = HISTORY_RANKINGS.find((item) => item.value === value);
+    if (!selected || value === context._historyStatisticsKind) return;
+    context._historyStatisticsKind = value;
+    const menu = root.querySelector("#history-statistics-kind");
+    menu.querySelector('[slot="trigger"] span').textContent = context._t(`history.statistics.category.${value}`);
+    menu.querySelector('[slot="start"]').icon = `mdi:${selected.icon}`;
+    for (const item of menu.querySelectorAll("ha-dropdown-item")) {
+      item.toggleAttribute("selected", item.value === value);
+      item.setAttribute("aria-current", String(item.value === value));
+    }
+    root.querySelector(".history-statistics-ranking").dataset.kind = value;
+    updateHistoryLeaders(root, context);
+  });
+  updateHistoryLeaders(root, context);
+}
+
+function updateHistoryLeaders(root, context) {
   const leaders = root.querySelector("[data-history-statistics-leaders]");
-  if (leaders) leaders.innerHTML = renderHistoryStatisticsLeaders({
-    statistics: ready ? statistics : null,
+  if (!leaders) return;
+  const statistics = context._history?.statistics;
+  const markup = renderHistoryStatisticsLeaders({
+    statistics: statistics?.days === (context._historyStatisticsDays ?? 7) ? statistics : null,
+    kind: context._historyStatisticsKind,
+    hass: context._hass,
     t: (key, values) => context._t(key, values),
     integrationLabel: (id) => context._integrationLabel(id),
     ruleLabel: (row) => context._historyRuleName({ ...row, rule_name: row.name }),
     duration: (seconds) => compactDurationText.call(context, seconds),
     exactDuration: (seconds) => context._historyDurationText(seconds),
   });
+  // Keep the focused row and native icon instances across unchanged refreshes.
+  if (leaders._rankingMarkup !== markup) {
+    leaders.innerHTML = markup;
+    leaders._rankingMarkup = markup;
+  }
+  for (const icon of leaders.querySelectorAll?.("ha-state-icon") ?? []) {
+    if ("hass" in icon) icon.hass = context._hass;
+    icon.stateObj = context._hass.states[icon.dataset.entity];
+  }
 }
 
 function renderHistoryStatisticsSummary({ statistics, t, duration, exactDuration }) {
   const devices = statistics?.groups.device?.filter((row) => row.id).length ?? 0;
   const items = [
-    ["occurrences", statistics?.occurrences ?? 0],
     ["entities", statistics?.groups.entity?.filter((row) => row.id).length ?? 0],
     ["devices", devices],
     ["cumulative", statistics ? duration(statistics.total_duration_seconds) : "—"],
   ];
-  return `<dl>${items.map(([key, value]) => `<div><dt>${esc(t(`history.statistics.${key}`))}</dt><dd${key === "cumulative" && statistics ? ` title="${esc(exactDuration(statistics.total_duration_seconds))}"` : ""}>${statistics ? esc(value) : "—"}</dd></div>`).join("")}</dl>`;
+  return `<div class="history-total">
+    <span class="am-symbol">${activityIcon("bell-ring-outline")}</span>
+    <dl><dt>${esc(t("history.statistics.occurrences"))}</dt><dd>${statistics ? esc(statistics.occurrences) : "—"}</dd></dl>
+    ${liveSignature(Boolean(statistics?.occurrences))}
+  </div>
+  <dl>${items.map(([key, value]) => `<div><dt>${esc(t(`history.statistics.${key}`))}</dt><dd${key === "cumulative" && statistics ? ` title="${esc(exactDuration(statistics.total_duration_seconds))}"` : ""}>${statistics ? esc(value) : "—"}</dd></div>`).join("")}</dl>`;
 }
 
 function openHistoryStatisticsGroup(context, kind, id) {
@@ -8486,25 +8567,77 @@ function openHistoryStatisticsGroup(context, kind, id) {
   context._render();
 }
 
-function renderHistoryStatisticsLeaders({ statistics, t, integrationLabel, ruleLabel = (row) => row.name || row.id, duration, exactDuration }) {
-  return ["entity", "device", "integration", "pack", "custom_rule", "profile"].map((kind) => {
-    const rows = (statistics?.groups[kind] ?? []).filter((row) => row.id);
-    return `<ha-card outlined class="history-statistics-ranking">
-      <h2>${esc(t(`history.statistics.top_${kind}`))}</h2>
-      ${!rows.length ? `<p>${esc(t(statistics ? "history.statistics.empty" : "loading"))}</p>` : (kind === "profile" ? [["associated", "occurrences"]] : [["frequent", "occurrences"], ["longest", "total_duration_seconds"]]).map(([label, metric]) => {
-        const ranked = [...rows].sort((a, b) => b[metric] - a[metric]
-          || String(a.id).localeCompare(String(b.id))).slice(0, 5);
-        return `<section><h3>${esc(t(`history.statistics.${label}`))}</h3>
-          <ol>${ranked.map((row) => {
-            const name = kind === "integration" ? integrationLabel(row.id) : kind === "pack" ? ruleLabel(row) : row.name || row.id;
-            const value = metric === "occurrences" ? row.occurrences : duration(row.total_duration_seconds);
-            const exact = metric === "occurrences" ? value : exactDuration(row.total_duration_seconds);
-            return `<li><ha-button appearance="plain" data-action="history-statistics-leader" data-kind="${kind}" data-id="${esc(row.id)}" title="${esc(name)} — ${esc(exact)}"><ha-icon slot="start" icon="mdi:filter-outline" aria-hidden="true"></ha-icon><span class="history-statistics-leader-name">${esc(name)}</span><span class="history-statistics-leader-value">${esc(value)}</span></ha-button></li>`;
-          }).join("")}</ol>
-        </section>`;
-      }).join("")}
-    </ha-card>`;
-  }).join("");
+function historyLeaderIdentity(kind, row, { hass, integrationLabel, ruleLabel }) {
+  const label = kind === "integration" ? integrationLabel?.(row.id)
+    : kind === "pack" ? ruleLabel?.(row) : row.name;
+  const name = String(label || row.name || row.id);
+  const entity = kind === "entity" ? hass?.entities?.[row.id] : null;
+  const device = hass?.devices?.[kind === "device" ? row.id : entity?.device_id];
+  const areaId = entity?.area_id || device?.area_id || hass?.devices?.[device?.parent_device_id]?.area_id;
+  const area = hass?.areas?.[areaId]?.name;
+  return { name, area: area && !name.includes(area) ? area : "" };
+}
+
+function historyLeaderIcon(kind, row, hass) {
+  if (kind === "entity" && hass?.states?.[row.id] && globalThis.customElements?.get("ha-state-icon")) {
+    return `<ha-state-icon data-entity="${esc(row.id)}" aria-hidden="true"></ha-state-icon>`;
+  }
+  const icon = kind === "entity" ? entityDisplayIcon(hass, row.id)
+    : kind === "pack" ? alertAppearance(row.type).icon : null;
+  return icon ? `<ha-icon icon="${esc(icon)}" aria-hidden="true"></ha-icon>`
+    : activityIcon(HISTORY_RANKINGS.find((item) => item.value === kind).icon);
+}
+
+function historyRankingShare(ranked, metric, { statistics, t, duration }) {
+  const total = statistics[metric];
+  if (!(total > 0)) return "";
+  const sum = ranked.reduce((value, row) => value + row[metric], 0);
+  const share = Math.min(100, 100 * sum / total);
+  const percent = share > 0 && share < 1 ? "< 1" : Math.round(share);
+  const label = metric === "occurrences"
+    ? t(sum === 1 ? "history.statistics.one_share" : "history.statistics.count_share", { count: sum, total })
+    : t("history.statistics.time_share", { value: duration(sum), total: duration(total) });
+  return `<footer class="history-share">
+    <span class="history-share-ring" style="--share:${share}%"><b>${esc(t("history.statistics.percent", { value: percent }))}</b></span>
+    <div><strong>${esc(label)}</strong><small>${esc(t("history.statistics.share_detail"))}</small></div>
+  </footer>`;
+}
+
+function renderHistoryStatisticsLeaders(context) {
+  const { statistics, t, kind = "entity", duration, exactDuration, hass } = context;
+  const rows = (statistics?.groups[kind] ?? []).filter((row) => row.id);
+  if (!rows.length) return `<p class="am-empty">${esc(t(statistics ? "history.statistics.empty" : "loading"))}</p>`;
+  // A single occurrence can be associated with multiple notification profiles.
+  const profile = kind === "profile";
+  const metrics = profile ? [{ value: "occurrences", label: "associated", icon: "bell-outline" }] : HISTORY_METRICS;
+  const rankings = metrics.map(({ value: metric, label, icon }) => {
+    const ranked = [...rows].sort((a, b) => b[metric] - a[metric]
+      || String(a.id).localeCompare(String(b.id))).slice(0, 5);
+    const maximum = ranked[0][metric];
+    const names = ranked.map((row) => historyLeaderIdentity(kind, row, context));
+    return `<section data-ranking="${metric}">
+      <h3>${activityIcon(icon)}${esc(t(`history.statistics.${label}`))}</h3>
+      <ol>${ranked.map((row, index) => {
+        const { name, area } = names[index];
+        const duplicate = names.some((other, i) => i !== index && other.name === name && other.area === area);
+        const detail = duplicate ? row.id : area;
+        const value = metric === "occurrences" ? row.occurrences : duration(row.total_duration_seconds);
+        const exact = metric === "occurrences" ? value : exactDuration(row.total_duration_seconds);
+        const width = maximum > 0 ? 100 * row[metric] / maximum : 0;
+        const title = `${name}${detail ? " · " + detail : ""} — ${exact}`;
+        return `<li><ha-button appearance="plain" data-action="history-statistics-leader" data-kind="${kind}" data-id="${esc(row.id)}" title="${esc(title)}">
+          <span class="am-symbol">${historyLeaderIcon(kind, row, hass)}</span>
+          <span class="history-ranking-row">
+            <span class="history-statistics-leader-name">${esc(name)}${detail ? `<span> · ${esc(detail)}</span>` : ""}</span>
+            <span class="history-ranking-bar" aria-hidden="true"><span style="width:${width}%"></span></span>
+          </span>
+          <span class="history-statistics-leader-value">${esc(value)}</span>${activityIcon("chevron-right")}
+        </ha-button></li>`;
+      }).join("")}</ol>
+      ${profile ? "" : historyRankingShare(ranked, metric, context)}
+    </section>`;
+  });
+  return rankings.join("");
 }
 
 // Source: frontend-src/components/coherence-findings.js
@@ -12535,132 +12668,160 @@ const settingsStyles = `
   .history-panel {
     padding: 20px;
   }
-  .history-statistics-toolbar {
+  .history-statistics-toolbar, .history-ranking-heading, .history-total,
+  .history-statistics-toolbar h2, .history-statistics-ranking h3, .history-share {
     display: flex;
     align-items: center;
+    gap: 10px;
+  }
+  .history-statistics-toolbar, .history-ranking-heading {
     justify-content: space-between;
     flex-wrap: wrap;
-    gap: 8px;
   }
-  .history-statistics-toolbar > ha-button {
-    flex: none;
-    margin-inline-start: auto;
-  }
+  .history-statistics-toolbar { margin-bottom: 12px; }
+  .history-statistics-toolbar h2 { font-size: 19px; gap: 4px; }
+  .history-statistics-toolbar ha-icon-button { color: var(--coral); margin-inline-start: -8px; }
   .am-range.history-statistics-period {
     --am-period-count: 2;
     --am-period-width: 78px;
   }
-  .history-statistics-cards, .history-statistics-leaders {
+  .am-activity .history-statistics-banner {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    align-items: center;
+    padding: 18px 22px;
+    background-image: radial-gradient(ellipse 52% 180% at 20% 30%, var(--am-soft), transparent);
+  }
+  .history-statistics-banner dl { margin: 0; display: flex; flex-direction: column-reverse; }
+  .history-statistics-banner dt { font-size: 13px; color: var(--secondary-text-color); }
+  .history-statistics-banner dd { margin: 0; font-size: 22px; font-weight: 600; line-height: 1.2; }
+  .history-total dd { font-size: 30px; }
+  .history-total .am-symbol { width: 44px; height: 44px; }
+  .history-total ha-icon { --mdc-icon-size: 24px; }
+  .history-total .am-signature { flex: 1; min-width: 0; max-width: 155px; margin-inline: auto 8%; }
+  .history-statistics-banner > dl {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1.25fr;
+    align-items: center;
+    text-align: center;
+  }
+  .history-statistics-banner > dl > div {
     display: flex;
-    align-items: flex-start;
-    flex-wrap: wrap;
-    gap: 16px;
+    flex-direction: column-reverse;
+    border-inline-start: 1px solid var(--am-line);
   }
-  .history-statistics-cards {
-    margin-top: 16px;
+
+  .am-activity .history-statistics-ranking { margin-top: 16px; padding: 16px 22px; }
+  .history-ranking-heading h2 { font-size: 18px; }
+  #history-statistics-kind { max-width: 100%; }
+  #history-statistics-kind ha-button::part(base) {
+    padding: 6px 10px;
+    border-color: var(--am-line);
+    color: var(--primary-text-color);
+    border-radius: 12px;
+    font-size: 14px;
   }
-  .history-statistics-leaders {
-    display: contents;
-  }
-  .history-statistics-summary {
-    width: 100%;
-    margin-top: 16px;
-  }
-  .history-statistics-ranking {
-    width: 360px;
-    max-width: 100%;
-  }
-  .history-statistics-summary dl {
+  #history-statistics-kind [slot="start"] { color: var(--coral); }
+  #history-statistics-kind ha-dropdown-item { padding: 10px 16px; }
+  #history-statistics-kind [aria-current="false"] [slot="details"] { display: none; }
+  .history-statistics-ranking .history-ranking-switch { display: none; }
+  [data-history-statistics-leaders] {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 24px 16px;
-    margin: 0;
+    gap: 40px;
   }
-  .history-statistics-summary dt {
-    color: var(--secondary-text-color);
-    font-size: 12px;
-    margin-bottom: 4px;
-  }
-  .history-statistics-summary dd {
-    margin: 0;
-    font-size: 24px;
-    font-weight: var(--ha-font-weight-medium, 500);
-    font-variant-numeric: tabular-nums;
-  }
+  [data-history-statistics-leaders] > p,
+  .history-statistics-ranking[data-kind="profile"] [data-ranking] { grid-column: 1 / -1; }
   .history-statistics-ranking h3 {
     font-size: 14px;
-    font-weight: var(--ha-font-weight-medium, 500);
+    font-weight: 500;
     color: var(--secondary-text-color);
-    margin: 20px 0 4px;
+    margin: 16px 0 4px;
+    gap: 6px;
   }
-  .history-statistics-ranking section,
-  .history-statistics-ranking li,
-  .history-statistics-ranking ol {
-    min-width: 0;
-    max-width: 100%;
-  }
-  .history-statistics-ranking ol {
-    list-style: none;
-    padding: 0;
-    margin: 0;
-  }
-  .history-statistics-ranking ha-button {
-    display: block;
-    min-width: 0;
-    max-width: 100%;
-    width: 100%;
-  }
-  .history-statistics-ranking ha-button::part(base) {
+  .history-statistics-ranking h3 ha-icon { color: var(--coral); }
+  .history-statistics-ranking ol { list-style: none; padding: 0; margin: 0; }
+  [data-ranking], .history-ranking-row { min-width: 0; }
+  [data-ranking] ha-button { display: block; width: 100%; }
+  [data-ranking] ha-button::part(base) {
     box-sizing: border-box;
     min-width: 0;
-    max-width: 100%;
     width: 100%;
-    padding-inline: 0;
+    height: auto;
+    padding: 7px 0;
+    border: 0;
   }
-  .history-statistics-ranking ha-button::part(label) {
+  [data-ranking] ha-button::part(label) {
     display: flex;
     width: 100%;
     min-width: 0;
     align-items: center;
-    justify-content: space-between;
-    gap: 12px;
+    gap: 10px;
+    text-align: start;
+    color: var(--primary-text-color);
+    font-size: 14px;
   }
+  [data-ranking] .am-symbol { width: 36px; height: 36px; }
+  [data-ranking] ha-state-icon { --mdc-icon-size: 20px; }
+  [data-ranking] ha-button > ha-icon:last-child {
+    color: var(--secondary-text-color);
+    margin-inline: -7px -4px;
+    opacity: .7;
+  }
+  .history-ranking-row { flex: 1; }
   .history-statistics-leader-name {
+    display: block;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    min-width: 0;
+    line-height: 1.4;
+    font-weight: 500;
+  }
+  .history-statistics-leader-name span { color: var(--secondary-text-color); font-weight: 400; }
+  .history-ranking-bar, .history-ranking-bar span {
+    display: block;
+    height: 4px;
+    border-radius: 4px;
+    background: var(--coral);
+  }
+  .history-ranking-bar {
+    margin-top: 6px;
+    background: color-mix(in srgb, var(--primary-text-color) 7%, transparent);
   }
   .history-statistics-leader-value {
     flex: none;
-    color: var(--primary-text-color);
+    min-width: 3ch;
+    font-size: 16px;
+    font-weight: 600;
+    text-align: end;
     font-variant-numeric: tabular-nums;
   }
-  /* Shared desktop grid tracks align the ranking sections to their content. */
-  :host(:not([narrow])) [data-history-statistics-page] {
+  [data-ranking="total_duration_seconds"] .history-statistics-leader-value {
+    min-width: 10ch;
+    font-size: 14px;
+  }
+  .history-share {
+    border-top: 1px solid var(--am-line);
+    margin-top: 6px;
+    padding-top: 12px;
+    font-size: 14px;
+  }
+  .history-share-ring, .history-share-ring b {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    column-gap: 16px;
+    place-items: center;
+    border-radius: 50%;
+    aspect-ratio: 1;
   }
-  :host(:not([narrow])) .history-statistics-cards {
-    display: contents;
+  .history-share-ring {
+    flex: none;
+    width: 42px;
+    font-size: 11px;
+    color: var(--coral);
+    background: conic-gradient(var(--coral) var(--share), var(--am-soft) 0);
   }
-  :host(:not([narrow])) .history-statistics-banner {
-    grid-column: 1 / -1;
-  }
-  :host(:not([narrow])) .history-statistics-summary dl {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    text-align: center;
-  }
-  :host(:not([narrow])) .history-statistics-ranking {
-    display: grid;
-    grid-row: span 3;
-    grid-template-rows: subgrid;
-    grid-template-columns: minmax(0, 1fr);
-    row-gap: 0;
-    width: 100%;
-    min-width: 0;
-    margin-top: 16px;
+  .history-share-ring b {
+    width: 36px;
+    background: var(--ha-card-background, var(--card-background-color));
   }
   .history-header {
     display: flex;
@@ -14425,12 +14586,6 @@ const responsiveStyles = `
     white-space: normal;
   }
 
-  :host([narrow]) .history-statistics-banner,
-  :host([narrow]) .history-statistics-ranking {
-    width: 100%;
-    padding: 16px;
-  }
-
   /* Anchor HA's fixed mobile shell to the viewport, regardless of any
    * toolbar offset in the parent. HA owns the tab height and safe area. */
   #panel-shell[narrow] { inset-block-end: 0; }
@@ -14693,9 +14848,49 @@ const responsiveStyles = `
     .am-range { --am-period-width: 44px; gap: 0; }
     .am-range ha-button::part(base) { min-height: 33px; font-size: 12px; }
   }
-  @container (max-width: 400px) {
-    .history-statistics-toolbar > ha-button::part(label) { display: none; }
-    .history-statistics-toolbar > ha-button::part(base) { padding-inline: 10px; }
+  @container (max-width: 680px) {
+    .history-statistics-toolbar { margin-bottom: 8px; gap: 4px; }
+    .am-range.history-statistics-period { --am-period-width: 72px; }
+    .am-activity .history-statistics-banner {
+      grid-template-columns: minmax(0, 1fr);
+      padding: 0 15px;
+      background-image: radial-gradient(ellipse 70% 85% at 82% 18%, var(--am-soft), transparent);
+    }
+    .history-total { padding-block: 10px; }
+    .history-total .am-signature { margin-inline-end: 4px; }
+    .history-statistics-banner > dl { border-top: 1px solid var(--am-line); padding-block: 10px 12px; }
+    .history-statistics-banner > dl > div:first-child { border: 0; }
+    .history-statistics-banner > dl dd { font-size: 20px; }
+    .history-statistics-banner > dl dt { font-size: 12px; }
+    .am-activity .history-statistics-ranking { margin-top: 13px; padding: 12px 15px; }
+    [data-history-statistics-leaders] { grid-template-columns: minmax(0, 1fr); gap: 0; }
+    .history-statistics-ranking:not([data-kind="profile"]) .history-ranking-switch {
+      display: grid;
+      --am-period-count: 2;
+      --am-period-width: minmax(0, 1fr);
+      margin: 12px 0 5px;
+    }
+    .history-ranking-switch ha-button::part(base), .history-statistics-period ha-button::part(base) {
+      min-height: 33px;
+      font-size: 13px;
+      gap: 4px;
+    }
+    .history-ranking-switch ha-icon { --mdc-icon-size: 17px; }
+    [data-ranking] ha-button::part(base) { padding-block: 4px; }
+    .history-statistics-ranking:not([data-kind="profile"]) h3,
+    .history-statistics-ranking[data-metric="occurrences"] [data-ranking="total_duration_seconds"],
+    .history-statistics-ranking[data-metric="total_duration_seconds"]:not([data-kind="profile"]) [data-ranking="occurrences"] {
+      display: none;
+    }
+  }
+  @container (max-width: 346px) {
+    .history-statistics-toolbar h2 { font-size: 16px; gap: 0; }
+    .am-range.history-statistics-period { --am-period-width: 62px; }
+    .am-activity .history-statistics-ranking { padding-inline: 10px; }
+    .history-ranking-switch ha-icon { display: none; }
+    .history-ranking-switch ha-button::part(base), .history-statistics-period ha-button::part(base) { font-size: 12px; }
+    [data-ranking] ha-button::part(label) { gap: 7px; font-size: 13px; }
+    #history-statistics-kind ha-button::part(base) { padding-inline: 6px; font-size: 13px; }
   }
   @container (max-width: 445px) {
     .am-activity .am-card, .am-activity .am-journal { padding-inline: 12px; }

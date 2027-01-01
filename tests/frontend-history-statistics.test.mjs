@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { hydrateHistoryStatistics, handleHistoryAction, renderHistoryStatisticsLeaders, openHistoryStatisticsGroup, renderHistoryStatisticsSummary } from "../frontend-src/views/history.js";
+import { canUsePanelAction } from "../frontend-src/utils/permissions.js";
 import { activePeriodMatches, historyFacetOptions } from "../frontend-src/components/alert-table.js";
 import { compactDurationText } from "../frontend-src/utils/formatting.js";
 import { refreshHistory } from "../frontend-src/api/alert-manager-api.js";
@@ -74,12 +75,14 @@ test("new ranking cards use the matching native history facets", () => {
 });
 
 test("associated profiles have a single occurrence ranking and stable filter options", () => {
-  const statistics = { groups: { profile: [{ id: "p1", name: "<Profile>", occurrences: 3 }] } };
-  const html = renderHistoryStatisticsLeaders({ statistics, t: (key) => key });
-  const card = html.slice(html.indexOf("history.statistics.top_profile"));
+  const statistics = { occurrences: 3, groups: { profile: [
+    { id: "p1", name: "<Profile>", occurrences: 3 }, { id: "p2", name: "Other", occurrences: 2 },
+  ] } };
+  const card = renderHistoryStatisticsLeaders({ statistics, kind: "profile", t: (key) => key });
   assert.match(card, /history.statistics.associated/);
   assert.match(card, /&lt;Profile&gt;/);
-  assert.doesNotMatch(card, /history.statistics.longest/);
+  assert.equal(card.match(/<ol>/g).length, 1);
+  assert.doesNotMatch(card, /total_duration_seconds|history-share/);
   const rows = [{ source: { notifications: { alert: { profiles: { p1: "Same" } }, resolved: { profiles: { p1: "Same", p2: "Same" } } } } }];
   assert.deepEqual(historyFacetOptions(rows, "profile", (key) => key), [
     { value: "id:p1", label: "Same" }, { value: "id:p2", label: "Same" },
@@ -177,7 +180,8 @@ test("top fives sort independently without mutating data and escape names", () =
   const args = { t: (key) => key, integrationLabel: () => "MQTT", duration: (n) => `${n}s`, exactDuration: (n) => `${n} seconds` };
   const html = renderHistoryStatisticsLeaders({ ...args, statistics });
   assert.equal(JSON.stringify(statistics), before);
-  assert.equal((html.match(/<ha-card/g) ?? []).length, 6);
+  assert.equal(html.match(/data-ranking=/g).length, 2);
+  assert.doesNotMatch(html, /MQTT|history.statistics.empty/);
   const lists = [...html.matchAll(/<ol>(.*?)<\/ol>/gs)].map((match) => match[1]);
   assert.equal((lists[0].match(/<li>/g) ?? []).length, 5);
   assert.ok(lists[0].indexOf('data-id="id6"') < lists[0].indexOf('data-id="id5"'));
@@ -185,8 +189,8 @@ test("top fives sort independently without mutating data and escape names", () =
   assert.ok(lists[1].indexOf('data-id="id0"') < lists[1].indexOf('data-id="id1"'));
   assert.match(lists[1], /&lt;Probe&gt;/);
   assert.match(lists[1], /700 seconds/);
-  assert.match(html, /MQTT/);
-  assert.match(html, /history.statistics.empty/);
+  assert.match(renderHistoryStatisticsLeaders({ ...args, statistics, kind: "integration" }), /MQTT/);
+  assert.match(renderHistoryStatisticsLeaders({ ...args, statistics, kind: "device" }), /history.statistics.empty/);
   assert.doesNotMatch(html, /data-id=""/);
   assert.match(renderHistoryStatisticsLeaders({ ...args, statistics: null }), /loading/);
 });
@@ -200,16 +204,15 @@ test("statistics cards have no internal scroller or native data table", async ()
   assert.doesNotMatch(html, /hass-tabs-subpage-data-table|top-header|history-statistics-group/);
   for (const css of [responsiveStyles, settingsStyles]) {
     for (const rule of css.matchAll(/[^{}]*history-statistics[^{}]*\{([^}]*)\}/g)) {
-      assert.doesNotMatch(rule[1], /overflow-y:|max-height:|height:/);
+      assert.doesNotMatch(rule[1], /(?:^|[;\s])(?:overflow-y|max-height|height):/);
     }
   }
-  assert.match(responsiveStyles, /history-statistics-ranking \{\s*width: 100%/);
+  assert.match(responsiveStyles, /@container \(max-width: 680px\)[\s\S]*?\[data-history-statistics-leaders\] \{ grid-template-columns: minmax\(0, 1fr\)/);
+  assert.match(settingsStyles, /\[data-ranking\] ha-button \{ display: block; width: 100%/);
 });
 
 test("desktop statistics center the dashboard and align ranking sections without fixed row heights", async () => {
   const { settingsStyles } = await import("../frontend-src/styles/settings-styles.js");
-  const rules = [...settingsStyles.matchAll(/([^{}]+)\{([^}]*)\}/g)];
-  const desktop = (selector) => rules.find(([, name]) => name.replace(/\/\*[\s\S]*?\*\//g, "").trim() === `:host(:not([narrow])) ${selector}`)?.[2] ?? "";
   const { activityStyles } = await import("../frontend-src/styles/activity-styles.js");
   const { renderHistory } = await import("../frontend-src/views/history.js");
   for (const limit of [100, 0]) {
@@ -217,26 +220,28 @@ test("desktop statistics center the dashboard and align ranking sections without
     assert.match(html, /<section class="am-activity"/);
   }
   assert.match(activityStyles, /\.am-activity\s*\{[^}]*max-width: 1080px;[^}]*margin-inline: auto/);
-  assert.doesNotMatch(desktop("[data-history-statistics-page]"), /max-width:|margin-inline:/);
-  assert.match(desktop("[data-history-statistics-page]"), /repeat\(3, minmax\(0, 1fr\)\)/);
-  assert.match(desktop(".history-statistics-summary dl"), /repeat\(4, minmax\(0, 1fr\)\)/);
-  assert.match(desktop(".history-statistics-cards"), /display: contents/);
-  assert.match(desktop(".history-statistics-ranking"), /grid-template-rows: subgrid/);
-  assert.match(desktop(".history-statistics-ranking"), /grid-row: span 3/);
-  assert.doesNotMatch(desktop(".history-statistics-ranking"), /height:/);
+  assert.match(settingsStyles, /\[data-history-statistics-leaders\] \{\s*display: grid;\s*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/);
+  assert.match(settingsStyles, /\[data-kind="profile"\] \[data-ranking\] \{ grid-column: 1 \/ -1/);
+  assert.match(settingsStyles, /\[data-ranking\] ha-button::part\(base\) \{[^}]*height: auto;/);
+  assert.match(settingsStyles, /\.history-statistics-ranking \.history-ranking-switch \{ display: none/);
+  const { responsiveStyles } = await import("../frontend-src/styles/responsive-styles.js");
+  assert.match(responsiveStyles, /:not\(\[data-kind="profile"\]\) \.history-ranking-switch \{\s*display: grid/);
+  assert.match(responsiveStyles, /\[data-metric="occurrences"\] \[data-ranking="total_duration_seconds"\]/);
+  assert.match(responsiveStyles, /\[data-metric="total_duration_seconds"\]:not\(\[data-kind="profile"\]\) \[data-ranking="occurrences"\] \{\s*display: none/);
 });
 
-test("period controls and summary share one card on desktop and mobile without a visible statistics title", async () => {
+test("statistics toolbar precedes the summary and a single selectable Top 5", async () => {
   const { renderHistory } = await import("../frontend-src/views/history.js");
-  const html = renderHistory({ limit: 100, rows: [], pageMessages: "", statisticsOpen: true, t: (key) => key });
-  const banner = html.match(/<ha-card[^>]*history-statistics-banner[^>]*>(.*?)<\/ha-card>/s)?.[1];
-  assert.ok(banner);
-  assert.match(banner, /history-statistics-period/);
-  assert.match(banner, /history.statistics.back/);
-  assert.match(banner, /data-history-statistics-summary/);
-  assert.ok(banner.indexOf("history-statistics-period") < banner.indexOf("history.statistics.back"));
-  assert.doesNotMatch(banner, /<h2>|history.statistics.title/);
-  assert.equal((html.match(/data-history-statistics-summary/g) ?? []).length, 1);
+  const html = renderHistory({ limit: 100, statisticsOpen: true, t: (key) => key });
+  const toolbar = html.match(/<div class="history-statistics-toolbar">(.*?)<ha-card/s)?.[1];
+  assert.match(toolbar, /history.statistics.title/);
+  assert.match(toolbar, /history.statistics.back/);
+  assert.match(toolbar, /history-statistics-period/);
+  assert.ok(toolbar.indexOf("history.statistics.back") < toolbar.indexOf("history-statistics-period"));
+  assert.equal(html.match(/data-history-statistics-summary/g).length, 1);
+  assert.equal(html.match(/class="history-statistics-ranking"/g).length, 1);
+  assert.equal(html.match(/<ha-dropdown-item/g).length, 6);
+  assert.match(html, /data-kind="entity" data-metric="occurrences"/);
 });
 
 test("each ranking has one loading or empty explanation and contains long names", async () => {
@@ -244,18 +249,20 @@ test("each ranking has one loading or empty explanation and contains long names"
   const t = (key) => key;
   const empty = renderHistoryStatisticsLeaders({ statistics: { groups: {} }, t });
   const loading = renderHistoryStatisticsLeaders({ statistics: null, t });
-  assert.equal(empty.match(/history\.statistics\.empty/g).length, 6);
-  assert.equal(loading.match(/loading/g).length, 6);
+  assert.equal(empty.match(/history\.statistics\.empty/g).length, 1);
+  assert.equal(loading.match(/loading/g).length, 1);
   assert.doesNotMatch(loading, /history\.statistics\.empty/);
   const name = "Long".repeat(90);
   const groups = Object.fromEntries(["entity", "device", "integration", "pack", "custom_rule", "profile"]
     .map((kind) => [kind, [{ id: kind, name, occurrences: 234, total_duration_seconds: 90000 }]]));
-  const html = renderHistoryStatisticsLeaders({ statistics: { groups }, t, integrationLabel: () => name,
-    duration: () => "1d 1h", exactDuration: () => "25h" });
-  assert.equal(html.split(name).length - 1, 22);
-  assert.equal(html.match(/>234</g).length, 6);
-  assert.equal(html.match(/>1d 1h</g).length, 5);
-  assert.match(settingsStyles, /\.history-statistics-ranking\s*\{[^}]*grid-template-columns: minmax\(0, 1fr\)/);
+  for (const kind of Object.keys(groups)) {
+    const html = renderHistoryStatisticsLeaders({ statistics: { groups }, t, kind, integrationLabel: () => name,
+      duration: () => "1d 1h", exactDuration: () => "25h" });
+    assert.equal(html.split(name).length - 1, kind === "profile" ? 2 : 4);
+    assert.equal(html.match(/>234</g).length, 1);
+    assert.equal((html.match(/>1d 1h</g) ?? []).length, kind === "profile" ? 0 : 1);
+  }
+  assert.match(settingsStyles, /\.history-statistics-leader-name\s*\{[^}]*text-overflow: ellipsis/);
   assert.match(settingsStyles, /\.history-statistics-leader-value\s*\{[^}]*flex: none/);
 });
 
@@ -278,4 +285,80 @@ test("statistics use the journal's segmented control and update only the pressed
   instance.shadowRoot.querySelectorAll = () => buttons;
   await handleHistoryAction.call(instance, "history-statistics-period", buttons[1]);
   assert.deepEqual(buttons.map((b) => b.pressed), ["false", "true"]);
+});
+
+test("category and metric switches update only local results and work in read-only mode", async () => {
+  const { instance, controls, leaders } = panel();
+  const buttons = ["occurrences", "total_duration_seconds"].map((metric) => ({
+    dataset: { metric }, setAttribute(key, value) { assert.equal(key, "aria-pressed"); this.pressed = value; },
+  }));
+  const card = { dataset: { kind: "entity", metric: "occurrences" }, querySelectorAll: () => buttons };
+  const trigger = {};
+  const menu = { querySelector: () => trigger, querySelectorAll: () => [] };
+  const original = instance.shadowRoot.querySelector;
+  instance.shadowRoot.querySelector = (selector) => selector === ".history-statistics-ranking" ? card
+    : selector === "#history-statistics-kind" ? menu : original(selector);
+  instance._history.statistics.groups.profile = [{ id: "p", name: "Mobile", occurrences: 2 }];
+  hydrateHistoryStatistics(instance.shadowRoot, instance);
+  const control = controls.get("history-statistics-kind");
+  assert.deepEqual(control.options.map(({ value }) => value), ["entity", "device", "integration", "pack", "custom_rule", "profile"]);
+  assert.equal(control.value, "entity");
+  assert.equal(canUsePanelAction(true, "history-statistics-metric"), true);
+  await handleHistoryAction.call(instance, "history-statistics-metric", buttons[1]);
+  assert.deepEqual(buttons.map((button) => button.pressed), ["false", "true"]);
+  assert.equal(card.dataset.metric, "total_duration_seconds");
+  control.changed("profile");
+  assert.equal(card.dataset.kind, "profile");
+  assert.equal(trigger.textContent, "history.statistics.category.profile");
+  assert.match(leaders.innerHTML, /Mobile/);
+  assert.doesNotMatch(leaders.innerHTML, /Probe|total_duration_seconds/);
+  await handleHistoryAction.call(instance, "history-statistics-metric", buttons[0]);
+  control.changed("unknown");
+  assert.equal(instance._historyStatisticsKind, "profile");
+  control.changed("entity");
+  await handleHistoryAction.call(instance, "history-statistics-metric", { dataset: { metric: "invalid" } });
+  assert.equal(instance._historyStatisticsMetric, "total_duration_seconds");
+  assert.match(leaders.innerHTML, /Probe/);
+  assert.equal(instance.requests, 0);
+});
+
+test("bars compare to the leader while each share compares its own top five to the period", () => {
+  const entity = [7, 4, 3, 2, 2, 1].map((occurrences, i) => ({
+    id: "e" + i, occurrences, total_duration_seconds: i * 10,
+  }));
+  const statistics = { occurrences: 54, total_duration_seconds: 300, groups: { entity } };
+  const args = { statistics, duration: (n) => n + "s", exactDuration: (n) => n + "s",
+    t: (key, p) => p ? [key, p.count ?? p.value, p.total].join(" ") : key };
+  const html = renderHistoryStatisticsLeaders(args);
+  assert.match(html, /width:100%/);
+  assert.match(html, /width:57\.14/);
+  assert.match(html, /history.statistics.percent 33/);
+  assert.match(html, /history.statistics.count_share 18 54/);
+  assert.match(html, /history.statistics.percent 50/);
+  assert.match(html, /history.statistics.time_share 150s 300s/);
+  statistics.total_duration_seconds = 50000;
+  assert.match(renderHistoryStatisticsLeaders(args), /&lt; 1/);
+  statistics.total_duration_seconds = 0;
+  for (const row of entity) row.total_duration_seconds = 0;
+  const zeroTime = renderHistoryStatisticsLeaders(args);
+  assert.match(zeroTime, /width:0%/);
+  assert.doesNotMatch(zeroTime, /NaN|Infinity|history.statistics.time_share/);
+});
+
+test("identical names use entity or device areas and fall back to IDs when still ambiguous", () => {
+  const entity = ["sensor.a", "sensor.b"].map((id) => ({ id, name: "Vanne", occurrences: 1, total_duration_seconds: 0 }));
+  const hass = {
+    entities: { "sensor.a": { area_id: "office", device_id: "d", icon: "mdi:radiator" }, "sensor.b": { device_id: "d" } },
+    devices: { d: { area_id: "other" } }, areas: { office: { name: "Bureau" }, other: { name: "<Salon>" } },
+  };
+  const args = { statistics: { groups: { entity } }, hass, t: (key) => key, duration: () => "0s", exactDuration: () => "0s" };
+  const html = renderHistoryStatisticsLeaders(args);
+  assert.match(html, /Vanne · Bureau/);
+  assert.match(html, /Vanne · &lt;Salon&gt;/);
+  assert.match(html, /icon="mdi:radiator"/);
+  assert.doesNotMatch(html, /<Salon>|Vanne · sensor/);
+  hass.devices.d.area_id = "office";
+  const duplicate = renderHistoryStatisticsLeaders(args);
+  assert.match(duplicate, /Vanne · sensor.a/);
+  assert.match(duplicate, /Vanne · sensor.b/);
 });
