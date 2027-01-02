@@ -5,6 +5,32 @@ Development, beta and release-candidate entries summarize user-facing changes. I
 implementation details, cosmetic adjustments, temporary experiments and changes reverted
 before a stable release are intentionally omitted.
 
+## 2.19.0 — January 2, 2027
+
+### English
+
+**Before updating from 2.18, save a copy of any custom sensitivity settings.** Loading or importing an anomaly rule replaces Custom with Normal and removes the three custom values. High and Low stay unchanged.
+
+**Review your period rules.** Each repetition now checks a separate, complete interval. Six 20-minute checks cover two hours. Adjust the threshold for each interval and remove `analysis.parts` from YAML imports.
+
+- **Alerts and history** now have separate views. Open an alert to reach its entity, device or rule without losing your place. History includes redesigned statistics on mobile and desktop.
+- **Dashboard** tiles adapt to the available space. Expand the compact view to see every alert.
+- **Custom rules** can be grouped by family, area, label or condition. Simulations show the usual range and consecutive checks. The editor stays open after saving.
+- **Unavailable entities** can wait until a percentage of the monitored entities on a device are unavailable before raising an alert.
+- **Coherence** lets you review each use before replacing an entity, including in compatible versions of Climate Manager and Wine Manager. Changing a room’s thermostat may immediately send a setpoint.
+
+### Français
+
+**Avant de quitter la 2.18, sauvegardez vos réglages de sensibilité personnalisée.** Au chargement ou à l’import d’une règle d’anomalie, Alert Manager remplace « Personnalisée » par « Normale » et supprime les trois valeurs personnalisées. Les niveaux « Élevée » et « Faible » restent inchangés.
+
+**Vérifiez vos règles « Sur une période ».** Chaque répétition porte désormais sur une tranche complète et distincte. Six tranches de 20 minutes couvrent deux heures. Adaptez le seuil à chaque tranche et retirez `analysis.parts` de vos imports YAML.
+
+- **Alertes et Historique** ont chacun leur onglet. Ouvrez une alerte pour accéder à son entité, son appareil ou sa règle sans perdre votre place. Les statistiques de l’historique ont été revues sur mobile et ordinateur.
+- **Tableau de bord** — Les tuiles s’adaptent à la place disponible. Dépliez le bandeau compact pour voir toutes les alertes.
+- **Règles personnalisées** — Regroupez vos règles par famille, pièce, étiquette ou condition. Les simulations montrent la plage habituelle et les vérifications consécutives. L’éditeur reste ouvert après enregistrement.
+- **Entités indisponibles** — Vous pouvez attendre qu’un pourcentage des entités surveillées d’un appareil soit indisponible avant de déclencher une alerte.
+- **Cohérence** — Vérifiez chaque utilisation avant de remplacer une entité, y compris dans les versions compatibles de Climate Manager et Wine Manager. Changer le thermostat d’une pièce peut envoyer immédiatement une consigne.
+
 ## 2.19.0-dev.15 — January 1, 2027
 
 ### English
