@@ -30,7 +30,7 @@ The [dashboard and history guide](dashboard-and-history.md) explains how to revi
 - [Compare incident counts and durations](dashboard-and-history.md#recurrence-statistics) over 7 or 30 days.
 - Check whether event handling needed a catch-up: [periodic safety check diagnostics](configuration.md#periodic-safety-check).
 
-The [visual asset inventory](assets/README.md) lists the illustrated examples and older screenshots. Layouts and labels in those screenshots may differ from your version.
+The [visual asset inventory](assets/README.md) includes English and French screenshots from a demo installation. Older screenshots are listed separately.
 
 ## Access and documentation scope
 

@@ -15,17 +15,22 @@ not reuse the Home Assistant logo. The sidebar deliberately keeps the native
 `mdi:alert-circle-outline` identifier because Home Assistant panels only accept an
 MDI icon there.
 
-## Illustrations
-
-The READMEs use localized examples with fictional readings. These are simplified
-illustrations, not browser screenshots.
-
-| Example | English | French |
-| --- | --- | --- |
-| Active alerts | [Panel](alerts-en.svg) | [Panneau](alerts-fr.svg) |
-| The same devices on the dashboard | [Card](card-en.svg) | [Carte](card-fr.svg) |
-
 ## Screenshots
+
+Captured in a local Home Assistant 2026.12.3 instance with Alert Manager 2.19.0-dev.15,
+fictional entities and example rules. The mobile view uses a 390 × 844 viewport.
+
+| View | English | Français |
+| --- | --- | --- |
+| Active alerts | [Open](screenshots/alerts-en.webp) | [Alertes actives](screenshots/alerts-fr.webp) |
+| Dashboard card | [Open](screenshots/card-en.webp) | [Carte du tableau de bord](screenshots/card-fr.webp) |
+| Alerts on mobile | [Open](screenshots/mobile-en.webp) | [Alertes sur mobile](screenshots/mobile-fr.webp) |
+| Upcoming alert with countdown | [Open](screenshots/pending-en.webp) | [Alerte à venir avec compte à rebours](screenshots/pending-fr.webp) |
+| Custom rules and thresholds | [Open](screenshots/rules-en.webp) | [Règles personnalisées et seuils](screenshots/rules-fr.webp) |
+| Missing entity references | [Open](screenshots/coherence-en.webp) | [Références à des entités manquantes](screenshots/coherence-fr.webp) |
+| Automatic monitoring and configuration | [Open](screenshots/settings-en.webp) | [Surveillance automatique et configuration](screenshots/settings-fr.webp) |
+
+## Earlier screenshots
 
 These French screenshots show earlier versions of the interface. Some remain
 in the detailed guides for reference. Keep the original filenames and URL-encode spaces and

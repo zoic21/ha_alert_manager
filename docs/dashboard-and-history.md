@@ -25,7 +25,11 @@ An ongoing alert is **Upcoming**, **Active** or **Acknowledged**. Upcoming means
 
 When a condition clears, the alert is resolved and can be retained in History. A pending condition that disappears before activation does not enter history. Transitions and sequences have their own [automatic expiration behavior](custom-rules.md#transitions-and-automatic-resolution).
 
-![Illustrated example of two active alerts](assets/alerts-en.svg)
+![Four active alerts, one upcoming and one acknowledged](assets/screenshots/alerts-en.webp)
+
+Select **Upcoming** to check how long a condition still needs to hold.
+
+![Water flow alert with a ten-minute delay](assets/screenshots/pending-en.webp)
 
 Use the filter button next to the search field to refine the list. Administrators can use the selection button for bulk actions. Open an alert to see its triggering and current values, contextual access to the entity, notification deliveries and previous occurrences. Numeric display follows Home Assistant's entity precision and the user's number format without changing stored values.
 
@@ -88,7 +92,7 @@ Deadlines survive restarts and are handled after startup reconciliation. Pausing
 
 Choose **Alert Manager** in the dashboard card picker. The integration registers the card: no additional HACS frontend installation or manual Lovelace resource is required. Refresh the browser after installation or an update.
 
-![Illustration of the same alerts in two dashboard tiles](assets/card-en.svg)
+![Dashboard tiles for the four active alerts](assets/screenshots/card-en.webp)
 
 ```yaml
 type: custom:alert-manager-card

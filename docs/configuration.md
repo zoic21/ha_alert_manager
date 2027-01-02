@@ -6,7 +6,7 @@
 
 The banner shows whether monitoring is running, the number of enabled packs and the total number of custom rules. Open **General settings** there to pause monitoring or adjust pending alerts, history and exclusions. On a phone, use **Packs**, **Notifications** and **Maintenance** to switch sections.
 
-<img src="assets/screenshots/configuration.png" alt="Configuration showing pack switches, notification profiles and maintenance tools">
+![Monitoring packs, notification profiles and maintenance](assets/screenshots/settings-en.webp)
 
 ## Automatic monitoring
 

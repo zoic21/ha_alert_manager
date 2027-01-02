@@ -77,7 +77,7 @@ uses the same unit, for example **State below 200 V**. This applies to state val
 and variations, including both bounds of a range. Mixed or missing units and
 attribute comparisons omit the unit.
 
-<img src="assets/screenshots/regle%20personalis%C3%A9e.png" alt="Custom rules and visual rule editor">
+![Custom rules with thresholds and trigger delays](assets/screenshots/rules-en.webp)
 
 ## Operations and comparisons
 

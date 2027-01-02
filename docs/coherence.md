@@ -17,6 +17,8 @@ latest checks.
 
 ## Read the results
 
+![Two missing entities in a garage dashboard](assets/screenshots/coherence-en.webp)
+
 The overview groups uses of each missing reference by identifier and type.
 Trigger IDs are scoped to their automation. Search for a source, filename,
 identifier, suggested target or message such as **Action not found**. Matching
@@ -166,8 +168,6 @@ The alert clears when a complete scan confirms that no findings remain.
 ## Deleted entities
 
 The page provides the latest **50 deleted entities** still retained by Home Assistant, including deletion date and integration. This comes directly from Home Assistant's entity registry; Alert Manager does not maintain a separate deletion history. It can help explain a missing reference, but is not an unlimited record of everything ever deleted.
-
-<img src="assets/screenshots/coherence.png" alt="Coherence page with the retained deleted-entity list">
 
 ## Entity rename history
 

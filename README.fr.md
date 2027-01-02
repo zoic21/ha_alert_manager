@@ -12,9 +12,7 @@ depuis quand le problème dure et quelles notifications ont été envoyées.
 
 [Installation](#installation) · [Guides en anglais](docs/user-guide.md) · [Questions et suggestions](https://github.com/zoic21/ha_alert_manager/issues)
 
-![Exemple illustré de deux alertes actives, pile faible et débit continu](docs/assets/alerts-fr.svg)
-
-*Exemple illustré avec des données fictives.*
+![Alertes actives](docs/assets/screenshots/alerts-fr.webp)
 
 ## Installation
 
@@ -57,7 +55,32 @@ Ajoutez la [carte Alert Manager](docs/dashboard-and-history.md#add-the-dashboard
 depuis le sélecteur de cartes. Elle regroupe les alertes par appareil et se replie
 en bandeau si la place manque.
 
-![Illustration des mêmes alertes dans la carte compacte](docs/assets/card-fr.svg)
+![Carte du tableau de bord](docs/assets/screenshots/card-fr.webp)
+
+<details>
+<summary><strong>Voir 5 autres captures, dont la vue mobile</strong></summary>
+
+**Alertes sur mobile**
+
+<img src="docs/assets/screenshots/mobile-fr.webp" width="330" alt="Alertes sur mobile">
+
+**Alerte à venir avec compte à rebours**
+
+![Alerte à venir avec compte à rebours](docs/assets/screenshots/pending-fr.webp)
+
+**Règles personnalisées et seuils**
+
+![Règles personnalisées et seuils](docs/assets/screenshots/rules-fr.webp)
+
+**Références à des entités manquantes**
+
+![Références à des entités manquantes](docs/assets/screenshots/coherence-fr.webp)
+
+**Surveillance automatique et configuration**
+
+![Surveillance automatique et configuration](docs/assets/screenshots/settings-fr.webp)
+
+</details>
 
 **Alertes** affiche les alertes actives. Touchez **À venir** ou **Acquittées** pour
 changer de vue. Acquitter une alerte indique que vous en avez pris connaissance.

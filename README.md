@@ -12,9 +12,7 @@ and which notifications went out.
 
 [Installation](#installation) · [Guides](docs/user-guide.md) · [Questions and ideas](https://github.com/zoic21/ha_alert_manager/issues)
 
-![Illustration of a low battery and continuous water flow](docs/assets/alerts-en.svg)
-
-*Illustrated example with sample data.*
+![Active alerts](docs/assets/screenshots/alerts-en.webp)
 
 ## Installation
 
@@ -57,7 +55,32 @@ Add the [Alert Manager card](docs/dashboard-and-history.md#add-the-dashboard-car
 from the card picker. It groups alerts by device and collapses into a banner
 when space is tight.
 
-![Illustration of the same alerts on the compact card](docs/assets/card-en.svg)
+![Dashboard card](docs/assets/screenshots/card-en.webp)
+
+<details>
+<summary><strong>See 5 more screenshots, including mobile</strong></summary>
+
+**Alerts on mobile**
+
+<img src="docs/assets/screenshots/mobile-en.webp" width="330" alt="Alerts on mobile">
+
+**Upcoming alert with countdown**
+
+![Upcoming alert with countdown](docs/assets/screenshots/pending-en.webp)
+
+**Custom rules and thresholds**
+
+![Custom rules and thresholds](docs/assets/screenshots/rules-en.webp)
+
+**Missing entity references**
+
+![Missing entity references](docs/assets/screenshots/coherence-en.webp)
+
+**Automatic monitoring and configuration**
+
+![Automatic monitoring and configuration](docs/assets/screenshots/settings-en.webp)
+
+</details>
 
 **Alerts** shows active alerts by default. Select **Upcoming** or **Acknowledged**
 to switch views. Acknowledging an alert marks it as seen. It stays visible until
