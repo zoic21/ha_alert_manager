@@ -27,5 +27,4 @@ def test_hacs_enforces_documented_minimum_home_assistant_version():
     """HACS must reject unsupported installations before loading Python code."""
     hacs = json.loads((ROOT / "hacs.json").read_text())
     assert hacs["homeassistant"] == "2026.8.0"
-    for filename in ("README.md", "README.fr.md"):
-        assert "**Home Assistant 2026.8" in (ROOT / filename).read_text()
+    assert "**Home Assistant 2026.8" in (ROOT / "README.md").read_text()

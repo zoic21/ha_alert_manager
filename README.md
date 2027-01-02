@@ -2,28 +2,26 @@
   <img src="docs/assets/alert-manager-logo.svg" width="380" alt="Alert Manager">
 </p>
 
-🇬🇧 **English** · 🇫🇷 [Français](README.fr.md)
-
 # Alert Manager for Home Assistant
 
 **What needs attention at home?** A sensor has gone offline, an automation failed,
 or a battery is running low. Open an alert to see how long the problem has lasted
 and which notifications went out.
 
-[Installation](#installation) · [Guides](docs/user-guide.md) · [Questions and ideas](https://github.com/zoic21/ha_alert_manager/issues)
+[Installation](#installation) · [Monitoring packs](#automatic-monitoring-packs) · [Guides](docs/user-guide.md) · [Questions and ideas](https://github.com/zoic21/ha_alert_manager/issues)
 
 ![Active alerts](docs/assets/screenshots/alerts-en.webp)
 
 ## Installation
 
-**Home Assistant 2026.8 or later** · Available in English and French on mobile and desktop.
+**Home Assistant 2026.8 or later** · English and French interface on mobile and desktop.
 
 1. Find and install **Alert Manager** in **HACS**.
 2. Restart Home Assistant.
 3. Go to **Settings → Devices & services → Add integration** and select **Alert Manager**.
 
 Open **Alert Manager** in the sidebar, then **Configuration → Automatic monitoring**.
-Review the enabled packs and their delays. To get alerts on your phone,
+Check which packs are enabled and adjust their delays. To get alerts on your phone,
 [create a notification profile](docs/configuration.md#notification-profiles).
 
 <details>
@@ -36,6 +34,24 @@ After an update, restart Home Assistant and refresh your browser or reopen the
 Companion app. To refresh the report, open **Coherence → Run scan**.
 
 </details>
+
+## Automatic monitoring packs
+
+[Enable a pack](docs/configuration.md#automatic-monitoring) to monitor all matching
+entities or services without creating individual rules.
+
+| Pack | When you get an alert |
+| --- | --- |
+| Unavailable entities | An entity stays unavailable. You can set a percentage threshold per device. |
+| Connectivity | A connectivity sensor reports a lost connection. |
+| UniFi devices | A device tracked by UniFi stays away from home. |
+| Low batteries | A battery reaches the low threshold or a device sends a low-battery warning. |
+| Automation and script errors | An automation or script fails to load or run. |
+| Instability | The same problem keeps coming back, even if it clears before the usual alert delay. |
+| Available updates | An update stays available beyond the configured delay. |
+| Integration errors | An integration fails to load, keeps retrying or asks you to sign in again. |
+| Home Assistant backups | An automatic backup fails, is incomplete or is overdue. |
+| System health | Home Assistant reports a storage, database or Supervisor issue, or a restart is overdue. |
 
 ## Three examples to try
 

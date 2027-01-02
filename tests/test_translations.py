@@ -121,7 +121,7 @@ def test_frontend_uses_backend_translation_resources() -> None:
 
 
 def test_documented_brand_assets_exist_and_are_referenced() -> None:
-    """Both README files use existing project-owned visual assets."""
+    """The README uses existing project-owned visual assets."""
     mark = ROOT / "docs" / "assets" / "alert-manager-mark.svg"
     logo = ROOT / "docs" / "assets" / "alert-manager-logo.svg"
     icon = INTEGRATION / "brand" / "icon.png"
@@ -148,10 +148,9 @@ def test_documented_brand_assets_exist_and_are_referenced() -> None:
         lower, upper = sorted((luminance(color), luminance(background)))
         assert (upper + 0.05) / (lower + 0.05) >= 3
     assert "prefers-color-scheme: dark" in logo.read_text()
-    for readme in (ROOT / "README.md", ROOT / "README.fr.md"):
-        content = readme.read_text()
-        assert "docs/assets/alert-manager-logo.svg" in content
-        assert "🇫🇷" in content and "🇬🇧" in content
+    content = (ROOT / "README.md").read_text()
+    assert "docs/assets/alert-manager-logo.svg" in content
+    assert "README.fr.md" not in content
     for filename, size in (("icon.png", 256), ("icon@2x.png", 512)):
         with (icon.parent / filename).open("rb") as stream:
             assert stream.read(8) == b"\x89PNG\r\n\x1a\n"
@@ -161,3 +160,11 @@ def test_documented_brand_assets_exist_and_are_referenced() -> None:
             width, height = struct.unpack(">II", header[:8])
         assert (width, height) == (size, size)
         assert header[9] == 6  # RGBA preserves the transparent background.
+
+
+def test_readme_lists_all_automatic_packs() -> None:
+    """The pack table uses the names shown in the English interface."""
+    packs = _load("en")["config_panel"]["packs"]
+    content = (ROOT / "README.md").read_text()
+    for pack in packs.values():
+        assert f"| {pack['name']} | " in content
