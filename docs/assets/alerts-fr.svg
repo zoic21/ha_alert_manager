@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 302" width="840" height="302" font-family="Arial, Helvetica, sans-serif">
+<title>Exemple illustré · Alert Manager</title>
+<rect x="0" y="0" width="840" height="302" rx="18" fill="#f5f7f9" stroke="none"/>
+<rect x="12" y="12" width="816" height="90" rx="15" fill="#fff6f5" stroke="#f2d9d9"/>
+<g transform="translate(54 57)">
+<circle r="20" fill="#ffebea"/>
+<path d="M-9 5H9L7 1V-2A7 7 0 0 0 -7 -2V1Z M-2 9Q0 12 2 9 M-11 -5L-9 -9 M11 -5L9 -9" stroke="#db393c" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<text x="88" y="54" font-size="21" font-weight="700" fill="#1c2936" text-anchor="start">2 alertes actives</text>
+<text x="88" y="76" font-size="14" font-weight="400" fill="#536572" text-anchor="start">148 surveillances</text>
+<g transform="translate(292 57) scale(1)" opacity="1">
+<rect x="0" y="-2.0" width="4" height="4" rx="2" fill="#db393c" stroke="none"/>
+<rect x="7" y="-1.4" width="4" height="5" rx="2" fill="#db393c" stroke="none"/>
+<rect x="14" y="-1.5" width="4" height="7" rx="2" fill="#db393c" stroke="none"/>
+<rect x="21" y="-1.8" width="4" height="9" rx="2" fill="#db393c" stroke="none"/>
+<rect x="28" y="-3.5" width="4" height="13" rx="2" fill="#db393c" stroke="none"/>
+<rect x="35" y="-5.6" width="4" height="17" rx="2" fill="#db393c" stroke="none"/>
+<rect x="42" y="-8.1" width="4" height="21" rx="2" fill="#db393c" stroke="none"/>
+<rect x="49" y="-8.4" width="4" height="20" rx="2" fill="#db393c" stroke="none"/>
+<rect x="56" y="-8.5" width="4" height="18" rx="2" fill="#db393c" stroke="none"/>
+<rect x="63" y="-8.6" width="4" height="16" rx="2" fill="#db393c" stroke="none"/>
+<rect x="70" y="-9.1" width="4" height="15" rx="2" fill="#db393c" stroke="none"/>
+<rect x="77" y="-10.9" width="4" height="17" rx="2" fill="#db393c" stroke="none"/>
+<rect x="84" y="-13.4" width="4" height="21" rx="2" fill="#db393c" stroke="none"/>
+<rect x="91" y="-16.0" width="4" height="26" rx="2" fill="#db393c" stroke="none"/>
+<rect x="98" y="-18.2" width="4" height="31" rx="2" fill="#db393c" stroke="none"/>
+<rect x="105" y="-19.0" width="4" height="34" rx="2" fill="#db393c" stroke="none"/>
+<rect x="112" y="-17.0" width="4" height="32" rx="2" fill="#db393c" stroke="none"/>
+<rect x="119" y="-14.0" width="4" height="28" rx="2" fill="#db393c" stroke="none"/>
+<rect x="126" y="-9.4" width="4" height="21" rx="2" fill="#db393c" stroke="none"/>
+<rect x="133" y="-5.9" width="4" height="16" rx="2" fill="#db393c" stroke="none"/>
+<rect x="140" y="-3.3" width="4" height="12" rx="2" fill="#db393c" stroke="none"/>
+<rect x="147" y="-2.0" width="4" height="10" rx="2" fill="#db393c" stroke="none"/>
+<rect x="154" y="-1.6" width="4" height="9" rx="2" fill="#db393c" stroke="none"/>
+<rect x="161" y="-2.6" width="4" height="10" rx="2" fill="#db393c" stroke="none"/>
+<rect x="168" y="-2.5" width="4" height="8" rx="2" fill="#db393c" stroke="none"/>
+<rect x="175" y="-2.5" width="4" height="6" rx="2" fill="#db393c" stroke="none"/>
+<rect x="182" y="-2.6" width="4" height="4" rx="2" fill="#db393c" stroke="none"/>
+</g>
+<path d="M518 31v52" stroke="#e8dada"/>
+<text x="590" y="54" font-size="21" font-weight="700" fill="#1c2936" text-anchor="middle">0</text>
+<text x="590" y="76" font-size="14" font-weight="400" fill="#536572" text-anchor="middle">À venir</text>
+<path d="M668 31v52" stroke="#e8dada"/>
+<text x="740" y="54" font-size="21" font-weight="700" fill="#1c2936" text-anchor="middle">1</text>
+<text x="740" y="76" font-size="14" font-weight="400" fill="#536572" text-anchor="middle">Acquittées</text>
+<rect x="12" y="114" width="402" height="176" rx="15" fill="#fff" stroke="#dde2e7"/>
+<g transform="translate(51 151)">
+<circle r="20" fill="#ffebea"/>
+<path d="M-4 -8H4V9H-4Z M-1 -11H1 M-2 6H2" stroke="#db393c" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<text x="84" y="148" font-size="17" font-weight="700" fill="#1c2936" text-anchor="start">Batterie faible</text>
+<text x="84" y="169" font-size="14" font-weight="400" fill="#536572" text-anchor="start">Sonde du garage</text>
+<rect x="321" y="137" width="74" height="26" rx="13" fill="#fff0ef" stroke="none"/>
+<text x="358" y="155" font-size="13" font-weight="700" fill="#b52e32" text-anchor="middle">Active</text>
+<text x="32" y="221" font-size="28" font-weight="700" fill="#1c2936" text-anchor="start">12 %</text>
+<text x="394" y="218" font-size="14" font-weight="400" fill="#536572" text-anchor="end">Seuil de 15 %</text>
+<path d="M32 239h362" stroke="#e4e9ec"/>
+<text x="32" y="270" font-size="14" font-weight="400" fill="#536572" text-anchor="start">Depuis le 02/01 à 07:42</text>
+<text x="394" y="270" font-size="15" font-weight="700" fill="#db393c" text-anchor="end">Acquitter</text>
+<rect x="426" y="114" width="402" height="176" rx="15" fill="#fff" stroke="#dde2e7"/>
+<g transform="translate(465 151)">
+<circle r="20" fill="#ffebea"/>
+<path d="M0 -10C-2 -6 -8 0 -8 4A8 8 0 0 0 8 4C8 0 2 -6 0 -10Z M-4 4Q-4 7 -1 8" stroke="#db393c" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<text x="498" y="148" font-size="17" font-weight="700" fill="#1c2936" text-anchor="start">Débit continu</text>
+<text x="498" y="169" font-size="14" font-weight="400" fill="#536572" text-anchor="start">Compteur d’eau</text>
+<rect x="735" y="137" width="74" height="26" rx="13" fill="#fff0ef" stroke="none"/>
+<text x="772" y="155" font-size="13" font-weight="700" fill="#b52e32" text-anchor="middle">Active</text>
+<text x="446" y="221" font-size="28" font-weight="700" fill="#1c2936" text-anchor="start">1,4 L</text>
+<text x="808" y="218" font-size="14" font-weight="400" fill="#536572" text-anchor="end">Sur les 20 dernières minutes</text>
+<path d="M446 239h362" stroke="#e4e9ec"/>
+<text x="446" y="270" font-size="14" font-weight="400" fill="#536572" text-anchor="start">Depuis le 02/01 à 08:05</text>
+<text x="808" y="270" font-size="15" font-weight="700" fill="#db393c" text-anchor="end">Acquitter</text>
+</svg>

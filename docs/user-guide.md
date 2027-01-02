@@ -9,7 +9,7 @@ The detailed documentation is maintained in English. Start with the page that ma
 | [Custom rules](custom-rules.md) | States and attributes, comparisons, Jinja, inactivity, variations, transitions, sequences, rule testing and YAML examples. |
 | [Configuration](configuration.md) | Automatic monitoring packs, delays and exclusions, notification profiles, labels, YAML, configuration backups and diagnostics. |
 | [Configuration coherence](coherence.md) | Missing entities, actions, targets, integration entries, trigger IDs and ZHA devices, exclusions, scheduling and the optional coherence alert. |
-| [Dashboard and history](dashboard-and-history.md) | Alerts, analysis, dashboard card, filters, acknowledgement, startup behavior, history and recurrence statistics. |
+| [Dashboard and history](dashboard-and-history.md) | Alert states, dashboard card, filters, acknowledgement, history and recurrence statistics. |
 
 ## Getting started
 
@@ -25,10 +25,12 @@ The [dashboard and history guide](dashboard-and-history.md) explains how to revi
 - Find rules by labels or their configured entities: [rule filters](custom-rules.md#find-and-organize-rules).
 - Understand step progress, notification sends and acknowledgements: [the alert timeline](dashboard-and-history.md#read-the-timeline).
 - Configure the compact dashboard view: [card options](dashboard-and-history.md#add-the-dashboard-card).
-- Review a 2.3 configuration after upgrading: [pack migration](configuration.md#migration-from-earlier-configurations).
+- [Simulate a rule](custom-rules.md#period-analysis-and-unusual-behavior) over the past seven days before saving it.
+- [Preview an entity replacement](coherence.md#replace-an-entity-reference) after changing a sensor.
+- [Compare incident counts and durations](dashboard-and-history.md#recurrence-statistics) over 7 or 30 days.
 - Check whether event handling needed a catch-up: [periodic safety check diagnostics](configuration.md#periodic-safety-check).
 
-Screenshots illustrate the current interface and are listed in the [visual asset inventory](assets/README.md#screenshots).
+The [visual asset inventory](assets/README.md) lists the illustrated examples and older screenshots. Layouts and labels in those screenshots may differ from your version.
 
 ## Access and documentation scope
 

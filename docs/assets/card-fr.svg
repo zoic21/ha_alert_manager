@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 80" width="840" height="80" font-family="Arial, Helvetica, sans-serif">
+<title>Exemple illustré · Alert Manager</title>
+<rect x="0" y="0" width="840" height="80" rx="18" fill="#f5f7f9" stroke="none"/>
+<rect x="12" y="12" width="402" height="56" rx="15" fill="#fff" stroke="#dde2e7"/>
+<g transform="translate(43 40)">
+<circle r="20" fill="#ffebea"/>
+<path d="M-4 -8H4V9H-4Z M-1 -11H1 M-2 6H2" stroke="#db393c" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<text x="74" y="36" font-size="16" font-weight="700" fill="#1c2936" text-anchor="start">Sonde du garage</text>
+<text x="74" y="55" font-size="14" font-weight="400" fill="#536572" text-anchor="start">Batterie faible</text>
+<g transform="translate(295 40) scale(0.56)" opacity="0.18">
+<rect x="0" y="-2.0" width="4" height="4" rx="2" fill="#db393c" stroke="none"/>
+<rect x="7" y="-1.4" width="4" height="5" rx="2" fill="#db393c" stroke="none"/>
+<rect x="14" y="-1.5" width="4" height="7" rx="2" fill="#db393c" stroke="none"/>
+<rect x="21" y="-1.8" width="4" height="9" rx="2" fill="#db393c" stroke="none"/>
+<rect x="28" y="-3.5" width="4" height="13" rx="2" fill="#db393c" stroke="none"/>
+<rect x="35" y="-5.6" width="4" height="17" rx="2" fill="#db393c" stroke="none"/>
+<rect x="42" y="-8.1" width="4" height="21" rx="2" fill="#db393c" stroke="none"/>
+<rect x="49" y="-8.4" width="4" height="20" rx="2" fill="#db393c" stroke="none"/>
+<rect x="56" y="-8.5" width="4" height="18" rx="2" fill="#db393c" stroke="none"/>
+<rect x="63" y="-8.6" width="4" height="16" rx="2" fill="#db393c" stroke="none"/>
+<rect x="70" y="-9.1" width="4" height="15" rx="2" fill="#db393c" stroke="none"/>
+<rect x="77" y="-10.9" width="4" height="17" rx="2" fill="#db393c" stroke="none"/>
+<rect x="84" y="-13.4" width="4" height="21" rx="2" fill="#db393c" stroke="none"/>
+<rect x="91" y="-16.0" width="4" height="26" rx="2" fill="#db393c" stroke="none"/>
+<rect x="98" y="-18.2" width="4" height="31" rx="2" fill="#db393c" stroke="none"/>
+<rect x="105" y="-19.0" width="4" height="34" rx="2" fill="#db393c" stroke="none"/>
+<rect x="112" y="-17.0" width="4" height="32" rx="2" fill="#db393c" stroke="none"/>
+<rect x="119" y="-14.0" width="4" height="28" rx="2" fill="#db393c" stroke="none"/>
+<rect x="126" y="-9.4" width="4" height="21" rx="2" fill="#db393c" stroke="none"/>
+<rect x="133" y="-5.9" width="4" height="16" rx="2" fill="#db393c" stroke="none"/>
+<rect x="140" y="-3.3" width="4" height="12" rx="2" fill="#db393c" stroke="none"/>
+<rect x="147" y="-2.0" width="4" height="10" rx="2" fill="#db393c" stroke="none"/>
+<rect x="154" y="-1.6" width="4" height="9" rx="2" fill="#db393c" stroke="none"/>
+<rect x="161" y="-2.6" width="4" height="10" rx="2" fill="#db393c" stroke="none"/>
+<rect x="168" y="-2.5" width="4" height="8" rx="2" fill="#db393c" stroke="none"/>
+<rect x="175" y="-2.5" width="4" height="6" rx="2" fill="#db393c" stroke="none"/>
+<rect x="182" y="-2.6" width="4" height="4" rx="2" fill="#db393c" stroke="none"/>
+</g>
+<text x="393" y="47" font-size="20" font-weight="700" fill="#1c2936" text-anchor="end">12 %</text>
+<rect x="426" y="12" width="402" height="56" rx="15" fill="#fff" stroke="#dde2e7"/>
+<g transform="translate(457 40)">
+<circle r="20" fill="#ffebea"/>
+<path d="M0 -10C-2 -6 -8 0 -8 4A8 8 0 0 0 8 4C8 0 2 -6 0 -10Z M-4 4Q-4 7 -1 8" stroke="#db393c" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<text x="488" y="36" font-size="16" font-weight="700" fill="#1c2936" text-anchor="start">Compteur d’eau</text>
+<text x="488" y="55" font-size="14" font-weight="400" fill="#536572" text-anchor="start">Débit continu</text>
+<g transform="translate(709 40) scale(0.56)" opacity="0.18">
+<rect x="0" y="-2.0" width="4" height="4" rx="2" fill="#db393c" stroke="none"/>
+<rect x="7" y="-1.4" width="4" height="5" rx="2" fill="#db393c" stroke="none"/>
+<rect x="14" y="-1.5" width="4" height="7" rx="2" fill="#db393c" stroke="none"/>
+<rect x="21" y="-1.8" width="4" height="9" rx="2" fill="#db393c" stroke="none"/>
+<rect x="28" y="-3.5" width="4" height="13" rx="2" fill="#db393c" stroke="none"/>
+<rect x="35" y="-5.6" width="4" height="17" rx="2" fill="#db393c" stroke="none"/>
+<rect x="42" y="-8.1" width="4" height="21" rx="2" fill="#db393c" stroke="none"/>
+<rect x="49" y="-8.4" width="4" height="20" rx="2" fill="#db393c" stroke="none"/>
+<rect x="56" y="-8.5" width="4" height="18" rx="2" fill="#db393c" stroke="none"/>
+<rect x="63" y="-8.6" width="4" height="16" rx="2" fill="#db393c" stroke="none"/>
+<rect x="70" y="-9.1" width="4" height="15" rx="2" fill="#db393c" stroke="none"/>
+<rect x="77" y="-10.9" width="4" height="17" rx="2" fill="#db393c" stroke="none"/>
+<rect x="84" y="-13.4" width="4" height="21" rx="2" fill="#db393c" stroke="none"/>
+<rect x="91" y="-16.0" width="4" height="26" rx="2" fill="#db393c" stroke="none"/>
+<rect x="98" y="-18.2" width="4" height="31" rx="2" fill="#db393c" stroke="none"/>
+<rect x="105" y="-19.0" width="4" height="34" rx="2" fill="#db393c" stroke="none"/>
+<rect x="112" y="-17.0" width="4" height="32" rx="2" fill="#db393c" stroke="none"/>
+<rect x="119" y="-14.0" width="4" height="28" rx="2" fill="#db393c" stroke="none"/>
+<rect x="126" y="-9.4" width="4" height="21" rx="2" fill="#db393c" stroke="none"/>
+<rect x="133" y="-5.9" width="4" height="16" rx="2" fill="#db393c" stroke="none"/>
+<rect x="140" y="-3.3" width="4" height="12" rx="2" fill="#db393c" stroke="none"/>
+<rect x="147" y="-2.0" width="4" height="10" rx="2" fill="#db393c" stroke="none"/>
+<rect x="154" y="-1.6" width="4" height="9" rx="2" fill="#db393c" stroke="none"/>
+<rect x="161" y="-2.6" width="4" height="10" rx="2" fill="#db393c" stroke="none"/>
+<rect x="168" y="-2.5" width="4" height="8" rx="2" fill="#db393c" stroke="none"/>
+<rect x="175" y="-2.5" width="4" height="6" rx="2" fill="#db393c" stroke="none"/>
+<rect x="182" y="-2.6" width="4" height="4" rx="2" fill="#db393c" stroke="none"/>
+</g>
+<text x="807" y="47" font-size="20" font-weight="700" fill="#1c2936" text-anchor="end">1,4 L</text>
+</svg>

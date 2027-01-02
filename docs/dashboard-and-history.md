@@ -25,7 +25,7 @@ An ongoing alert is **Upcoming**, **Active** or **Acknowledged**. Upcoming means
 
 When a condition clears, the alert is resolved and can be retained in History. A pending condition that disappears before activation does not enter history. Transitions and sequences have their own [automatic expiration behavior](custom-rules.md#transitions-and-automatic-resolution).
 
-<img src="assets/screenshots/dashboard.png" alt="Overview of current Alert Manager alerts">
+![Illustrated example of two active alerts](assets/alerts-en.svg)
 
 Use the filter button next to the search field to refine the list. Administrators can use the selection button for bulk actions. Open an alert to see its triggering and current values, contextual access to the entity, notification deliveries and previous occurrences. Numeric display follows Home Assistant's entity precision and the user's number format without changing stored values.
 
@@ -72,8 +72,6 @@ Activation and recovery deliveries show send times and profile names. A combined
 
 Pending sequences show progress from the first step's hold, including the remaining hold or exit limit. Abandoned or expired progress disappears without a historical occurrence or recovery notification. See [Ordered sequences](custom-rules.md#ordered-sequences) for restart and timeout behavior.
 
-<img src="assets/screenshots/incomming.png" alt="Upcoming alerts with pending alert details and countdown">
-
 ### Reevaluate an alert
 
 **Reevaluate** in an ongoing alert's details menu checks its entity's current state again, including its other alerts. It preserves normal delays and protections and uses the ordinary resolution/history/notification flow. Monitoring must be enabled and startup complete.
@@ -90,7 +88,7 @@ Deadlines survive restarts and are handled after startup reconciliation. Pausing
 
 Choose **Alert Manager** in the dashboard card picker. The integration registers the card: no additional HACS frontend installation or manual Lovelace resource is required. Refresh the browser after installation or an update.
 
-<img src="assets/screenshots/card.png" alt="Compact Alert Manager dashboard card">
+![Illustration of the same alerts in two dashboard tiles](assets/card-en.svg)
 
 ```yaml
 type: custom:alert-manager-card

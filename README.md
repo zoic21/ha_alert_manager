@@ -1,150 +1,78 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/zoic21/ha_alert_manager/main/docs/assets/alert-manager-logo.svg" width="520" alt="Alert Manager">
+  <img src="docs/assets/alert-manager-logo.svg" width="380" alt="Alert Manager">
 </p>
 
 🇬🇧 **English** · 🇫🇷 [Français](README.fr.md)
 
 # Alert Manager for Home Assistant
 
-**Know what needs attention in your home — and follow it until it is fixed.**
+**What needs attention at home?** A sensor has gone offline, an automation failed,
+or a battery is running low. Open an alert to see how long the problem has lasted
+and which notifications went out.
 
-Unavailable devices, low batteries, failed automations or unexpected sensor values:
-Alert Manager brings the problems into one place, with a dashboard, notifications
-and a history of resolved alerts.
+[Installation](#installation) · [Guides](docs/user-guide.md) · [Questions and ideas](https://github.com/zoic21/ha_alert_manager/issues)
 
-[Documentation](docs/user-guide.md) ·
-[Report an issue](https://github.com/zoic21/ha_alert_manager/issues)
+![Illustration of a low battery and continuous water flow](docs/assets/alerts-en.svg)
 
-<p align="center">
-  <img src="https://raw.githubusercontent.com/zoic21/ha_alert_manager/main/docs/assets/screenshots/dashboard.png" alt="Alert Manager overview with current alerts">
-</p>
-
-## What you can do
-
-- **Monitor common problems automatically.** Detect unavailable entities, connection
-  failures, low batteries, missing UniFi devices, available updates, automation/script
-  errors, integration failures and repeated instability. Enable optional monitoring
-  for [Home Assistant backups and system health](docs/configuration.md#home-assistant-backups).
-- **Create your own rules.** Watch a temperature, unusual power consumption, a sensor
-  that stops changing or the end of an appliance cycle. Use the visual editor or YAML.
-- **Follow each alert.** See active, upcoming and acknowledged alerts, inspect their
-  timeline and review past occurrences. Acknowledging an alert records that you have
-  seen it; it does not resolve the problem.
-- **Choose your notifications.** Use labels to select what matters, with reminders,
-  grouped messages and optional informational notifications.
-- **Keep alerts on your dashboard.** The included card groups alerts by device and
-  supports custom CSS.
-- **Find broken references.** Use [Coherence](docs/coherence.md) to spot a
-  notification that still targets your old phone or a condition that uses a
-  renamed trigger. For renamed entities, preview replacements before applying them.
-  This includes settings in compatible versions of Climate Manager and Wine Manager.
-
-The interface is available in **English and French**, on desktop and mobile.
+*Illustrated example with sample data.*
 
 ## Installation
 
-Requires **Home Assistant 2026.8 or newer**.
+**Home Assistant 2026.8 or later** · Available in English and French on mobile and desktop.
 
-1. In **HACS**, find and install **Alert Manager**.
+1. Find and install **Alert Manager** in **HACS**.
 2. Restart Home Assistant.
-3. Open **Settings → Devices & services → Add integration** and search for
-   **Alert Manager**.
+3. Go to **Settings → Devices & services → Add integration** and select **Alert Manager**.
 
-The panel appears in the sidebar. Open **Configuration → Automatic monitoring**
-to review the enabled packs and their delays, then add custom rules or notification
-profiles as needed. Pack switches take effect immediately. Open a pack to
-edit its thresholds and exceptions, then save the changes in its drawer.
-
-**After updating in HACS**, restart Home Assistant and refresh your browser or
-reopen the Companion App. Select **Coherence → Run scan** to refresh the report
-with the latest checks.
+Open **Alert Manager** in the sidebar, then **Configuration → Automatic monitoring**.
+Review the enabled packs and their delays. To get alerts on your phone,
+[create a notification profile](docs/configuration.md#notification-profiles).
 
 <details>
-<summary>Manual installation</summary>
+<summary>Manual installation and updates</summary>
 
 Copy `custom_components/alert_manager` to `/config/custom_components/alert_manager`,
-restart Home Assistant, then add **Alert Manager** from **Settings → Devices & services**.
+then follow steps 2 and 3. Each Home Assistant installation supports one instance.
+
+After an update, restart Home Assistant and refresh your browser or reopen the
+Companion app. To refresh the report, open **Coherence → Run scan**.
 
 </details>
 
-### Add the dashboard card
+## Three examples to try
 
-Choose **Alert Manager** in the dashboard card picker. The card is included with the
-integration; refresh your browser after installing or updating it.
+- **Battery bouncing between 15% and 16%?** In the [Low batteries pack](docs/configuration.md#low-batteries),
+  set the alert threshold to 15% and recovery to 20%. Once triggered, the alert
+  stays open at 16%, so each dip won’t trigger another notification.
+- **Has water been running for two hours?** Create a [custom rule](docs/custom-rules.md#period-analysis-and-unusual-behavior)
+  that checks whether the meter rose by more than 0.9 L in each of the last six
+  20-minute intervals. Simulate it over the last seven days to fine-tune the threshold.
+- **Replaced a sensor?** Use [Coherence](docs/coherence.md#replace-an-entity-reference)
+  to find references to the old entity and preview replacements. The scan also
+  covers compatible versions of Climate Manager and Wine Manager.
 
-The card shows one tile per device while the tiles fit on a single row.
-When space runs out, they share a collapsible strip with a coral wave.
-Individual tiles return as soon as they fit again.
+## From dashboard to history
 
-The panel and dashboard card honor optional Signature theme settings for
-rounded corners, borders, shadows and name size. Controls use coral accents.
-Icons keep their alert type color or the color you chose.
+Add the [Alert Manager card](docs/dashboard-and-history.md#add-the-dashboard-card)
+from the card picker. It groups alerts by device and collapses into a banner
+when space is tight.
 
-## Documentation
+![Illustration of the same alerts on the compact card](docs/assets/card-en.svg)
 
-The detailed guides are maintained **in English**:
+**Alerts** shows active alerts by default. Select **Upcoming** or **Acknowledged**
+to switch views. Acknowledging an alert marks it as seen. It stays visible until
+the problem is resolved.
 
-| Guide | Find out how to… |
-| --- | --- |
-| [Custom rules](docs/custom-rules.md) | Create rules, sequences and Jinja conditions, with examples. |
-| [Configuration](docs/configuration.md) | Set up monitoring, notifications, backups and diagnostics. |
-| [Configuration coherence](docs/coherence.md) | Check references, review renames, apply replacements and export entities. |
-| [Dashboard and history](docs/dashboard-and-history.md) | Configure the card, acknowledge alerts and explore history. |
+In **[History](docs/dashboard-and-history.md#history)**, select a peak to see which
+alerts overlapped in the last 6, 24 or 48 hours. Open **Full history** to look up
+an older resolved alert.
 
-See the [documentation index](docs/user-guide.md) for common tasks.
-For an installed version, select its release tag on GitHub.
+**Which sensor goes offline most often?** In [History → Statistics](docs/dashboard-and-history.md#recurrence-statistics), compare incident counts and total duration over 7 or 30 days.
 
-<details>
-<summary><strong>More screenshots</strong></summary>
+Signed-in users can view the card, alerts and history. Only administrators can
+configure the integration or take actions such as acknowledging an alert.
 
-### Dashboard card
-
-<img src="https://raw.githubusercontent.com/zoic21/ha_alert_manager/main/docs/assets/screenshots/card.png" alt="Compact Alert Manager dashboard card">
-
-### Card configuration
-
-<img src="https://raw.githubusercontent.com/zoic21/ha_alert_manager/main/docs/assets/screenshots/card%20configuration.png" alt="Visual editor for the dashboard card">
-
-### Upcoming alerts
-
-<img src="https://raw.githubusercontent.com/zoic21/ha_alert_manager/main/docs/assets/screenshots/incomming.png" alt="Alerts waiting for their trigger delay">
-
-### Alert details and timeline
-
-<img src="https://raw.githubusercontent.com/zoic21/ha_alert_manager/main/docs/assets/screenshots/alert.png" width="596" alt="Alert details with the sequence steps and notification timeline">
-
-### Custom rules
-
-<img src="https://raw.githubusercontent.com/zoic21/ha_alert_manager/main/docs/assets/screenshots/regle%20personalis%C3%A9e.png" alt="Custom rules in Alert Manager">
-
-### Sequences
-
-<img src="https://raw.githubusercontent.com/zoic21/ha_alert_manager/main/docs/assets/screenshots/sequence.png" width="574" alt="Sequence editor with collapsible steps">
-
-### Notification profiles
-
-<img src="https://raw.githubusercontent.com/zoic21/ha_alert_manager/main/docs/assets/screenshots/notification.png" width="572" alt="Notification profile with standard and informational exceptions">
-
-### Configuration coherence
-
-<img src="https://raw.githubusercontent.com/zoic21/ha_alert_manager/main/docs/assets/screenshots/coherence.png" alt="Configuration coherence checks">
-
-### Configuration
-
-<img src="https://raw.githubusercontent.com/zoic21/ha_alert_manager/main/docs/assets/screenshots/configuration.png" alt="Alert Manager configuration">
-
-</details>
-
-All signed-in users can view the dashboard card, **Alerts** and **History**.
-**Alerts** shows only active alerts by default. Select the upcoming or
-acknowledged count to see alerts in that state. **History** shows concurrent alerts over 6,
-24 or 48 hours. Select the peak to see the matching entries in the log.
-Both tabs keep the search field visible. Open **Full history** next to the
-search field in **History** to filter all retained resolved alerts.
-Configuration and actions, including acknowledgement, require an administrator.
-One Alert Manager instance is supported per Home Assistant installation.
-
-Questions or ideas? [Open a GitHub issue](https://github.com/zoic21/ha_alert_manager/issues).
+[Examples and YAML](docs/custom-rules.md#examples) · [Reminders and grouping](docs/configuration.md#batching-and-reminders) · [Backups](docs/configuration.md#configuration-backups-and-recovery)
 
 Alert Manager is an unofficial community integration, not affiliated with Home Assistant.
 This code was written partly with the help of AI.

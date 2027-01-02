@@ -15,11 +15,20 @@ not reuse the Home Assistant logo. The sidebar deliberately keeps the native
 `mdi:alert-circle-outline` identifier because Home Assistant panels only accept an
 MDI icon there.
 
+## Illustrations
+
+The READMEs use localized examples with fictional readings. These are simplified
+illustrations, not browser screenshots.
+
+| Example | English | French |
+| --- | --- | --- |
+| Active alerts | [Panel](alerts-en.svg) | [Panneau](alerts-fr.svg) |
+| The same devices on the dashboard | [Card](card-en.svg) | [Carte](card-fr.svg) |
+
 ## Screenshots
 
-Use the checked-in screenshots below in both README languages and the relevant
-guides. They show a French interface; their captions explain the feature in the
-language of the document. Keep the original filenames and URL-encode spaces and
+These French screenshots show earlier versions of the interface. Some remain
+in the detailed guides for reference. Keep the original filenames and URL-encode spaces and
 accented characters in Markdown/HTML links. When replacing or deleting an image,
 update every reference and this inventory together.
 
